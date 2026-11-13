@@ -869,7 +869,7 @@ fn measure_document(st: &mut DocState, now: u64) -> bool {
             e.changed = edited;
         }
         if d.mask_edit.is_some() {
-            cmd::maskedit::sync(d);
+            cmd::maskedit::sync_edit(&before, d);
         }
     });
     let sampled_changed = refresh_font_backdrops(st).unwrap_or_else(|e| {
@@ -877,6 +877,8 @@ fn measure_document(st: &mut DocState, now: u64) -> bool {
         false
     });
     st.doc.type_measured.set(now);
+    st.symbol_edit_return.measured(&before, &st.doc);
+    st.mask_edit_return.measured(&before, &st.doc);
     changed || sampled_changed
 }
 

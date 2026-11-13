@@ -107,7 +107,7 @@ pub(super) fn refresh_repeater_dependents(
         if !doc.text_threads.is_empty() {
             cmd::threads::reflow(&laid_out, doc);
         }
-        let mask_changed = editing && cmd::maskedit::sync(doc);
+        let mask_changed = editing && cmd::maskedit::sync_edit(&before_inline, doc);
         // Opening the editor can resample the placed copy. Only edits within that session write back.
         let symbol_changed = same_symbol_editor && cmd::symboledit::sync_text_layout(&before_inline, &laid_out, doc, wrap)?;
         if !mask_changed && !symbol_changed && !stored_inline_changed && !route_changed {
@@ -273,7 +273,7 @@ fn refresh_edit_text_layout(
     cmd::threads::restart_unthreaded_counts(before, doc);
     // Opacity-mask editing: the mask follows the final layout on its editing layer.
     if doc.mask_edit.is_some() {
-        cmd::maskedit::sync(Arc::make_mut(doc));
+        cmd::maskedit::sync_edit(before, Arc::make_mut(doc));
     }
     // Write back list numbering and reflow using the shared symbol's wrap shapes.
     // When the definition changes, its inline graphics and their threads follow.
@@ -351,7 +351,7 @@ fn refresh_after_edit(
                 snapped |= cmd::symboledit::sync(&before_route, doc, &mut wrap)?;
             }
             if doc.mask_edit.is_some() {
-                cmd::maskedit::sync(doc);
+                cmd::maskedit::sync_edit(&before_route, doc);
             }
         }
         Ok(())
