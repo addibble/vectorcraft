@@ -65,6 +65,11 @@ pub(crate) fn run_fired(app: &mut VectorcraftApp, ctx: &egui::Context, fired: &F
     {
         return;
     }
+    // A command an embedding page hid (`menus::host_hidden`) does nothing from its menu item, key or button; the
+    // page's own control requests still run it.
+    if crate::menus::host_hidden(app, &command.id) {
+        return;
+    }
     // A palette pick of a dimmed result runs nothing and says why; one that ran, opened its dialog
     // or chose its tool is counted.
     let picked = fired.source == FireSource::Palette;

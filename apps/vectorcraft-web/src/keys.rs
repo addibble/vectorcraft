@@ -39,6 +39,47 @@ pub(crate) fn kept_from_browser(ctx: &egui::Context, key: &str, code: &str, modi
     browser_chord(key, code, modifiers, alt_graph).is_some_and(|chord| commands::holder(ctx, &chord).is_some())
 }
 
+/// The chord of any key press the app may run (a tool's `V` as well as a command's chord); `None` with AltGr held,
+/// which types.
+pub(crate) fn press_chord(key: &str, code: &str, modifiers: Modifiers, alt_graph: bool) -> Option<Chord> {
+    if alt_graph {
+        return None;
+    }
+    let key = Key::from_name(key).or(Key::from_name(code))?;
+    vectorcraft_ui_egui::keymap::chord_of_press(key, modifiers, vectorcraft_ui_egui::keymap::platform())
+}
+
+/// Whether a press that went to the page's body, with nothing on the page holding the keyboard, is pressed on the
+/// canvas: the page holds nothing but the app, so a key the app binds (`kept`, [`kept_from_browser`]; or with no Cmd or
+/// Ctrl, a chord the keymap binds: `bound`, a tool's `V`) or a key the canvas acts on itself ([`canvas_key`]: Delete,
+/// an arrow, Escape) is the app's. Any other key stays with the browser: a Cmd or Ctrl chord the app doesn't bind
+/// (Copy, Reload), AltGr, Alt and an arrow (Back and Forward), F11 (Full Screen), and Tab, alone or with Shift, so the
+/// keyboard can move from the editor to the rest of the page.
+pub(crate) fn pressed_on_canvas(key: &str, code: &str, modifiers: Modifiers, alt_graph: bool, kept: bool, bound: impl Fn(&Chord) -> bool) -> bool {
+    if kept {
+        return true;
+    }
+    if Key::from_name(key).or(Key::from_name(code)) == Some(Key::Tab) {
+        return false;
+    }
+    if modifiers.ctrl || modifiers.mac_cmd || alt_graph {
+        return false;
+    }
+    canvas_key(key, code, modifiers) || press_chord(key, code, modifiers, alt_graph).is_some_and(|chord| bound(&chord))
+}
+
+/// The keys the canvas acts on without the keymap, pressed alone or with Shift: Enter and Escape (a tool's), Delete and Backspace (Clear), Space (the Hand tool held) and the arrows (a nudge; Shift nudges further).
+fn canvas_key(key: &str, code: &str, modifiers: Modifiers) -> bool {
+    if modifiers.alt {
+        return false;
+    }
+    let named = Key::from_name(key).or(Key::from_name(code));
+    matches!(
+        named,
+        Some(Key::Enter | Key::Escape | Key::Delete | Key::Backspace | Key::Space | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown)
+    ) || code == "Space"
+}
+
 /// The egui context of the running app; empty until the first start fills it, and filled again by
 /// every restart after the graphics were lost.
 #[cfg(target_arch = "wasm32")]
@@ -66,21 +107,78 @@ fn to_the_app(e: &web_sys::KeyboardEvent) -> bool {
         .is_some_and(|before| before.has_type::<web_sys::HtmlCanvasElement>())
 }
 
+/// Whether nothing on the page has the keyboard: the event went to its body (or the document), as it does once a text
+/// field lets go of the focus without giving it back to the canvas. The page holds nothing but the app, so such a key
+/// is the app's.
+#[cfg(target_arch = "wasm32")]
+fn to_the_page(e: &web_sys::KeyboardEvent) -> bool {
+    use wasm_bindgen::JsCast as _;
+    let Some(target) = e.target() else { return false };
+    target.has_type::<web_sys::Document>() || target.dyn_ref::<web_sys::Element>().is_some_and(|el| matches!(el.tag_name().as_str(), "BODY" | "HTML"))
+}
+
+/// The app's canvas given the keyboard and the press `e` pressed on it again, so egui runs it (eframe reads keys only
+/// from the canvas and its text input).
+#[cfg(target_arch = "wasm32")]
+fn press_on_canvas(e: &web_sys::KeyboardEvent) {
+    use wasm_bindgen::JsCast as _;
+    // The app's own canvas, by its id (a new one after a graphics restart keeps it).
+    let Some(canvas) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(crate::web::CANVAS_ID))
+        .and_then(|c| c.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+    else {
+        return;
+    };
+    // Focus failing only leaves the key unpressed, as it was.
+    let _ = canvas.focus();
+    let init = web_sys::KeyboardEventInit::new();
+    init.set_key(&e.key());
+    init.set_code(&e.code());
+    init.set_location(e.location());
+    init.set_repeat(e.repeat());
+    init.set_ctrl_key(e.ctrl_key());
+    init.set_meta_key(e.meta_key());
+    init.set_alt_key(e.alt_key());
+    init.set_shift_key(e.shift_key());
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_composed(true);
+    if let Ok(press) = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init) {
+        // Whether egui took it is the canvas's own business; the browser's action is cancelled.
+        let _ = canvas.dispatch_event(&press);
+    }
+}
+
 /// Cancel the page's default action for [`kept_from_browser`] presses, before eframe's listener
 /// sees the event (it doesn't stop it). The framework cancels no browser default itself, so this
 /// listener stays; it reads the context from `ctx` because it is installed before the first frame.
+/// A press with nothing on the page holding the keyboard ([`to_the_page`]: after a text field let go) is pressed on
+/// the canvas instead when it is the app's ([`pressed_on_canvas`]): Cmd+S saves rather than the browser's Save Page,
+/// and `V` picks the Selection tool.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn keep_app_keys(ctx: ContextSlot) {
     use wasm_bindgen::JsCast as _;
     let Some(window) = web_sys::window() else { return };
     let on_key = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
         // An IME's keys are its own until it commits.
-        if e.is_composing() || !to_the_app(&e) {
+        if e.is_composing() {
             return;
         }
         let Some(ctx) = ctx.borrow().clone() else { return };
-        if kept_from_browser(&ctx, &e.key(), &e.code(), modifiers(&e), e.get_modifier_state("AltGraph")) {
-            e.prevent_default();
+        let (app, alt_graph) = (to_the_app(&e), e.get_modifier_state("AltGraph"));
+        let page = !app && to_the_page(&e);
+        let kept = (app || page) && kept_from_browser(&ctx, &e.key(), &e.code(), modifiers(&e), alt_graph);
+        let bound = |chord: &Chord| commands::holder(&ctx, chord).is_some();
+        if !(kept || (page && pressed_on_canvas(&e.key(), &e.code(), modifiers(&e), alt_graph, kept, bound))) {
+            return;
+        }
+        e.prevent_default();
+        if page {
+            // Pressed again once this listener has returned: the press on the canvas reaches this listener too, which
+            // can't run inside itself.
+            let press = e.clone();
+            wasm_bindgen_futures::spawn_local(async move { press_on_canvas(&press) });
         }
     });
     if let Err(e) = window.add_event_listener_with_callback_and_bool("keydown", on_key.as_ref().unchecked_ref(), true) {
@@ -134,5 +232,42 @@ mod tests {
         let ctrl_alt = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::ALT;
         assert!(browser_chord("ż", "KeyZ", ctrl_alt, true).is_none());
         assert!(browser_chord("}", "Digit0", ctrl_alt, true).is_none());
+    }
+
+    #[test]
+    fn a_press_on_the_page_body_is_the_apps_unless_the_browser_keeps_it() {
+        // `V` and `P` bound (as the tools are), and the keys the canvas acts on, alone or with Shift: the canvas's.
+        let tools = [Chord::parse("V").unwrap(), Chord::parse("P").unwrap()];
+        let bound = |chord: &Chord| tools.contains(chord);
+        for (key, code, mods) in [
+            ("v", "KeyV", Modifiers::NONE),
+            ("p", "KeyP", Modifiers::NONE),
+            ("Delete", "Delete", Modifiers::NONE),
+            ("Backspace", "Backspace", Modifiers::NONE),
+            ("Escape", "Escape", Modifiers::NONE),
+            ("Enter", "Enter", Modifiers::NONE),
+            (" ", "Space", Modifiers::NONE),
+            ("ArrowLeft", "ArrowLeft", Modifiers::NONE),
+            ("ArrowDown", "ArrowDown", Modifiers::SHIFT),
+        ] {
+            assert!(pressed_on_canvas(key, code, mods, false, false, bound), "{key} ({code}) {mods:?}");
+        }
+        // An unbound plain key types into nothing: the browser's.
+        assert!(!pressed_on_canvas("q", "KeyQ", Modifiers::NONE, false, false, bound));
+        // A bound chord: the canvas's; an unbound one (Copy, Reload) and AltGr: the browser's.
+        assert!(pressed_on_canvas("s", "KeyS", cmd(), false, true, bound));
+        assert!(!pressed_on_canvas("c", "KeyC", cmd(), false, false, bound));
+        assert!(!pressed_on_canvas("ż", "KeyZ", Modifiers::CTRL | Modifiers::ALT, true, false, bound));
+        // Tab, alone or with Shift, moves the page's focus, bound or not.
+        let tab = |chord: &Chord| *chord == Chord::parse("Tab").unwrap() || bound(chord);
+        for mods in [Modifiers::NONE, Modifiers::SHIFT] {
+            assert!(!pressed_on_canvas("Tab", "Tab", mods, false, false, tab), "Tab {mods:?}");
+        }
+        // Keys the app binds to nothing stay with the browser: Alt+arrows (Back and Forward) and F11 (Full Screen).
+        for (key, code, mods) in
+            [("ArrowLeft", "ArrowLeft", Modifiers::ALT), ("ArrowRight", "ArrowRight", Modifiers::ALT), ("F11", "F11", Modifiers::NONE)]
+        {
+            assert!(!pressed_on_canvas(key, code, mods, false, false, bound), "{key} ({code}) {mods:?}");
+        }
     }
 }

@@ -2044,7 +2044,7 @@ fn a_file_picked_in_a_dialog_automation_opened_stays_automations() {
     for (inbox, id, origin) in
         [(&dropped, "test.ui.approval.picked.dropped", InstallOrigin::Person), (&page, "test.ui.approval.picked.page", InstallOrigin::Automation)]
     {
-        inbox.lock().unwrap().push((format!("{id}.wasm"), approval_module(id).0));
+        inbox.lock().unwrap().push(crate::services::OpenArrival::file(format!("{id}.wasm"), approval_module(id).0));
         app.drain_inbox();
         assert!(waiting(&app, id), "{id}");
         assert_eq!(install_origin(&app), Some(origin), "{id}");

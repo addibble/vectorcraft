@@ -540,11 +540,14 @@ pub(crate) fn view_row(app: &mut VectorcraftApp, ui: &mut Ui, view: TraceView) {
     }
 }
 
+/// The command the Image Trace button runs.
+const TRACE_COMMAND: &str = "imageTrace.make";
+
 /// Trace the selected image, or trace the selected Image Trace object again, with `preset`.
 fn trace_with(app: &mut VectorcraftApp, preset: &str) {
     // A failure is reported in the status bar. The panel stays as it was: the Image Trace
     // button (Properties, Control bar) opens it.
-    if let Err(e) = crate::trace_runs::start(app, "imageTrace.make", json!({ "preset": preset }), false) {
+    if let Err(e) = crate::trace_runs::start(app, TRACE_COMMAND, json!({ "preset": preset }), false) {
         app.status(e);
     }
 }
@@ -585,6 +588,10 @@ fn preset_buttons() -> [(&'static str, &'static str); 6] {
 /// The Image Trace button for a selected image (Control bar, Properties): its main part traces it
 /// with the Default preset, its arrow lists the presets to trace it with.
 pub(crate) fn trace_button(app: &mut VectorcraftApp, ui: &mut Ui) {
+    // Left out while an embedding page hid Image Trace, as its menu item is.
+    if crate::menus::host_hidden(app, TRACE_COMMAND) {
+        return;
+    }
     let list = presets(app);
     let trace = CommandRef::with_params("imageTrace.make", json!({ "preset": "Default" }));
     let chosen = SplitButton::command(trace, SplitMenu::Entries(&list.entries))

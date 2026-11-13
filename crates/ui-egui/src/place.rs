@@ -1447,6 +1447,10 @@ pub fn control_bar_details(app: &mut VectorcraftApp, ui: &mut egui::Ui) -> bool 
         (tl!("Concept to Vector"), crate::panels::concept_vector::OPEN),
         (tl!("Remove Background"), crate::addons::image::REMOVE_BACKGROUND),
     ] {
+        // One an embedding page hid is left out, as its menu item is.
+        if crate::menus::host_hidden(app, cmd) {
+            continue;
+        }
         Row::new().fit_rank(rank::GROUP).show(ui, |ui, _| {
             if clicked(&Button::new(label.to_string()).show(ui)) {
                 crate::menus::invoke(app, cmd, json!({}));
