@@ -1475,7 +1475,7 @@ dependencies = [
  "blake3",
  "craft-ecproj-format",
  "craft-pcraft-format",
- "craft-vectorcraft-format",
+ "craft-vectorcraft-format 0.1.0 (git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0)",
  "flate2",
  "ruzstd",
  "serde",
@@ -2352,6 +2352,17 @@ dependencies = [
 name = "craft-vectorcraft-format"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0#a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-vectorcraft-format"
+version = "0.1.0"
+source = "git+https://github.com/addibble/craft-libs?rev=fdf211f1b5cd43fff14b9be3d2bed74d9a61ac06#fdf211f1b5cd43fff14b9be3d2bed74d9a61ac06"
 dependencies = [
  "flate2",
  "serde",
@@ -8935,7 +8946,7 @@ name = "vectorcraft-format"
 version = "0.25.1"
 dependencies = [
  "craft-gzip",
- "craft-vectorcraft-format",
+ "craft-vectorcraft-format 0.1.0 (git+https://github.com/addibble/craft-libs?rev=fdf211f1b5cd43fff14b9be3d2bed74d9a61ac06)",
  "flate2",
  "proptest",
  "rustix 1.1.6",
@@ -8968,6 +8979,7 @@ dependencies = [
  "serde",
  "serde_json",
  "vectorcraft-testkit",
+ "zmij",
 ]
 
 [[package]]
@@ -9096,7 +9108,7 @@ name = "vectorcraft-plugins"
 version = "0.25.1"
 dependencies = [
  "craft-image-codecs",
- "craft-vectorcraft-format",
+ "craft-vectorcraft-format 0.1.0 (git+https://github.com/addibble/craft-libs?rev=fdf211f1b5cd43fff14b9be3d2bed74d9a61ac06)",
  "log",
  "rustix 1.1.6",
  "serde",

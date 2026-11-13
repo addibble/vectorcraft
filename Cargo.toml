@@ -21,7 +21,7 @@ craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "a
 # (document.query, document.patch, document.schema and their MCP tools).
 craft-jsonquery = { git = "https://github.com/addibble/craft-libs", rev = "db07f605ce9765db5bdfdf711461133331af9712" }
 # The `.vectorcraft` envelope: its members, version, embedded images and the data after the JSON.
-craft-vectorcraft-format = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0" }
+craft-vectorcraft-format = { git = "https://github.com/addibble/craft-libs", rev = "fdf211f1b5cd43fff14b9be3d2bed74d9a61ac06" }
 craft-gzip = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0" }
 # `.pcraft` documents: their manifest, full-size composite, preview, layer pixels and ICC profile.
 craft-doc = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0", features = ["pcraft-pixels"] }
@@ -98,6 +98,8 @@ schemars = "0.8"
 thiserror = "2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+# Shortest round-trip float text, the writer serde_json uses for numbers: SVG path data's coordinates.
+zmij = "1"
 log = "0.4"
 # All date/time conversion goes through chrono (no hand-rolled calendar code beyond the 400-year range extension; AGENTS.md).
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
