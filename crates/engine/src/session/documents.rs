@@ -729,6 +729,7 @@ fn measure_document(st: &mut DocState, now: u64) -> bool {
         st.doc.type_measured.set(now);
         return false;
     }
+    let was = st.doc.clone();
     st.change_unsaved(|doc| {
         let before = doc.clone();
         let d = Arc::make_mut(doc);
@@ -779,10 +780,14 @@ fn measure_document(st: &mut DocState, now: u64) -> bool {
             e.changed = edited;
         }
         if d.mask_edit.is_some() {
-            cmd::maskedit::sync(d);
+            cmd::maskedit::sync(&before, d);
         }
         d.type_measured.set(now);
     });
+    // Measuring is not an edit: leaving an editing mode entered before it still takes its entering
+    // step back.
+    st.symbol_edit_return.measured(&was, &st.doc);
+    st.mask_edit_return.measured(&was, &st.doc);
     true
 }
 
