@@ -34,6 +34,8 @@ craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "d93fbc
 craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "d93fbc13878aea4d4233eda90646b9d5079add8b", version = "0.1.0" }
 
 # The browser supplies randomness for PDF encryption and scripts.
+# Enable the host clock and locale even when trunk builds this binary alone.
+craft-platform = { workspace = true, features = ["js"] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 wasm-bindgen = "0.2"
 serde_json = { workspace = true }

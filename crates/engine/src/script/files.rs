@@ -1076,6 +1076,7 @@ fn write_store(store: &Path, grants: Vec<serde_json::Value>) -> std::io::Result<
         }
     };
     let written = std::io::Write::write_all(&mut file, &text);
+    #[cfg(not(target_arch = "wasm32"))]
     drop(file);
     // `rename` replaces a grants file that is there, on Windows too (`MOVEFILE_REPLACE_EXISTING`).
     written.and_then(|()| std::fs::rename(&part, store)).inspect_err(|_| {
@@ -2123,6 +2124,7 @@ fn xmp_write(host: &Host, a: &[Data]) -> Result<Data, HostError> {
             Ok(())
         };
         let r = write_temp();
+        #[cfg(not(target_arch = "wasm32"))]
         drop(out);
         // The replacement keeps the sidecar's permission bits, group and (Linux) access ACL, or is
         // readable by its owner alone, as a saved document is (`vectorcraft_format::keep_permissions`).

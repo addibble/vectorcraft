@@ -52,7 +52,8 @@ commands:
   wasm            cargo check --target wasm32-unknown-unknown for the wasm-safe crates, the web app and its plug-in worker;
                   a lint warning in a workspace crate fails it
   test            the workspace tests (cargo nextest when installed, else cargo test), then the doctests
-  ci              fmt --check, clippy -D warnings, test, doctests, no-bundled-fonts, no-bundled-fonts-tests, font-folder-tests, pdf-deps, assets, brands, grant-sites, cursors (warnings only), test-lint, ui-commands --check, layers, wasm (stops at first failure)
+  no-js-engine    lint the standalone engine and check its Wasm dependencies for JavaScript
+  ci              fmt --check, clippy -D warnings, test, doctests, no-bundled-fonts, no-bundled-fonts-tests, font-folder-tests, no-js-engine, pdf-deps, assets, brands, grant-sites, cursors (warnings only), test-lint, ui-commands --check, layers, wasm (stops at first failure)
   ci shard        shard $GATE_SHARD of $GATE_SHARDS of ci's tests (xtask/src/shards.rs): from the
                   nextest archive in $NEXTEST_ARCHIVE_FILE when set, otherwise it builds them and
                   also runs the doctests of its crates
@@ -116,6 +117,7 @@ fn main() -> ExitCode {
         Some("ui-commands") => ui_commands::run(&root(), rest.contains(&"--check")),
         Some("layers") => cmd_layers(),
         Some("pdf-deps") => pdf_deps::run(&root()),
+        Some("no-js-engine") => engine_without_javascript(),
         Some("wasm") => cmd_wasm(),
         Some("test") => cmd_test().and_then(|()| cmd_doctests()),
         Some("ci") if rest.first() == Some(&"shard") => cmd_ci_shard(),
@@ -315,7 +317,122 @@ fn cmd_wasm() -> Result<(), String> {
     let shared = check(&set, &[]);
     // `--config` joins this flag to the wasm flags of `.cargo/config.toml`; `RUSTFLAGS` would replace them.
     let custom_random = ["--config", "target.wasm32-unknown-unknown.rustflags=[\"--cfg\",\"getrandom_backend=\\\"custom\\\"\"]"];
-    shared.and(check(&clockless, &custom_random))
+    shared.and(check(&clockless, &custom_random))?;
+    for (name, id) in set.iter().filter(|(name, _)| BROWSER_BINARIES.contains(&layers::short_name(name))) {
+        browser_binary_picks_javascript(name, id)?;
+    }
+    Ok(())
+}
+
+fn engine_without_javascript() -> Result<(), String> {
+    const PACKAGE: &str = "vectorcraft-engine";
+    const WASM: &str = "wasm32-unknown-unknown";
+    let mut c = cargo();
+    c.args(["clippy", "-p", PACKAGE, "--no-default-features", "--all-targets", "--", "-D", "warnings"]);
+    run(c, "cargo clippy -p vectorcraft-engine --no-default-features --all-targets -- -D warnings")?;
+    let mut engine = cargo();
+    engine.arg("--color=never");
+    // Match the standalone build below. The default craft-objects clipboard pulls in zip's browser random source.
+    let tree = wasm32_tree(engine, PACKAGE, PACKAGE, &["--no-default-features"])?;
+    if !tree.contains(";vectorcraft-engine v") {
+        return Err(format!("missing {PACKAGE} in standalone tree"));
+    }
+    for line in tree.lines() {
+        if let Some((_, package)) = line.split_once(';')
+            && matches!(package.split_whitespace().next(), Some("wasm-bindgen" | "web-time" | "js-sys"))
+        {
+            return Err(format!("the standalone engine imports JavaScript through {package}"));
+        }
+    }
+    let target = metadata()?["target_directory"].as_str().map(|t| Path::new(t).join("no-js-engine")).ok_or("cargo metadata: no target_directory")?;
+    let mut c = cargo();
+    c.args(["clippy", "-p", PACKAGE, "-p", "vectorcraft-plugins", "--no-default-features", "--target", WASM, "--target-dir"]).arg(&target);
+    // The custom source joins the wasm32 flags .cargo/config.toml gives every web build (+simd128):
+    // `--config` arrays are added to the config files' ones, and RUSTFLAGS, which would replace them
+    // both, is left out.
+    c.args(["--config", r#"target.wasm32-unknown-unknown.rustflags=["--cfg", "getrandom_backend=\"custom\""]"#]);
+    c.env_remove("RUSTFLAGS").env_remove("CARGO_ENCODED_RUSTFLAGS");
+    c.args(["--", "-D", "warnings"]);
+    run(
+        c,
+        &format!(
+            "cargo clippy -p {PACKAGE} -p vectorcraft-plugins --no-default-features --target {WASM} (getrandom_backend=\"custom\") -- -D warnings"
+        ),
+    )
+}
+
+/// The binaries trunk builds for the browser, each on its own (apps/vectorcraft-web/index.html).
+const BROWSER_BINARIES: [&str; 2] = ["web", "plugin-worker"];
+
+/// The JavaScript backends no library turns on for every wasm32 build, which a browser binary must
+/// (docs/development.md › The wasm32 random source and clock): each crate and the feature that does.
+const JAVASCRIPT_BACKENDS: [(&str, &str); 5] =
+    [("getrandom", "wasm_js"), ("craft-host", "js"), ("craft-i18n", "js"), ("craft-platform", "js"), ("vectorcraft-plugins", "web-clock")];
+
+/// A browser binary, resolved alone as trunk builds it, turns on the JavaScript backend of every
+/// crate of [`JAVASCRIPT_BACKENDS`] in its wasm32 tree. The `wasm` step's one check unifies the
+/// set's features, so a binary could borrow another's backends there and still fail to build (or
+/// build with a still clock) on its own.
+fn browser_binary_picks_javascript(name: &str, id: &str) -> Result<(), String> {
+    let missing = missing_javascript_backends(&wasm32_tree(cargo(), name, id, &[])?, name)?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{name} for wasm32 leaves JavaScript backends off: {}; turn them on in its Cargo.toml as apps/vectorcraft-web does",
+        missing.join(", ")
+    ))
+}
+
+/// `cargo tree`'s packages of `package` (`name`, by package id) for wasm32, as `cargo build` of it
+/// alone resolves them for the wasm: normal dependencies only. Dev- and build-dependencies, and a
+/// proc macro's own dependencies, are built for the host or not at all, so a backend they turn on
+/// is in none of the wasm's code; with them in the tree the check passed on a binary whose build
+/// still stopped at getrandom's compile_error. Each line is one package's own features, a `;`, then
+/// the package: `wasm_js;getrandom v0.4.3`. A feature line of `-e features` names no version, so
+/// with two versions of a crate in the tree one's feature read as the other's.
+fn wasm32_tree(mut cargo: Command, name: &str, package: &str, options: &[&str]) -> Result<String, String> {
+    let extra = options.join(" ");
+    let what = format!("cargo tree -p {name} --target wasm32-unknown-unknown -e normal,no-proc-macro --prefix none --format '{{f}};{{p}}' {extra}");
+    eprintln!("$ {what}");
+    let out = cargo
+        .args(["tree", "-p", package, "--target", "wasm32-unknown-unknown", "-e", "normal,no-proc-macro", "--prefix", "none"])
+        .args(options)
+        .args(["--format", "{f};{p}"])
+        .output()
+        .map_err(|e| format!("{what}: failed to spawn: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("{what}: exited with {}:\n{}", out.status, String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The `crate version/feature` of each package in `tree` ([`wasm32_tree`]'s output for `name`)
+/// that is a crate of [`JAVASCRIPT_BACKENDS`] without its feature, each version on its own. A tree
+/// that doesn't show `name` itself, or holds a line not in that form, is refused, so a change in
+/// cargo tree's output can't make the check pass.
+fn missing_javascript_backends(tree: &str, name: &str) -> Result<Vec<String>, String> {
+    let mut packages = Vec::new();
+    for line in tree.lines().filter(|l| !l.trim().is_empty()) {
+        let parsed = line.split_once(';').and_then(|(features, package)| {
+            let mut words = package.split_whitespace();
+            Some((words.next()?, words.next()?, features))
+        });
+        packages.push(parsed.ok_or_else(|| format!("cargo tree for {name}: a line not in the form `features;package version`: {line}"))?);
+    }
+    if !packages.iter().any(|(krate, _, _)| *krate == name) {
+        return Err(format!("cargo tree for {name} doesn't show {name} itself (has its output changed?)"));
+    }
+    let mut missing = Vec::new();
+    for (krate, version, features) in packages {
+        for (_, feature) in JAVASCRIPT_BACKENDS.iter().filter(|(k, _)| *k == krate) {
+            let off = format!("{krate} {version}/{feature}");
+            if !features.split(',').any(|f| f == *feature) && !missing.contains(&off) {
+                missing.push(off);
+            }
+        }
+    }
+    Ok(missing)
 }
 
 /// The arguments of [`cmd_wasm`]'s `cargo check`, before its `-p` list.
@@ -948,6 +1065,7 @@ fn ci_steps() -> Vec<Step> {
                 Ok(())
             }),
         ),
+        ("no-js-engine", Box::new(engine_without_javascript)),
         ("pdf-deps", Box::new(|| pdf_deps::run(&root()))),
         ("assets", Box::new(|| assets::run(&root()))),
         ("brands", Box::new(|| brands::run(&root()))),
@@ -1041,6 +1159,85 @@ fn i18n_report_archive(file: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use shards::{Group, Split, Targets};
+
+    /// [`wasm32_tree`]'s lines for a binary that turns on getrandom's and craft-host's backends but
+    /// not plug-ins' clock, with a crate of the list it doesn't reach.
+    const TREE: &str = ";vectorcraft-plugin-worker v0.25.1 (/w/apps/vectorcraft-plugin-worker)\n\
+        wasm_js;getrandom v0.4.3\n\
+        js;craft-host v0.1.0 (https://github.com/addibble/craft-libs?rev=1#1)\n\
+        default;vectorcraft-plugins v0.25.1 (/w/crates/plugins)\n\
+        wasm_js;getrandom v0.4.3 (*)\n";
+
+    #[test]
+    fn a_browser_binary_must_turn_on_the_javascript_backends_its_tree_has() {
+        assert_eq!(missing_javascript_backends(TREE, "vectorcraft-plugin-worker").unwrap(), ["vectorcraft-plugins v0.25.1/web-clock"]);
+        let all = TREE.replace("default;vectorcraft-plugins", "default,web-clock;vectorcraft-plugins");
+        assert!(missing_javascript_backends(&all, "vectorcraft-plugin-worker").unwrap().is_empty());
+        let without_getrandom = TREE.replace("wasm_js;", ";");
+        assert_eq!(
+            missing_javascript_backends(&without_getrandom, "vectorcraft-plugin-worker").unwrap(),
+            ["getrandom v0.4.3/wasm_js", "vectorcraft-plugins v0.25.1/web-clock"]
+        );
+    }
+
+    /// Two versions of one crate are two packages: the one with its backend on doesn't stand in for
+    /// the other.
+    #[test]
+    fn each_version_of_a_crate_turns_on_its_backend() {
+        let all = TREE.replace("default;vectorcraft-plugins", "web-clock;vectorcraft-plugins");
+        let second = format!("{all};getrandom v0.3.4\n");
+        assert_eq!(missing_javascript_backends(&second, "vectorcraft-plugin-worker").unwrap(), ["getrandom v0.3.4/wasm_js"]);
+    }
+
+    #[test]
+    fn a_line_not_in_the_form_is_refused() {
+        let features_edge = format!("{TREE}getrandom feature \"wasm_js\"\n");
+        assert!(missing_javascript_backends(&features_edge, "vectorcraft-plugin-worker").is_err());
+    }
+
+    #[test]
+    fn a_tree_without_the_binary_itself_is_refused() {
+        assert!(missing_javascript_backends(TREE, "vectorcraft-web").is_err());
+        assert!(missing_javascript_backends("", "vectorcraft-plugin-worker").is_err());
+    }
+
+    /// A backend turned on only by a dev-dependency, a build-dependency or a proc macro's own
+    /// dependency is in none of the wasm's code, so cargo build of the binary still stops at
+    /// getrandom's compile_error: the check must refuse it too. A workspace of path crates, read by
+    /// cargo tree offline.
+    #[test]
+    fn a_backend_only_a_dev_build_or_proc_macro_dependency_turns_on_is_missing() {
+        let dir = std::env::temp_dir().join(format!("xtask-wasm32-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = |p: &str, text: &str| {
+            let path = dir.join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n");
+        let rng_on = "getrandom = { path = \"../rng\", features = [\"wasm_js\"] }\n";
+        file("Cargo.toml", "[workspace]\nmembers = [\"bin\", \"macro\", \"rng\"]\nresolver = \"3\"\n");
+        file(
+            "rng/Cargo.toml",
+            "[package]\nname = \"getrandom\"\nversion = \"0.4.3\"\nedition = \"2024\"\npublish = false\n\n[features]\nwasm_js = []\n",
+        );
+        file("rng/src/lib.rs", "");
+        file("macro/Cargo.toml", &format!("{}\n[lib]\nproc-macro = true\n\n[dependencies]\n{rng_on}", package("fixture-macro")));
+        file("macro/src/lib.rs", "");
+        file(
+            "bin/Cargo.toml",
+            &format!(
+                "{}\n[dependencies]\ngetrandom = {{ path = \"../rng\" }}\nfixture-macro = {{ path = \"../macro\" }}\n\n[dev-dependencies]\n{rng_on}\n[build-dependencies]\n{rng_on}",
+                package("fixture-bin")
+            ),
+        );
+        file("bin/src/main.rs", "fn main() {}\n");
+        let mut cargo = Command::new(option_env!("CARGO").unwrap_or("cargo"));
+        cargo.current_dir(&dir).arg("--offline");
+        let tree = wasm32_tree(cargo, "fixture-bin", "fixture-bin", &[]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(missing_javascript_backends(&tree.unwrap(), "fixture-bin").unwrap(), ["getrandom v0.4.3/wasm_js"]);
+    }
 
     /// Check the panels and each browser binary separately so Cargo feature unification
     /// cannot hide a missing random source in one of them.

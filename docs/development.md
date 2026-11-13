@@ -674,3 +674,9 @@ Scores and hour estimates are unchanged.
 | 2026-10-22 | minor | Merge current main and complete the Turkish tab-drag labels and validation messages requested by the maintainer; all 24 catalogs covered; scores and estimates unchanged. |
 | 2026-10-22 | minor | Tab-drag follow-up: reconcile upstream progress updates and document drag lifecycle, insertion behavior and regression contracts; behavior, scores and estimates unchanged. |
 | 2026-10-22 | minor | Artwork dragged with Selection switches visible document tabs after a 400 ms hover, then copies editable artwork on canvas release; source and clipboard stay intact; scores and hours unchanged |
+
+### The wasm32 random source and clock
+
+Each browser binary enables the platform's JavaScript services and plug-in deadlines independently.
+`cargo xtask wasm` checks each dependency graph. Run `cargo xtask no-js-engine` to check the
+standalone engine with a custom random source and without browser clocks or locale bindings.
