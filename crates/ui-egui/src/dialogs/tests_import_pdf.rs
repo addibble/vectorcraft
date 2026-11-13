@@ -142,10 +142,10 @@ fn a_page_pdf_confirmed_after_its_name_was_taken_opens_untitled() {
     app.services.download = Some(Box::new(|_: &str, _: &[u8]| Ok(())));
     app.run("prefs.set", json!({"key": "hostSaveInPlace", "value": true})).unwrap();
     let documents = app.session.documents().len();
-    page.lock().unwrap().push(("one/three.pdf".into(), three_pages()));
+    page.lock().unwrap().push(crate::OpenArrival::file("one/three.pdf", three_pages()));
     app.drain_inbox();
     assert_eq!(field(&app, "path"), "three.pdf", "the waiting import has the name");
-    page.lock().unwrap().push(("two/three.pdf".into(), pdf(&[PdfPage::new(80.0, 40.0, "")], None)));
+    page.lock().unwrap().push(crate::OpenArrival::file("two/three.pdf", pdf(&[PdfPage::new(80.0, 40.0, "")], None)));
     app.drain_inbox();
     assert_eq!(app.session.documents().len(), documents + 1);
     assert_eq!(app.session.active().unwrap().path.as_deref(), Some("three.pdf"), "the one-page file opens at once");

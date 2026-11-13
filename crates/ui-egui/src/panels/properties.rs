@@ -301,7 +301,7 @@ pub(crate) fn pathfinder_section(app: &mut VectorcraftApp, ui: &mut Ui) {
 fn quick_action_buttons(app: &mut VectorcraftApp, ui: &mut Ui) {
     // Several images and nothing else: Embed and Unembed… for them, first.
     let images = crate::place::SeveralImages::selected(app);
-    let actions = shown_quick_actions(app);
+    let actions: Vec<_> = shown_quick_actions(app).into_iter().filter(|a| !crate::menus::host_hidden(app, &a.run.id)).collect();
     let rtl = app.ui_direction().is_rtl();
     let mut unite = None;
     Row::new().wrap(true).show(ui, |ui, _| {

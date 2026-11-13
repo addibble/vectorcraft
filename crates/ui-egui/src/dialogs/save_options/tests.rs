@@ -406,7 +406,7 @@ fn hosted(save_in_place: bool) -> (VectorcraftApp, Written, crate::services::Inb
 
 /// The page hands over `name`, and the app opens it, then draws on it.
 fn host_opens(app: &mut VectorcraftApp, page: &crate::services::Inbox, name: &str, bytes: &[u8]) {
-    page.lock().unwrap().push((name.to_string(), bytes.to_vec()));
+    page.lock().unwrap().push(crate::OpenArrival::file(name, bytes.to_vec()));
     app.drain_inbox();
     frame(app);
     app.run("shape.ellipse", json!({"x": 50, "y": 10, "width": 20, "height": 20})).unwrap();
@@ -440,7 +440,7 @@ fn a_file_the_page_opened_saves_back_under_its_name_with_host_save_in_place_on()
     }
     // A file that isn't a document still opens from its bytes (a swatch library, in its panel).
     let documents = app.session.documents().len();
-    page.lock().unwrap().push(("Brand.ase".into(), vectorcraft_testkit::ase::sample()));
+    page.lock().unwrap().push(crate::OpenArrival::file("Brand.ase", vectorcraft_testkit::ase::sample()));
     app.drain_inbox();
     assert!(!app.ui.status.starts_with("Couldn't open"), "{}", app.ui.status);
     assert_eq!(app.session.documents().len(), documents, "not opened as a document");
@@ -520,7 +520,7 @@ fn page_takes(app: &mut VectorcraftApp, page: &crate::services::Inbox, name: &st
     } else {
         HOSTED_SVG.to_vec()
     };
-    page.lock().unwrap().push((name.into(), bytes));
+    page.lock().unwrap().push(crate::OpenArrival::file(name, bytes));
     app.drain_inbox();
     frame(app);
     assert!(app.session.documents().iter().any(|st| st.path.as_deref() == Some(name)), "the page's file took {name}");

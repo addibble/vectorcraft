@@ -1953,3 +1953,19 @@ fn an_svg_dropped_off_the_canvas_of_a_native_floating_document_window_opens() {
     assert_eq!(app.session.documents().len(), 3, "SVG dropped off the canvas opens as a new document via window_files");
     assert_eq!(app.session.active_index(), Some(2), "the opened SVG document is active");
 }
+
+/// `file.close {discard: true}` without an `index` closes the active document unsaved with every
+/// window of it, as a host replacing the document needs: none of it is left to be saved later.
+#[test]
+fn discard_without_an_index_closes_the_document_with_all_its_windows() {
+    let mut app = app_with(1);
+    let ctx = crate::testing::ui_context();
+    frame(&mut app, &ctx, vec![]);
+    app.run("shape.rectangle", json!({"x": 0, "y": 0, "width": 10, "height": 10})).unwrap();
+    app.run("window.newWindow", json!({})).unwrap();
+    frame(&mut app, &ctx, vec![]);
+    app.run("file.close", json!({"discard": true})).unwrap();
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.session.documents().is_empty());
+    assert!(views::windows(&app).is_empty(), "no window of it is left");
+}
