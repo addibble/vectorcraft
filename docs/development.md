@@ -1,5 +1,7 @@
 # Development
 
+> **Last updated:** 2026-12-03 · **Change:** Web build › The wasm32 random source and clock: the plug-in worker picks its own, and `cargo xtask wasm` checks each browser binary's wasm dependencies alone.
+> **Last updated:** 2026-11-14 · **Change:** Web build › The wasm32 random source and clock: the binary picks getrandom's source and the plug-ins' clock; the engine's `word-doc` feature.
 > **Last updated:** 2026-11-24 · **Change:** Fonts: the interface font stack is the framework's, set up by `ui_fonts()` and installed by `embed::install`; `theme::install_fonts` is gone and the `interface-fonts` feature changes nothing.
 > **Last updated:** 2026-11-12 · **Change:** Tests canonicalize temporary roots and normalize Windows verbatim prefixes before comparing preset refusal paths or probing a case-variant script folder (#6860); production access checks unchanged.
 > **Last updated:** 2026-11-12 · **Change:** minor (clipboard failure helper follows its Linux/BSD and test callers; previously: Hindi catalog and zero/one plural rule; desktop Devanagari fallback and optional craft-fonts UI face; native review pending).
@@ -34,6 +36,23 @@ craft-fonts checkout adds the fonts the site serves beside the wasm: Trunk's `po
 [Arabic fonts and the web build](#arabic-fonts-and-the-web-build).
 
 Any static file server works for `dist/web`, for example `python3 -m http.server 8766` inside that directory. The release `.wasm` is about 17.5 MB, or 7.1 MB gzipped, so serve it with compression.
+
+**The wasm32 random source and clock.** On `wasm32-unknown-unknown` the binary, not a library,
+picks getrandom's random source (PDF encryption's keys in vectorcraft-pdf, the script engine's
+`Math.random` seed in vectorcraft-js), the plug-ins' clock for their run deadlines
+(vectorcraft-plugins' `web-clock` feature, the page's `performance.now()`) and the craft libraries'
+clock, languages and time zone (craft-platform's `js`, which turns on craft-host's and
+craft-i18n's), so a module with no imports can be built. The web app and its plug-in worker each
+turn on getrandom's `wasm_js`, craft-platform's `js` and `web-clock`, since trunk builds each binary
+on its own; vectorcraft-ui-egui turns on getrandom's `wasm_js` and `web-clock` on wasm32 for any
+page that draws its panels. `cargo xtask wasm` resolves each of the two binaries alone, from its
+normal dependencies as its wasm build does (a dev- or build-dependency turns on nothing in the
+wasm), and refuses one with a package of its tree, each version on its own, whose backend is off.
+An embedder that builds the engine alone into a module without JavaScript gives getrandom a source
+of its own (`--cfg getrandom_backend="custom"`), leaves `web-clock` off (plug-in runs then have no
+wall-clock limit; fuel and memory still stop them) and builds the engine without its `word-doc`
+feature, whose compound-file reader (cfb) keeps its clock in JavaScript: such a build refuses `.doc`
+files. `cargo xtask ci`'s `no-js-engine` step builds it so.
 
 URL flag: `?webgl` forces the WebGL2 backend.
 
@@ -201,6 +220,11 @@ embedder that brings every font itself at run time (`FontDb::add_font`, say a we
 own font catalogue) depends on the engine with `default-features = false` and doesn't ship them
 twice. Its font database starts without them: on the web and without craft-fonts it starts empty,
 and text has no glyphs until a font is added.
+
+`default-features = false` leaves out the engine's other default features too: `heif` and
+`word-doc` (Word 97-2003 documents placed as type). Such an embedder lists them among the features
+it turns on, `features = ["heif", "word-doc"]`, unless it means to refuse those files; on
+`vectorcraft-ui-egui` and `vectorcraft-mcp`, which pass `word-doc` through, it lists `word-doc`.
 
 An embedder that also hosts the egui panels depends on `vectorcraft-ui-egui` with
 `default-features = false` as well: its own `bundled-fonts` feature, on by default, turns the
@@ -591,8 +615,10 @@ Scores and hour estimates are unchanged.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-03 | minor | Web build › The wasm32 random source and clock: the plug-in worker turns on its own JavaScript backends (getrandom's `wasm_js`, craft-platform's `js`, `web-clock`), and `cargo xtask wasm` checks each browser binary's normal dependencies alone, each version of a crate on its own. |
 | 2026-12-02 | patch | Fonts (#10567): the Trunk hook `cargo xtask web-fonts` also publishes the interface's `startup` and `demand` faces under `fonts/ui/`, where `SERVED_FONTS` points; before, the site lacked them and the web interface drew those scripts as missing-glyph boxes. |
 | 2026-11-24 | minor | Fonts: the interface font stack is the framework's, set up by `ui_fonts()` and installed by `embed::install` (craft-fonts faces, the web's served faces, embedders); `theme::install_fonts` is gone and `interface-fonts` changes nothing. |
+| 2026-11-14 | minor | Web build › The wasm32 random source and clock: what the binary picks on wasm32 (getrandom's source, vectorcraft-plugins' `web-clock`), the engine's `word-doc` feature, and the `no-js-engine` step of `cargo xtask ci`. |
 | 2026-11-12 | minor | Tests (#6860): compare preset refusal roots after canonicalization and Windows display normalization; canonicalize the script fixture base before constructing `MAIN`. This keeps macOS `/var` → `/private/var` aliases from masking the case-sensitivity checks; no production-code change. |
 | 2026-11-12 | minor | Compile the clipboard failure helper only for Linux/BSD worker callers and unit tests; keep production macOS free of the unused helper without suppressing workspace dead-code warnings. |
 | 2026-11-06 | minor | Localisation: Hindi catalog, zero/one plurals, desktop and web font requirements; AI/MT draft, native review pending. |

@@ -23,7 +23,14 @@ vectorcraft-text = { workspace = true }
 kurbo = { workspace = true }
 image = { workspace = true }
 craft-image-codecs = { workspace = true }
-web-time = "1"
+web-time = { version = "1", optional = true }
+
+[features]
+# The page's clock on wasm32 (web-time), which the failure cache of DWG conversions reads. Off by
+# default, so an embedder without JavaScript can build a module with no imports: it has no clock
+# and keeps no failed conversion. The web app and vectorcraft-ui-egui turn it on, and any other
+# browser embedder must too.
+web-clock = ["dep:web-time"]
 
 [dev-dependencies]
 serde_json = { workspace = true }

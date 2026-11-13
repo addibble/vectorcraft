@@ -239,3 +239,18 @@ egui_extras = { git = "https://github.com/storytold/egui.git", rev = "c4550042e0
 egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 eframe = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }
+
+# A wasm32 build reaches the page's JavaScript only when the binary turns on `js` (craft-i18n's
+# locale and time zone, craft-host's and craft-platform's clock), from the fork's branch
+# wasm-js-opt-in, 3758a26b with that change. Each craft-libs crate those three reach comes
+# from the same commit, so none is in the graph twice.
+[patch."https://github.com/storytold/craft-libs"]
+craft-appkit = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
+craft-atomic = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
+craft-docpath = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
+craft-host = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
+craft-i18n = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
+craft-platform = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
+craft-theme = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
+craft-tracked = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
+craft-ui-macros = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }

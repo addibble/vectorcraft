@@ -14,7 +14,15 @@ name = "vectorcraft-plugin-worker"
 path = "src/main.rs"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-vectorcraft-plugins = { workspace = true }
+# The page's clock for plug-in run deadlines (performance.now()): the binary picks it on wasm32.
+vectorcraft-plugins = { workspace = true, features = ["web-clock"] }
+# The browser's crypto.getRandomValues for getrandom (the script engine's Math.random seed,
+# vectorcraft-js), and the page's clock, languages and time zone for the craft libraries
+# (craft-platform's `js`, which turns on craft-host's and craft-i18n's): the binary picks them, not
+# the library, as the web app does. trunk builds this binary on its own, so it can't borrow the web
+# app's.
+getrandom = { version = "0.4", features = ["wasm_js"] }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0", features = ["js"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["DedicatedWorkerGlobalScope", "MessageEvent"] }
