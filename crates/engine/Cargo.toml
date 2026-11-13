@@ -77,6 +77,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
+# document.query, document.patch and document.schema over the model's JSON; the schema itself is
+# schemars' on the model's types.
+craft-jsonquery = { workspace = true }
+schemars = { workspace = true }
 
 # Whether a recovery area folder is this account's own (`FolderStore::own_area`), and opening a
 # file without following a link (`store::read_capped_plain`). Already in Cargo.lock (tempfile,

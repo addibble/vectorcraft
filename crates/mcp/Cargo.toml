@@ -25,6 +25,8 @@ vectorcraft-tools = { workspace = true }
 vectorcraft-geom = { workspace = true }
 vectorcraft-doc = { workspace = true }
 craft = { workspace = true, features = ["automation"] }
+# The document tools' definitions (query_document, document_schema, patch_document).
+craft-jsonquery = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
 
