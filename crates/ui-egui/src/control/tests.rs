@@ -959,6 +959,21 @@ fn render_takes_the_artboard_asked_for() {
     assert_eq!([&r["result"]["width"], &r["result"]["height"]].map(Value::as_u64), [Some(64), Some(64)], "null keeps the default: {r}");
 }
 
+/// `ui.set {cursorScale}`, which was removed, is refused by name, and nothing else in the request is set;
+/// a null one is left out as any null is.
+#[test]
+fn ui_set_refuses_the_removed_cursor_scale() {
+    let mut app = VectorcraftApp::new(Session::new(), Services::default());
+    let r = input_request(&mut app, "ui.set", json!({"cursorScale": 2, "grid": true}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r.to_string().contains("cursorScale"), "{r}");
+    assert!(!app.ui.view.grid, "nothing is set");
+    // Null is the key left out: the rest is set.
+    let r = input_request(&mut app, "ui.set", json!({"cursorScale": null, "grid": true}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(app.ui.view.grid);
+}
+
 /// Each method of the control table reaches its handler and refuses a param of the wrong type before
 /// it changes anything; the app's own commands refuse one too, and omitting it or giving null keeps
 /// its default.

@@ -1540,6 +1540,7 @@ fn dispatch(app: &mut VectorcraftApp, ctx: &egui::Context, method: &str, p: &Val
             Some(r) => wrap(r),
             None => err(format!("unknown method `{method}`")),
         },
+        "ui.widgets" => wrap(widget_list::widgets(app, ctx, p)),
         "ui.set" => set_ui(app, p),
         "ui.dialog.set" | "ui.dialog.confirm" | "ui.dialog.cancel" => {
             // Create Object Mosaic and Width Point convert against the selection as it is now.
@@ -1870,6 +1871,8 @@ fn with_data(mut result: Value, png: Option<&[u8]>) -> Value {
     result
 }
 
+pub(crate) mod widget_list;
+
 #[cfg(test)]
 mod tests;
 
@@ -2113,6 +2116,12 @@ fn queue_drag(app: &VectorcraftApp, ctx: &egui::Context, p: &Value) -> Result<()
 /// `ui.set`: view flags, panels and status.
 fn set_ui(app: &mut VectorcraftApp, p: &Value) -> Reply {
     let s = |k: &str| p.get(k).and_then(Value::as_str);
+    // `cursorScale` sized the canvas's cursor glyphs, which the craft UI (#8800) draws itself: a
+    // caller still sending it hears so rather than seeing nothing change. Null, as everywhere here,
+    // is the key left out.
+    if p.get("cursorScale").is_some_and(|v| !v.is_null()) {
+        return err("`cursorScale` was removed: the canvas's cursors are the UI's own and ui.set no longer sizes them");
+    }
     // A flag of the wrong type is refused before anything is set.
     let flags = ["rulers", "outline", "grid", "smartGuides", "boundingBox", "controlBar", "imageTracePreview"];
     if let Some(e) = flags.iter().find_map(|k| crate::menus::opt_bool(p, k).err()) {
