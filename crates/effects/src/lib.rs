@@ -72,8 +72,9 @@ pub use adjust::{
     is_channel,
 };
 pub use bake::{
-    StrokeArt, WrittenLayers, bake_appearance, bake_art, bake_document, bake_document_placing_symbols, bake_type_appearance, expand_art, expand_leaf,
-    fresh_ids, fresh_ids_with, needs_bake, try_bake_appearance,
+    DrawnFirst, StrokeArt, WrittenLayers, bake_appearance, bake_art, bake_document, bake_document_placing_symbols, bake_pieces, bake_type_appearance,
+    drawn_first, expand_art, expand_leaf, expand_leaf_unbuilt, fresh_ids, fresh_ids_with, needs_bake, three_d_of, three_d_or_first,
+    try_bake_appearance,
 };
 pub use clip::{
     PieceAlpha, WarpSeams, clip_outline, clip_outline_for_output, knockout_silhouette, outline_clip_glyphs, reshaped_clip_outline,

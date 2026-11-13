@@ -1799,6 +1799,66 @@ fn holds_seeded(d: &Document, n: &Node) -> bool {
         }
 }
 
+/// Remove from `art` and everything inside it the raster effects of the kinds `object` has (its own,
+/// or its fills' and strokes'), which the 3D art passes to its faces with their options as it lays
+/// them out: the object's image draws those. A raster effect of another kind the art has of its own
+/// (a 3D shadow's Gaussian Blur, the light's Softness) stays; one of a kind the object has too goes.
+fn strip_own_raster(art: &mut Node, object: &Node) {
+    let own: Vec<&str> = std::iter::once(&object.appearance.effects)
+        .chain(object.appearance.items.iter().map(|i| i.effects()))
+        .flatten()
+        .filter(|e| effects::is_raster(&e.id))
+        .map(|e| e.id.as_str())
+        .collect();
+    fn walk(n: &mut Node, own: &[&str]) {
+        let keep = |e: &Effect| !effects::is_raster(&e.id) || !own.contains(&e.id.as_str());
+        n.appearance.effects.retain(keep);
+        for it in &mut n.appearance.items {
+            it.effects_mut().retain(keep);
+        }
+        for c in n.children_mut().into_iter().flatten().filter(|c| !c.is_ruler_guide()) {
+            walk(Arc::make_mut(c), own);
+        }
+    }
+    walk(art, &own);
+}
+
+/// What [`expanded_node`] makes of an object's 3D effects before the rest of its appearance.
+struct ThreeDFirst {
+    /// The image of the object with its raster effects, when they make it one and it has a 3D
+    /// effect: made first, so that a 3D effect is built only when it can't be.
+    image: Option<Option<(Node, bool)>>,
+    /// The object becomes that image (blur, feather, inner glow), drawn into it as the canvas
+    /// draws it, its 3D effect and color adjustments with it: no art is built for it.
+    as_drawn: bool,
+    /// Its 3D effects were built here: one that built nothing isn't built again.
+    tried: bool,
+    /// Their art, which takes the color adjustments after it is shaded ([`effects::three_d_of`]).
+    built: Option<Node>,
+    /// Vector Halftone's dots, drawn in their place, sampled from them as the canvas samples them
+    /// (once, [`effects::three_d_or_first`]).
+    halftone: Option<Node>,
+}
+
+/// [`ThreeDFirst`] for `n`, its early image spending `raster` (`Err` when it would go past it).
+fn three_d_first(d: &mut Document, n: &Node, raster: &mut RasterBudget) -> std::result::Result<ThreeDFirst, OverBudget> {
+    let row = rasterfx::split_at(n);
+    let fx = rasterfx::raster_fx_below(n, row);
+    let whole_image = !fx.is_empty() && !fx.iter().all(effects::RasterFx::is_below);
+    let three_d = effects::has_revolve(n) || effects::has_solid(n);
+    let image = (whole_image && three_d).then(|| raster_image(d, n, row, raster)).transpose()?;
+    let as_drawn = matches!(image, Some(Some((_, false))));
+    let tried = three_d && !as_drawn;
+    // Its faces recolored from the pixels a host supplied for a linked image (link sources), as
+    // the color adjustments below are.
+    let (built, halftone) = match tried.then(|| crate::link_sources::with_supplied(d, |d| effects::three_d_or_first(d, n, true))) {
+        Some(effects::DrawnFirst::ThreeD(m)) => (Some(m), None),
+        Some(effects::DrawnFirst::Halftone(m)) => (None, Some(m)),
+        _ => (None, None),
+    };
+    Ok(ThreeDFirst { image, as_drawn, tried, built, halftone })
+}
+
 /// [`expand_node`] of `n`, which need not be in `d`: `n` with its appearance expanded, `None` when
 /// there is nothing to expand or the object is left as it is because of a raster limit or a
 /// stroke outline failure. `raster` counts objects left for each of those reasons. `out` gets the
@@ -1911,13 +1971,6 @@ fn expanded_art(
     let mut changed = false;
     // Is `n` in `out` yet?
     let mut listed_n = false;
-    // A symbol instance's fill tints its art before the adjustment, as the canvas draws it.
-    let symbol_art = match &n.kind {
-        NodeKind::SymbolInstance { symbol, .. } if effects::has_adjustment(&n) => {
-            d.symbols.iter().find(|s| s.name == *symbol).map(|s| vectorcraft_render::instance_art(&s.art, &n))
-        }
-        _ => None,
-    };
     // If expansion leaves `n` as it is, discard the images made for it and its pieces.
     let images_before = (effects::has_adjustment(&n)
         || !rasterfx::raster_fx(&n).is_empty()
@@ -1939,13 +1992,27 @@ fn expanded_art(
         (raster.images, raster.pixels) = budget_before;
         raster.leave_parent(left_before);
     };
-    if effects::has_adjustment(&n) {
+    let Some(Ok(ThreeDFirst { image: mut early_image, as_drawn, tried, mut built, halftone })) =
+        raster.try_complete(|raster| three_d_first(d, &n, raster))
+    else {
+        leave(d, out, raster);
+        return None;
+    };
+    if effects::has_adjustment(&n) && built.is_none() && halftone.is_none() && !as_drawn {
+        // A symbol instance's fill tints its art before the adjustment, as the canvas draws it.
+        let symbol_art = match &n.kind {
+            NodeKind::SymbolInstance { symbol, .. } if effects::has_adjustment(&n) => {
+                d.symbols.iter().find(|s| s.name == *symbol).map(|s| vectorcraft_render::instance_art(&s.art, &n))
+            }
+            _ => None,
+        };
         let Some(adjusted) = raster.try_complete(|_| crate::link_sources::with_supplied(d, |d| effects::adjust_in_document(d, &n, symbol_art)))
         else {
             leave(d, out, raster);
             return None;
         };
         if let Some(m) = adjusted {
+            early_image = None;
             out.push((id, 0));
             listed_n = true;
             n = m;
@@ -1965,7 +2032,7 @@ fn expanded_art(
         return Some(m);
     }
     // Vector Halftone: the object becomes its dots, a group (with `id`) of paths with ids of their own.
-    let Some(halftone) = raster.try_complete(|_| vectorcraft_render::addons::halftone::art(d, &n)) else {
+    let Some(halftone) = raster.try_complete(|_| halftone.or_else(|| vectorcraft_render::addons::halftone::art(d, &n))) else {
         leave(d, out, raster);
         return None;
     };
@@ -1990,7 +2057,7 @@ fn expanded_art(
     let image = raster.try_complete(|raster| {
         changed |= copies_carrying_raster(d, &mut n, brushes, skip, &mut members, (out, &mut listed_n), raster)?;
         let row = rasterfx::split_at(&n);
-        raster_image(d, &n, row, raster).map(|image| (row, image))
+        early_image.map_or_else(|| raster_image(d, &n, row, raster), Ok).map(|image| (row, image))
     });
     let Some(Ok((row, image))) = image else {
         leave(d, out, raster);
@@ -2020,9 +2087,12 @@ fn expanded_art(
         Some((image, false)) => Some(rasterfx::replace_with_image(v, image)),
         image => {
             let m = raster.try_complete(|raster| {
-                if (container || matches!(n.kind, NodeKind::Text(_))) && (effects::has_solid(&v) || effects::has_revolve(&v)) {
+                if let Some(mut art) = built.take() {
+                    strip_own_raster(&mut art, &n);
+                    Ok::<_, OverBudget>(Some(effects::bake_pieces(d, art)))
+                } else if !as_drawn && (container || matches!(n.kind, NodeKind::Text(_))) && (effects::has_solid(&v) || effects::has_revolve(&v)) {
                     // A 3D effect on a group or layer, or on type: the shaded faces of its solids.
-                    Ok::<_, OverBudget>(effects::expand_leaf(d, &v, &mut stroke_art))
+                    Ok(effects::expand_leaf_unbuilt(d, &v, &mut stroke_art))
                 } else if container {
                     // A group's or layer's own fills and strokes become art among its members.
                     effects::evaluate_container(Some(&*d), &v)
@@ -2035,7 +2105,7 @@ fn expanded_art(
                     && !effects::has_transform_art(&v)
                     && !effects::has_transform_copies(&v)
                 {
-                    Ok(effects::expand_leaf(d, &v, &mut stroke_art))
+                    Ok(if tried { effects::expand_leaf_unbuilt(d, &v, &mut stroke_art) } else { effects::expand_leaf(d, &v, &mut stroke_art) })
                 } else {
                     // Type, images, symbol instances, live objects (and paths whose Transform effect copies
                     // them, each copy an object of its own, or changes their fills and strokes): through
