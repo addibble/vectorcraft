@@ -1429,8 +1429,19 @@ pub(crate) fn relayout_text(s: &mut Session) {
     for d in &mut s.docs {
         // No preview yet: the snapshot is the document, and stays it.
         let snapshot_is_doc = d.interaction.as_ref().is_some_and(|it| std::sync::Arc::ptr_eq(&it.doc, &d.doc));
+        let before = d.doc.clone();
         if has_type(&d.doc) {
+            let saved = d.saved_doc.clone();
             d.change_unsaved(|doc| relayout_doc(std::sync::Arc::make_mut(doc)));
+            // Still unmodified as against the document saved before, it stays the saved one: a
+            // saved document laid out again isn't a save, which leaving opacity mask editing tells
+            // by the saved document ([`super::maskedit::leave`]).
+            if !std::sync::Arc::ptr_eq(&saved, &d.saved_doc) {
+                let now = std::mem::replace(&mut d.saved_doc, saved);
+                if d.is_dirty() {
+                    d.saved_doc = now;
+                }
+            }
         }
         if snapshot_is_doc {
             if let Some(it) = &mut d.interaction {
@@ -1451,9 +1462,10 @@ pub(crate) fn relayout_text(s: &mut Session) {
         for e in h.undo.iter_mut().chain(h.redo.iter_mut()).chain(h.set_aside.iter_mut().flatten()) {
             e.relayout = true;
         }
-        // The redo steps leaving symbol editing mode brings back, and the documents an undo scope
-        // kept to go back to ([`DocState::relayouts`]).
-        d.symbol_edit_return.relayout_later();
+        // The redo steps leaving symbol or opacity mask editing mode brings back, and the documents
+        // an undo scope kept to go back to ([`DocState::relayouts`]).
+        d.symbol_edit_return.relayout_later(&before, &d.doc);
+        d.mask_edit_return.relayout_later(&before, &d.doc);
         d.relayouts += 1;
         d.revision += 1;
     }
@@ -1973,8 +1985,14 @@ mod tests {
             if matches!(end, "symbol" | "redo") {
                 s.execute("symbol.new", &json!({"name": family})).unwrap();
             }
-            if end == "redo" {
-                // A redo step that entering symbol editing mode keeps aside.
+            if matches!(end, "mask" | "mask redo") {
+                let white = s.execute("shape.rectangle", &json!({"x": 10, "y": 120, "width": 10, "height": 20})).unwrap()["id"].clone();
+                s.execute("paint.setFill", &json!({"color": "#ffffff", "ids": [white]})).unwrap();
+                s.execute("select.set", &json!({"ids": [rect, white]})).unwrap();
+                s.execute("transparency.makeOpacityMask", &json!({})).unwrap();
+            }
+            if matches!(end, "redo" | "mask redo") {
+                // A redo step that entering symbol or opacity mask editing mode keeps aside.
                 s.execute("object.move", &json!({"dx": 5, "dy": 0})).unwrap();
                 s.execute("edit.undo", &json!({})).unwrap();
             }
@@ -1984,6 +2002,10 @@ mod tests {
             let scope = match end {
                 "symbol" | "redo" => {
                     s.execute("symbol.edit", &json!({})).unwrap();
+                    None
+                }
+                "mask" | "mask redo" => {
+                    s.execute("transparency.editOpacityMask", &json!({"id": rect})).unwrap();
                     None
                 }
                 "group" => {
@@ -2008,6 +2030,10 @@ mod tests {
                     s.execute("symbol.exitEditing", &json!({})).unwrap();
                     assert!(s.doc().unwrap().doc.symbol_edit.is_none());
                 }
+                "mask" | "mask redo" => {
+                    s.execute("transparency.stopEditingOpacityMask", &json!({})).unwrap();
+                    assert!(s.doc().unwrap().doc.mask_edit.is_none());
+                }
                 "group" => s.end_undo_group(true),
                 _ => {
                     s.end_undo_scope(scope.unwrap(), true);
@@ -2016,11 +2042,37 @@ mod tests {
             }
             assert_eq!(bounds(&s), laid_out, "{end}: the type brought back keeps the added face's bounds");
             assert!(!s.doc().unwrap().is_dirty(), "{end}: the saved document is unmodified");
-            if end == "redo" {
+            if matches!(end, "redo" | "mask redo") {
                 s.execute("edit.redo", &json!({})).unwrap();
                 assert_eq!(bounds(&s), laid_out, "the step redone after leaving too");
             }
         }
+    }
+
+    /// Saved while editing an opacity mask that holds type, then laid out again with a face added:
+    /// leaving keeps the document saved, as leaving after a save does.
+    #[test]
+    fn saved_while_editing_a_mask_of_type_stays_saved_through_a_relayout() {
+        let _fonts = crate::adding_fonts();
+        let db = vectorcraft_text::FontDb::global();
+        let family = "Restore Rl F7";
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 400, "height": 200})).unwrap();
+        let rect = s.execute("shape.rectangle", &json!({"x": 10, "y": 10, "width": 300, "height": 100})).unwrap()["id"].clone();
+        let text = s
+            .execute("text.create", &json!({"x": 10, "y": 50, "text": "Wide words here", "font": family, "style": "Bold", "color": "#ffffff"}))
+            .unwrap()["id"]
+            .clone();
+        s.execute("select.set", &json!({"ids": [rect, text]})).unwrap();
+        s.execute("transparency.makeOpacityMask", &json!({})).unwrap();
+        s.execute("transparency.editOpacityMask", &json!({"id": rect})).unwrap();
+        s.doc_mut().unwrap().mark_saved();
+        assert!(db.add_font(vectorcraft_testkit::fonts::renamed(family)) > 0);
+        crate::cmd::fontfiles::relayout_type(&mut s);
+        assert!(!s.doc().unwrap().is_dirty(), "laid out again: still saved");
+        s.execute("transparency.stopEditingOpacityMask", &json!({})).unwrap();
+        assert!(s.doc().unwrap().doc.mask_edit.is_none());
+        assert!(!s.doc().unwrap().is_dirty(), "saved while editing, leaving keeps it saved");
     }
 
     #[test]
@@ -2031,6 +2083,16 @@ mod tests {
     #[test]
     fn a_redo_after_leaving_symbol_editing_brings_back_laid_out_type() {
         brings_back_laid_out_type("Restore Rl F2", "redo");
+    }
+
+    #[test]
+    fn leaving_opacity_mask_editing_brings_back_laid_out_type() {
+        brings_back_laid_out_type("Restore Rl F5", "mask");
+    }
+
+    #[test]
+    fn a_redo_after_leaving_opacity_mask_editing_brings_back_laid_out_type() {
+        brings_back_laid_out_type("Restore Rl F6", "mask redo");
     }
 
     #[test]

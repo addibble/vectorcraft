@@ -95,6 +95,8 @@ pub struct DocState {
     /// ([`cmd::fonts::relayout_text`]): a document kept from before, which an undo scope's Cancel
     /// brings back, is laid out again then too.
     pub(crate) relayouts: u64,
+    /// What leaving opacity mask editing goes back to ([`cmd::maskedit`]).
+    pub(crate) mask_edit_return: cmd::symboledit::Return,
     pub interaction: Option<Interaction>,
     /// Edits made while this is open are one undo step (a scrubbed numeric field).
     pub undo_group: Option<UndoGroup>,
@@ -550,6 +552,7 @@ impl DocState {
             global_edit_forms: Default::default(),
             symbol_edit_return: Default::default(),
             relayouts: 0,
+            mask_edit_return: Default::default(),
             interaction: None,
             undo_group: None,
             effect_step: None,
@@ -772,6 +775,15 @@ impl DocState {
         f(&mut it.doc);
         if !std::ptr::eq(before.as_ptr(), Arc::as_ptr(&it.doc)) {
             self.unsaved_changes.replaced(before, &it.doc);
+        }
+    }
+    /// Note that the edit that replaced `before` changed nothing that is saved (entering or leaving
+    /// an edit mode, whose temporary layer saving leaves out), though it keeps its undo step: a
+    /// document saved as `before` stays saved, and a save or recovery copy taken of `before` counts
+    /// as having its content ([`DocState::same_content`]), as after [`DocState::change_unsaved`].
+    pub(crate) fn saved_content_kept(&mut self, before: &Arc<Document>) {
+        if !Arc::ptr_eq(before, &self.doc) {
+            self.unsaved_changes.replaced(Arc::downgrade(before), &self.doc);
         }
     }
     /// Keep what interaction `it` (taken from this document) changed, as one undo step.
