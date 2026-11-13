@@ -622,6 +622,8 @@ fn native_version_is_a_menu_of_the_versions_vectorcraft_writes() {
     let (mut app, written, _) = desktop("art.vectorcraft");
     assert_eq!(save_as(&mut app, "file.saveAs").as_deref(), Some(KIND));
     assert_eq!(native_version_of(&dialog(&mut app)), vectorcraft_format::VERSION);
+    // No release reads the versions after the one releases write: this version is the first.
+    assert!(NATIVE_VERSIONS.iter().all(|(n, release)| release.is_none() == (*n > vectorcraft_format::RELEASED_VERSION)));
     // Use Compression takes input only while the version can be compressed: set it first.
     set(&mut app, "compress", json!(true));
     set(&mut app, "version", json!("2"));

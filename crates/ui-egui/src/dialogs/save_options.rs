@@ -287,7 +287,12 @@ fn option_rows(f: &Format, o: &FormatOption, menus: &Arc<Menus>, legacy: bool) -
             let versions = NATIVE_VERSIONS
                 .iter()
                 .map(|(n, release)| {
-                    let name = crate::i18n::fmt(tl!("VectorCraft {release} and later (version {n})"), &[("release", release), ("n", &n.to_string())]);
+                    let name = match release {
+                        Some(release) => {
+                            crate::i18n::fmt(tl!("VectorCraft {release} and later (version {n})"), &[("release", release), ("n", &n.to_string())])
+                        }
+                        None => crate::i18n::fmt(tl!("This version of VectorCraft and later (version {n})"), &[("n", &n.to_string())]),
+                    };
                     (n.to_string(), Label::from(name))
                 })
                 .collect();
@@ -482,8 +487,10 @@ impl craft::behavior::ItemSource<usize> for Boards {
 }
 
 /// The native versions VectorCraft writes, newest first, each with the first release that reads
-/// it (the format version each release tag writes: 2 in 0.1, 3 from 0.2, 4 from 0.8).
-const NATIVE_VERSIONS: [(u32, &str); 4] = [(4, "0.8"), (3, "0.2"), (2, "0.1"), (1, "0.1")];
+/// it (the format version each release tag writes: 2 in 0.1, 3 from 0.2, 4 from 0.8); `None` for
+/// the versions after [`vectorcraft_format::RELEASED_VERSION`], which no release reads: this
+/// version of VectorCraft is the first.
+const NATIVE_VERSIONS: [(u32, Option<&str>); 6] = [(6, None), (5, None), (4, Some("0.8")), (3, Some("0.2")), (2, Some("0.1")), (1, Some("0.1"))];
 
 /// The native version the dialog will write (the current one unless chosen).
 fn native_version_of(fields: &DialogFields) -> u32 {
