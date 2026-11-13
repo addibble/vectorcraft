@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use craft::host::target::ShellInfo;
 use craft::host::{AppInfo, InlineJobs};
@@ -24,9 +24,10 @@ use wasm_bindgen::JsCast as _;
 
 use crate::file_drops::{DragPosition, DropBatch, FileDrops};
 use crate::locks::WebLocks;
+use crate::parent_store::ParentStore;
 use crate::pencil::SharedPointers;
 
-pub(crate) type Inbox = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+pub(crate) use vectorcraft_ui_egui::{Inbox, OpenArrival};
 
 /// The files waiting to open, by where they came from (`Services::inbox` and `page_inbox`). The
 /// browser's file chooser answers through the host's file service ([`BrowserFiles`]), not here.
@@ -50,7 +51,7 @@ struct Pasted {
     ctx: Option<egui::Context>,
 }
 
-const CANVAS_ID: &str = "vectorcraft_canvas";
+pub(crate) const CANVAS_ID: &str = "vectorcraft_canvas";
 const LOADING_ID: &str = "vectorcraft_loading";
 
 /// How many times the page starts again with new graphics after losing them before it gives up
@@ -70,9 +71,10 @@ struct Host {
     /// The running app's context, for the page's key listener (`crate::keys`), which is installed
     /// before the first frame; every start after lost graphics fills it again.
     ctx: crate::keys::ContextSlot,
-    /// The page's Web Locks for Data Recovery, started once before the first frame: a graphics
-    /// restart keeps them, so the tab stays the owner of its recovery area.
-    locks: Option<WebLocks>,
+    /// Data Recovery's store, with the page's Web Locks started once before the first frame: a
+    /// graphics restart keeps both, so the tab stays the owner of its recovery area and keeps the
+    /// entries the parent gave it.
+    recovery: Arc<dyn RecoveryStore>,
     /// Graphics restarts so far.
     restarts: u32,
     /// The page embedding VectorCraft (`?host=parent`).
@@ -89,6 +91,18 @@ pub fn start() {
     wasm_bindgen_futures::spawn_local(async move {
         // Before the first frame, which looks for copies a crash left behind.
         let locks = WebLocks::start(RECOVERY_PREFIX).await;
+        // `?host=parent`: a same-origin page framing VectorCraft (such as a Nextcloud app) opens
+        // files in it and stores what it saves (`host`).
+        let mut bridge = if query_param("host").as_deref() == Some("parent") { crate::host::Bridge::new() } else { None };
+        // `&recovery=parent`: it keeps Data Recovery's copies too, in place of local storage.
+        let recovery: Arc<dyn RecoveryStore> = match bridge.as_mut().filter(|_| query_param("recovery").as_deref() == Some("parent")) {
+            Some(bridge) => {
+                let store = Arc::new(ParentStore::new(Box::new(crate::host::post_recovery), Box::new(browser_now)));
+                bridge.keep_recovery(store.clone());
+                Arc::new(ParentRecovery { store, locks })
+            }
+            None => Arc::new(BrowserStore { locks }),
+        };
         // Fallback fonts the first frame needs (Noto Sans Arabic), fetched while the loading text
         // shows; the rest load in the background once the app runs.
         crate::fonts::load_startup_fonts().await;
@@ -100,11 +114,9 @@ pub fn start() {
             pasted: Rc::default(),
             pointers: SharedPointers::default(),
             ctx: crate::keys::ContextSlot::default(),
-            locks,
+            recovery,
             restarts: 0,
-            // `?host=parent`: a same-origin page framing VectorCraft (such as a Nextcloud app)
-            // opens files in it and stores what it saves (`host`).
-            bridge: if query_param("host").as_deref() == Some("parent") { crate::host::Bridge::new() } else { None },
+            bridge,
         };
         track_paste(&host.pasted);
         crate::keys::keep_app_keys(host.ctx.clone());
@@ -171,7 +183,7 @@ async fn run(host: Host, canvas: web_sys::HtmlCanvasElement, moving: Option<Movi
                     .jobs(Arc::new(InlineJobs))
                     .files(Arc::new(files))
                     .install(ctx);
-                let mut services = services(host.inbox.clone(), host.place_inbox.clone(), host.locks.clone(), ctx.clone());
+                let mut services = services(host.inbox.clone(), host.place_inbox.clone(), ctx.clone(), host.recovery.clone());
                 if let Some(bridge) = &host.bridge {
                     bridge.connect(&mut services);
                 }
@@ -434,6 +446,11 @@ impl eframe::App for WebShell {
             self.restart(&why);
         }
         let Some(app) = &mut self.app else { return };
+        // The embedding page's hidden commands, menus and mark, empty-window message and link, and
+        // its answers to saves, heard after the saves posted (`host`).
+        if let Some(bridge) = &self.host.bridge {
+            bridge.configure(app);
+        }
         // Fonts a host supplies (RFC-0034): the latest index set it gave replaces the last; the faces
         // type asked for are fetched, and those fetched join once they pass their checks, the type
         // laid out again once for all of them. One that fails is a missing font, with Activate.
@@ -455,6 +472,12 @@ impl eframe::App for WebShell {
             app.font_source_failed(&src.family, &reason);
         }
         app.tick(ctx);
+        // After the tick: the saves it posted, and whether anything is unsaved now. A hidden tab
+        // runs this pass alone, with no UI pass after it.
+        if let Some(bridge) = &self.host.bridge {
+            bridge.follow_saves(app);
+            bridge.report_dirty(app);
+        }
         embed::logic(ctx, || app.close_decision());
     }
 
@@ -490,7 +513,7 @@ impl eframe::App for WebShell {
                                     DropTarget::Place(d) => {
                                         place_inbox.lock().unwrap_or_else(|e| e.into_inner()).push(PlaceArrival { name, bytes, drop: d })
                                     }
-                                    DropTarget::Open => inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, bytes)),
+                                    DropTarget::Open => inbox.lock().unwrap_or_else(|e| e.into_inner()).push(OpenArrival::file(name, bytes)),
                                 }
                                 repaint.request_repaint();
                             }
@@ -501,7 +524,9 @@ impl eframe::App for WebShell {
             }
             app.ui(ui);
             if let Some(bridge) = &self.host.bridge {
+                bridge.follow_saves(app);
                 bridge.report_dirty(app);
+                bridge.report_link(app);
             }
         }
         // Type laid out in this frame may have asked for host faces: the next frame fetches them,
@@ -512,7 +537,7 @@ impl eframe::App for WebShell {
     }
 }
 
-fn services(inbox: OpenInboxes, place_inbox: PlaceInbox, locks: Option<WebLocks>, ctx: egui::Context) -> Services {
+fn services(inbox: OpenInboxes, place_inbox: PlaceInbox, ctx: egui::Context, recovery: Arc<dyn RecoveryStore>) -> Services {
     Services {
         // Plug-ins are checked and filters run in workers of their own, off the page.
         plugin_workers: vectorcraft_ui_egui::plugin_runs::workers(Box::new(crate::plugin_workers::PageWorkers { ctx })),
@@ -522,7 +547,7 @@ fn services(inbox: OpenInboxes, place_inbox: PlaceInbox, locks: Option<WebLocks>
         page_inbox: Some(inbox.page),
         // Files dropped on the canvas to place.
         place_inbox: Some(place_inbox),
-        recovery_store: Some(Arc::new(BrowserStore { locks })),
+        recovery_store: Some(recovery),
         // File → Print: the browser's print dialog.
         print: Some(Box::new(BrowserPrint)),
         ..Default::default()
@@ -570,12 +595,54 @@ impl RecoveryStore for BrowserStore {
         "browser storage".into()
     }
     fn now(&self) -> Option<i64> {
-        Some((js_sys::Date::now() / 1000.0) as i64)
+        browser_now()
     }
     fn announce(&self, area: &str) -> Option<Hold> {
         self.locks.as_ref()?.hold(area)
     }
     fn announced(&self, area: &str) -> Option<bool> {
+        self.locks.as_ref().map(|l| l.held(area))
+    }
+}
+
+/// The browser's clock, in Unix seconds.
+fn browser_now() -> Option<i64> {
+    Some((js_sys::Date::now() / 1000.0) as i64)
+}
+
+/// Data Recovery's store when the parent page keeps the copies (`&recovery=parent`): the entries
+/// it holds and posts ([`ParentStore`]), with this browser's Web Locks. A tab of this browser that
+/// still runs holds its lock; one elsewhere (another device the parent gave entries from) is told
+/// apart by its heartbeat alone, since its lock isn't held here.
+struct ParentRecovery {
+    store: Arc<ParentStore>,
+    locks: Option<WebLocks>,
+}
+
+impl RecoveryStore for ParentRecovery {
+    fn list(&self) -> Result<Vec<String>, String> {
+        self.store.list()
+    }
+    fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+        self.store.read(name)
+    }
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.store.write(name, bytes)
+    }
+    fn remove(&self, name: &str) -> Result<(), String> {
+        self.store.remove(name)
+    }
+    fn location(&self) -> String {
+        self.store.location()
+    }
+    fn now(&self) -> Option<i64> {
+        self.store.now()
+    }
+    fn announce(&self, area: &str) -> Option<Hold> {
+        self.locks.as_ref()?.hold(area)
+    }
+    fn announced(&self, area: &str) -> Option<bool> {
+        // Not held here is no word on a tab elsewhere: the heartbeat decides (`unwrap_or(false)`).
         self.locks.as_ref().map(|l| l.held(area))
     }
 }
