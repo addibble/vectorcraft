@@ -1382,6 +1382,55 @@ fn a_draft_draws_the_low_quality_image() {
     }
 }
 
+/// [`crate::drawn_first`] chooses the build as the canvas, exports and Expand Appearance draw it:
+/// a draft makes the Low quality image, drawing the effect's own quality, and Expand Appearance
+/// ignores a draft.
+#[test]
+fn drawn_first_chooses_the_build_by_draft_and_expand() {
+    let pixels = |art: &Node| images(art).iter().map(|i| i.pixels.as_ref().map(|b| b.bytes.to_vec())).collect::<Vec<_>>();
+    let nodes = |art: &Node| {
+        let mut count = 0;
+        art.walk(&mut |_| count += 1);
+        count
+    };
+    let doc = vectorcraft_doc::Document::new(400.0, 400.0);
+    let first = |n: &Node, expand: bool, draft: bool| match crate::drawn_first(&doc, n, |_, _| None, expand, draft) {
+        crate::DrawnFirst::ThreeD(m) => m,
+        _ => panic!("no 3D art for {n:?}"),
+    };
+    for id in FOUR {
+        let at = |quality: &str| solid_square(id, Color::rgb(0.2, 0.5, 0.8), json!({"render": {"mode": "rendered", "quality": quality}}));
+        let (low, high) = (at("low"), at("high"));
+        let low_image = pixels(&drawn(&low));
+        assert_eq!(pixels(&first(&high, false, true)), low_image, "{id}: a draft draws the Low image");
+        assert_eq!(pixels(&first(&high, false, false)), pixels(&drawn(&high)), "{id}: not a draft draws the effect's own quality");
+        assert_ne!(pixels(&first(&high, false, false)), low_image, "{id}: and that is not the Low image");
+        let (plain, drafted) = (first(&high, true, false), first(&high, true, true));
+        assert_eq!((pixels(&plain), nodes(&plain)), (pixels(&drafted), nodes(&drafted)), "{id}: Expand Appearance ignores a draft");
+        assert_ne!(pixels(&drafted), low_image, "{id}: Expand Appearance makes no Low image");
+    }
+}
+
+/// The canvas draws Revolve's art in an object's place when it has any; the solid effect's art is
+/// built only when Revolve builds none.
+#[test]
+fn drawn_first_builds_the_solid_only_when_revolve_draws_nothing() {
+    let doc = vectorcraft_doc::Document::new(400.0, 400.0);
+    let params = json!({"render": {"mode": "rendered", "quality": "low"}});
+    let mut both = solid_square(crate::REVOLVE, Color::rgb(0.2, 0.5, 0.8), params.clone());
+    both.appearance.effects.push(crate::new_effect(super::super::EXTRUDE, &params).unwrap());
+    let built = |f: &dyn Fn()| {
+        super::super::SOLIDS_BUILT.with(|b| b.set(0));
+        f();
+        super::super::SOLIDS_BUILT.with(std::cell::Cell::get)
+    };
+    let revolve_only = built(&|| assert!(crate::revolve_art_drawn_in(Some(&doc), &both).is_some()));
+    let solid_only = built(&|| assert!(super::super::solid_art_drawn_in(Some(&doc), &both).is_some()));
+    assert!(solid_only > 0, "the solid builds solids");
+    let first = built(&|| assert!(matches!(crate::drawn_first(&doc, &both, |_, _| None, false, false), crate::DrawnFirst::ThreeD(_))));
+    assert_eq!(first, revolve_only, "the solid's art is built though Revolve's is drawn");
+}
+
 /// A group whose 3D effect holds a member with a blending mode or an opacity mask draws the shaded
 /// faces, which apply them; without either, the group draws the image.
 #[test]
