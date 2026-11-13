@@ -367,7 +367,9 @@ fn offer(app: &VectorcraftApp, images_memo: &mut Memo, smooth_memo: &mut Memo) -
         }
         items.push((tl!("Duplicate"), "copy", "edit.duplicate", none()));
     }
-    let colored = has_colors(&st.doc, &st.selection.objects);
+    // The bar's buttons for commands an embedding page hid leave it, as their menu items do.
+    items.retain(|(_, _, cmd, _)| !crate::menus::host_hidden(app, command_of(cmd)));
+    let colored = has_colors(&st.doc, &st.selection.objects) && !crate::menus::host_hidden(app, "ui.recolorDialog");
     // The selected objects' Fill, Stroke, Recolor Artwork (when they have colours to recolour) and
     // Lock (a basic shape's properties instead), left out with the Artboard tool and on a blank
     // canvas, which have no selected objects. A Type tool's bar has the Fill alone. A basic shape
@@ -788,3 +790,16 @@ const TASK_BAR_TO_CORNER: &str = "taskBar.toCorner";
 /// anchors or a path selected whole with Direct Selection. The bar's Smooth button runs
 /// `object.path.smooth` instead.
 const TASK_BAR_TO_SMOOTH: &str = "taskBar.toSmooth";
+
+/// The command a bar button's id runs: the bar's own buttons ([`TASK_BAR_IMAGE_TRACE`] and the
+/// others) run theirs, any other id is a command.
+fn command_of(id: &str) -> &str {
+    match id {
+        TASK_BAR_IMAGE_TRACE => "imageTrace.make",
+        TASK_BAR_ARTBOARD_OPTIONS => "tool.options",
+        TASK_BAR_DUPLICATE_ARTBOARDS => "artboard.duplicate",
+        TASK_BAR_REARRANGE_ARTBOARDS => "artboard.rearrange",
+        TASK_BAR_TO_CORNER | TASK_BAR_TO_SMOOTH => "path.convertAnchors",
+        id => id,
+    }
+}

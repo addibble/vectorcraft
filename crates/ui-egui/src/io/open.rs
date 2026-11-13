@@ -553,10 +553,22 @@ pub fn report_open_error(app: &mut VectorcraftApp, name: &str, e: &str) {
 /// also one that a worker's check of a plug-in module finds after it returned
 /// ([`crate::plugin_runs::report_checks_as_opened`]).
 pub fn open_bytes_reporting(app: &mut VectorcraftApp, name: &str, bytes: &[u8]) {
+    open_bytes_reporting_at(app, name, bytes, None);
+}
+
+/// [`open_bytes_reporting`] for a document whose path is `path` (a file a host keeps under its
+/// own name, [`crate::OpenArrival::hosted`]): true when it opened.
+pub fn open_bytes_reporting_at(app: &mut VectorcraftApp, name: &str, bytes: &[u8], path: Option<String>) -> bool {
     let from = crate::plugin_runs::checks_started(app);
-    match open_bytes(app, name, bytes, None) {
-        Ok(_) => crate::plugin_runs::report_checks_as_opened(app, from, name),
-        Err(e) => report_open_error(app, name, &e),
+    match open_bytes(app, name, bytes, path) {
+        Ok(_) => {
+            crate::plugin_runs::report_checks_as_opened(app, from, name);
+            true
+        }
+        Err(e) => {
+            report_open_error(app, name, &e);
+            false
+        }
     }
 }
 

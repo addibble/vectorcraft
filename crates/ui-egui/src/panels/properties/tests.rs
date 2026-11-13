@@ -3044,3 +3044,43 @@ fn canceled_property_corner_kind_keeps_the_selected_anchors_and_undo() {
     panel.app().run("edit.undo", json!({})).unwrap();
     assert!(panel.app().session.active().unwrap().doc == original);
 }
+
+/// Commands an embedding page hid (`vectorcraft:configure`) leave the Properties panel's Quick
+/// Actions and the Control bar's image buttons, as they leave the menus and the task bar.
+#[test]
+fn quick_actions_and_the_control_bar_leave_out_the_commands_a_page_hid() {
+    // A placed image under the Selection tool, with the commands `hidden` hidden.
+    fn image_app(hidden: &[&str]) -> VectorcraftApp {
+        let mut app = new_app();
+        let img = image::RgbaImage::from_pixel(20, 20, image::Rgba([90, 120, 200, 255]));
+        let mut png = vec![];
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        app.run("file.place", json!({"name": "p.png", "dataBase64": vectorcraft_format::base64_encode(&png), "link": false, "at": [100, 100]}))
+            .unwrap();
+        app.select_tool("selection");
+        app.ui.host_hidden = hidden.iter().map(|id| id.to_string()).collect();
+        app
+    }
+    // A Control bar wide enough for every button: a narrower one leaves out what has no room.
+    fn control_bar(app: &mut VectorcraftApp, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| crate::place::control_bar_details(app, ui));
+    }
+    // Whatever shows of these before the page hides some, those it hid go and the rest stay.
+    let labels = ["Crop Image", "Mask", "Remove Background", "Image Trace", "Simplify"];
+    let hidden = ["ui.cropImage", "object.maskImage", "imageTrace.*", "object.path.simplify"];
+    let gone = ["Crop Image", "Mask", "Image Trace", "Simplify"];
+    for (what, draw) in [("Quick Actions", quick_action_buttons as fn(&mut VectorcraftApp, &mut egui::Ui)), ("the Control bar", control_bar)] {
+        let open = |hidden: &[&str]| {
+            let mut panel = Panel::new(image_app(hidden), draw);
+            panel.room(egui::vec2(2000.0, 400.0));
+            panel.frame();
+            panel
+        };
+        let (before, after) = (open(&[]), open(&hidden));
+        let shown_before: Vec<&str> = labels.iter().copied().filter(|l| before.shows(l)).collect();
+        assert!(shown_before.contains(&"Crop Image") && shown_before.contains(&"Mask"), "{what} shows {shown_before:?}");
+        for label in &shown_before {
+            assert_eq!(after.shows(label), !gone.contains(label), "{what}: {label}");
+        }
+    }
+}

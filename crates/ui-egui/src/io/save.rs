@@ -1790,7 +1790,13 @@ fn write_plan(
         }
         out
     };
-    let mut r = background::run_saving(app, enabled, label, uid, progress, work, then)?;
+    // The document's own save (not a copy) is written as its: a host handing it to a page says
+    // whose it is ([`crate::unsaved::saving_document`]).
+    let mut r = if retargets {
+        crate::unsaved::writing_document(uid, || background::run_saving(app, enabled, label, uid, progress, work, then))?
+    } else {
+        background::run_saving(app, enabled, label, uid, progress, work, then)?
+    };
     if let Some(path) = target.filter(|_| r.get("path").is_none()) {
         r["path"] = json!(path);
     }

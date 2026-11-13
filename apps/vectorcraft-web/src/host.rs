@@ -23,6 +23,24 @@
 //!   still takes them first.
 //! - `vectorcraft:dirty` whenever unsaved changes appear or go away; `vectorcraft:failed` when the
 //!   app couldn't start or gave up on its graphics, or a message from the host was refused.
+//!
+//! VectorCraft adds to the contract what a host that stores the app's files needs (`channel`
+//! carries it on the same transport, `protocol` holds its rules):
+//!
+//! - `vectorcraft:open`'s optional `title`: what the document's tab shows in place of `name`. The
+//!   file opens under the host's name for it, which is its path ([`OpenArrival::hosted`]).
+//! - Every `vectorcraft:save` carries an `id` (a decimal string). A host that answers
+//!   `vectorcraft:saved {id}` says it stored the file, and `ok: false` with an `error` that it
+//!   couldn't. With `saveOnClose` (below), closing a modified document saves it and closes it
+//!   only on that answer (`vectorcraft_ui_egui::unsaved::host_saved`).
+//! - `vectorcraft:configure` (from the host): `{ hide, hideMenus, hideMark, emptyMessage,
+//!   emptyLink, saveOnClose, saveRecoveredInPlace }`: the commands, menus and brand mark the user
+//!   isn't offered, the empty window's message and link, and how saving works for the host. Each
+//!   message replaces the last whole.
+//! - `vectorcraft:emptyLink` (to the host): the user clicked the empty window's link.
+//! - With `&recovery=parent`, Data Recovery keeps its copies with the host (`parent_store`):
+//!   `vectorcraft:recoveryWrite {name, bytes}` and `vectorcraft:recoveryRemove {name}` to the
+//!   host, and `vectorcraft:recoveryEntries {entries}` from it, giving the entries it keeps.
 
 /// The app id in the host messages (`vectorcraft:ready`).
 #[cfg(target_arch = "wasm32")]
@@ -57,55 +75,121 @@ pub(crate) fn refused_text(name: &str, why: Refusal) -> String {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use bridge::Bridge;
+pub(crate) use bridge::{Bridge, page_save, post_recovery};
 
 #[cfg(target_arch = "wasm32")]
 mod bridge {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
     use std::rc::Rc;
+    use std::sync::Arc;
 
-    use craft_web_host::Mode;
     use craft_web_host::web::{BytesRefused, FileData, Host, Message};
-    use vectorcraft_ui_egui::VectorcraftApp;
+    use craft_web_host::{Mode, cleaned_name, file_name};
+    use vectorcraft_ui_egui::unsaved::{HostAnswer, PostedSave};
+    use vectorcraft_ui_egui::{OpenArrival, VectorcraftApp};
+    use wasm_bindgen::JsValue;
 
     use super::{MAX_OPEN_BYTES, Refusal, refused_text};
+    use crate::channel::{Channel, string};
+    use crate::parent_store::{Change, ParentStore};
+    use crate::protocol::{self, Field};
     use crate::web::Inbox;
+
+    /// The saves whose answers are waited for, at most: the oldest are forgotten, and an answer
+    /// to one of them changes nothing.
+    const MAX_SENT: usize = 1_024;
+    /// The opens whose `title` is waiting for the open itself, at most.
+    const MAX_TITLES: usize = 256;
+
+    thread_local! {
+        /// The connected bridge, for the services that are plain functions: the saves
+        /// ([`page_save`]) and Data Recovery's writes ([`post_recovery`]).
+        static ACTIVE: RefCell<Option<Bridge>> = const { RefCell::new(None) };
+    }
+
+    /// What the host said about the open that `Host` delivers next under this name: its `title`, or
+    /// that the open was refused for it and is not to be opened.
+    struct Titled {
+        name: String,
+        title: Result<Option<String>, ()>,
+    }
+
+    /// What the bridge holds between a message and the frame that applies it.
+    #[derive(Default)]
+    struct State {
+        /// The last `vectorcraft:configure` heard, until the next frame applies it.
+        configured: RefCell<Option<protocol::Configure>>,
+        /// The last save's `id` (the first is 1).
+        last_save: Cell<u64>,
+        /// The saves posted since the app last heard of them, each with its id, name and the
+        /// document it saved ([`Bridge::follow_saves`]).
+        posted: RefCell<Vec<PostedSave>>,
+        /// The saves posted whose answer hasn't come: id and name.
+        sent: RefCell<VecDeque<(u64, String)>>,
+        /// The `vectorcraft:saved` answers heard, until the next frame applies them.
+        answers: RefCell<Vec<HostAnswer>>,
+        /// The `title`s of the opens heard, in order, for the opens `Host` delivers.
+        titles: RefCell<VecDeque<Titled>>,
+        /// Data Recovery's store when the host keeps the copies (`&recovery=parent`).
+        recovery: RefCell<Option<Arc<ParentStore>>>,
+        /// The host gave recovery entries the app hasn't offered yet.
+        offer: Cell<bool>,
+    }
 
     /// The page hosting VectorCraft, kept across graphics restarts.
     #[derive(Clone)]
     pub(crate) struct Bridge {
         /// Made again on the new canvas after a graphics restart, in page mode ([`Self::move_to`]).
         host: Rc<RefCell<Host>>,
+        /// VectorCraft's own messages, on the same transport ([`Channel`]).
+        channel: Rc<RefCell<Channel>>,
         /// Where the host's files go: the page script's inbox.
         inbox: Inbox,
-        /// The current runner's context, woken when a file arrives (a restart makes a new one).
+        /// The current runner's context, woken when a message arrives (a restart makes a new one).
         ctx: Rc<RefCell<Option<egui::Context>>>,
+        state: Rc<State>,
     }
 
     impl Bridge {
         /// The bridge for this page, hearing the host's files into `inbox`, or `None` when
-        /// VectorCraft isn't hosted ([`Host::connect`]). Connecting also routes the file service's
-        /// saves to the page (`craft_web_host::files::page_save`).
+        /// VectorCraft isn't hosted ([`Host::connect`]).
         pub(crate) fn connect(canvas: &web_sys::HtmlCanvasElement, inbox: Inbox) -> Option<Self> {
-            let bridge = Self { host: Rc::new(RefCell::new(Host::connect(super::APP, canvas)?)), inbox, ctx: Rc::default() };
+            let host = Host::connect(super::APP, canvas)?;
+            let channel = Channel::connect(host.mode(), canvas)?;
+            let bridge =
+                Self { host: Rc::new(RefCell::new(host)), channel: Rc::new(RefCell::new(channel)), inbox, ctx: Rc::default(), state: Rc::default() };
             bridge.listen();
+            ACTIVE.with(|active| *active.borrow_mut() = Some(bridge.clone()));
             Some(bridge)
+        }
+
+        /// Data Recovery keeps its copies with the host in `store`, which takes the entries it gives.
+        pub(crate) fn keep_recovery(&self, store: Arc<ParentStore>) {
+            *self.state.recovery.borrow_mut() = Some(store);
         }
 
         fn host(&self) -> Host {
             self.host.borrow().clone()
         }
 
+        fn channel(&self) -> Channel {
+            self.channel.borrow().clone()
+        }
+
         fn listen(&self) {
+            // VectorCraft's messages first: its read of `open` (the `title`) comes before the
+            // contract's, which opens the file, since both hear the same event in this order.
+            let bridge = self.clone();
+            self.channel().listen(&["open", "configure", "saved", "recoveryEntries"], move |kind, data| bridge.hear(kind, data));
             let bridge = self.clone();
             self.host().listen(move |message| match message {
                 Message::Open { name, data } => bridge.open(name.as_deref(), &data),
                 Message::AttachPdf { name, .. } => {
                     bridge.refuse(&format!("vectorcraft:attach-pdf {name}: VectorCraft opens a PDF with vectorcraft:open; it attaches no pages"))
                 }
-                // `host` (what the host supports) changes nothing. VectorCraft takes no host fonts,
-                // and the contract lets such an app ignore `fonts`. It hands nothing off and
-                // sends no save ids, so no `saved` or `handoff-done` answers anything.
+                // `host` (what the host supports) changes nothing, and the app hands nothing off.
+                // `saved` is read with its `ok` and `error` (`hear`).
                 Message::Host { .. } | Message::Fonts { .. } | Message::Saved { .. } | Message::HandoffDone { .. } => {}
             });
         }
@@ -116,19 +200,108 @@ mod bridge {
             if self.host().mode() != Mode::Page {
                 return;
             }
-            let Some(host) = Host::connect(super::APP, canvas) else {
+            let (Some(host), Some(channel)) = (Host::connect(super::APP, canvas), Channel::connect(Mode::Page, canvas)) else {
                 log::warn!("vectorcraft-web: the new canvas isn't hosted (no data-host=\"page\"): the host page no longer hears the app");
                 return;
             };
             *self.host.borrow_mut() = host;
+            *self.channel.borrow_mut() = channel;
             self.listen();
         }
 
+        /// A message of VectorCraft's own, or the extra fields of the contract's `open` and `saved`.
+        fn hear(&self, kind: &'static str, data: &JsValue) {
+            let heard = match kind {
+                "open" => self.hear_open(data),
+                "configure" => self.hear_configure(data),
+                "saved" => self.hear_saved(data),
+                _ => self.hear_recovery_entries(data),
+            };
+            match heard {
+                Ok(()) => self.wake(),
+                Err(error) => self.refuse(&error),
+            }
+        }
+
+        /// An `open`'s `title`, kept for the open `Host` delivers after this ([`Self::open`]). One
+        /// that `Host` won't deliver (no usable name, no bytes) leaves its entry for the next open
+        /// of that name to drop.
+        fn hear_open(&self, data: &JsValue) -> Result<(), String> {
+            let Some(name) = cleaned_name(string(data, "name").as_deref()) else { return Ok(()) };
+            let given = |key: &str| js_sys::Reflect::get(data, &JsValue::from_str(key)).is_ok_and(|v| !v.is_undefined() && !v.is_null());
+            if !(given("bytes") || given("file")) {
+                return Ok(());
+            }
+            let title = protocol::title(field(data, "title")).map_err(|e| format!("vectorcraft:open {name}: {e}"));
+            let mut titles = self.state.titles.borrow_mut();
+            if titles.len() >= MAX_TITLES {
+                titles.pop_front();
+            }
+            titles.push_back(Titled { name, title: title.clone().map_err(|_| ()) });
+            title.map(|_| ())
+        }
+
+        fn hear_configure(&self, data: &JsValue) -> Result<(), String> {
+            let fields = protocol::ConfigureFields {
+                hide: strings(data, "hide"),
+                hide_menus: strings(data, "hideMenus"),
+                hide_mark: boolean(data, "hideMark"),
+                empty_message: field(data, "emptyMessage"),
+                empty_link: field(data, "emptyLink"),
+                save_on_close: boolean(data, "saveOnClose"),
+                save_recovered_in_place: boolean(data, "saveRecoveredInPlace"),
+            };
+            *self.state.configured.borrow_mut() = Some(protocol::configure(fields)?);
+            Ok(())
+        }
+
+        fn hear_saved(&self, data: &JsValue) -> Result<(), String> {
+            let id = match js_sys::Reflect::get(data, &JsValue::from_str("id")) {
+                Ok(v) => match (v.as_f64(), v.as_string()) {
+                    (Some(n), _) => Field::Given(n),
+                    (None, Some(s)) => protocol::save_id(&s).map_or(Field::Wrong, Field::Given),
+                    (None, None) if v.is_undefined() || v.is_null() => Field::Absent,
+                    (None, None) => Field::Wrong,
+                },
+                Err(_) => Field::Wrong,
+            };
+            let saved = protocol::saved(id, boolean(data, "ok"), field(data, "error"))?;
+            // The save it answers, by id: an answer to none the app made changes nothing.
+            let mut sent = self.state.sent.borrow_mut();
+            if let Some(at) = sent.iter().position(|(id, _)| *id == saved.id) {
+                let name = sent.remove(at).map(|(_, name)| name).unwrap_or_default();
+                self.state.answers.borrow_mut().push(HostAnswer { id: saved.id, name, ok: saved.ok, error: saved.error });
+            }
+            Ok(())
+        }
+
+        fn hear_recovery_entries(&self, data: &JsValue) -> Result<(), String> {
+            let Some(store) = self.state.recovery.borrow().clone() else {
+                return Err("vectorcraft:recoveryEntries needs Data Recovery kept by the page (`&recovery=parent`)".to_string());
+            };
+            let entries = protocol::recovery_entries(entries(data))?;
+            store.give(entries);
+            self.state.offer.set(true);
+            Ok(())
+        }
+
+        /// The contract's `open`: the file goes to the inbox as the page script's does, with the
+        /// title its `vectorcraft:open` gave ([`Self::hear_open`]).
         fn open(&self, name: Option<&str>, data: &FileData) {
             let Some(name) = name else {
                 self.refuse("vectorcraft:open needs the file's `name`: VectorCraft opens a file by its extension");
                 return;
             };
+            let title = {
+                let mut titles = self.state.titles.borrow_mut();
+                // Entries before this one were opens that were never delivered.
+                match titles.iter().position(|t| t.name == name) {
+                    Some(at) => titles.drain(..=at).next_back().map_or(Ok(None), |t| t.title),
+                    None => Ok(None),
+                }
+            };
+            // Refused for its title when it was heard, which told the host.
+            let Ok(title) = title else { return };
             // Copied before the inbox is locked: the lock is never held across a call into the page.
             let bytes = match data.bytes(MAX_OPEN_BYTES) {
                 Ok(bytes) => bytes,
@@ -144,7 +317,11 @@ mod bridge {
                     return;
                 }
             };
-            self.inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), bytes));
+            self.inbox.lock().unwrap_or_else(|e| e.into_inner()).push(OpenArrival::hosted(name, bytes, title));
+            self.wake();
+        }
+
+        fn wake(&self) {
             if let Some(ctx) = &*self.ctx.borrow() {
                 ctx.request_repaint();
             }
@@ -156,7 +333,7 @@ mod bridge {
             self.post_failed(why);
         }
 
-        /// The context to wake for the files that arrive from now on.
+        /// The context to wake for the messages that arrive from now on.
         pub(crate) fn set_context(&self, ctx: egui::Context) {
             *self.ctx.borrow_mut() = Some(ctx);
         }
@@ -176,10 +353,152 @@ mod bridge {
             }
         }
 
+        /// Before each frame: what the host last configured, if it said anything since, and its
+        /// answers to saves.
+        pub(crate) fn configure(&self, app: &mut VectorcraftApp) {
+            if let Some(c) = self.state.configured.borrow_mut().take() {
+                app.ui.host_hidden = c.hide;
+                app.ui.host_hidden_menus = c.hide_menus;
+                app.ui.host_hide_mark = c.hide_mark;
+                app.ui.host_empty_message = c.empty_message;
+                app.ui.host_empty_link = c.empty_link;
+                app.ui.host_save_on_close = c.save_on_close;
+                app.session.save_recovered_in_place = c.save_recovered_in_place;
+            }
+            let answers = std::mem::take(&mut *self.state.answers.borrow_mut());
+            // The saves posted are heard before the answers to them, whichever pass of the frame
+            // posted them: a hidden tab runs no UI pass, where they were heard before.
+            let posted = std::mem::take(&mut *self.state.posted.borrow_mut());
+            vectorcraft_ui_egui::unsaved::host_exchange(app, posted, answers);
+            // The copies a crash left behind among the entries given, once no other dialog is up.
+            if self.state.offer.get() && !app.asking_dialog_open() {
+                self.state.offer.set(false);
+                vectorcraft_ui_egui::recovery::offer(app);
+            }
+        }
+
+        /// After each pass: the saves posted in it, so a close waiting for the host to store a
+        /// document waits for the last save of that document (the one the close made, or a later
+        /// Save).
+        pub(crate) fn follow_saves(&self, app: &mut VectorcraftApp) {
+            let posted = std::mem::take(&mut *self.state.posted.borrow_mut());
+            vectorcraft_ui_egui::unsaved::host_exchange(app, posted, []);
+        }
+
+        /// After each frame: tell the host the user clicked the empty window's link.
+        pub(crate) fn report_link(&self, app: &mut VectorcraftApp) {
+            if std::mem::take(&mut app.ui.host_empty_link_clicked)
+                && let Err(e) = self.channel().post("emptyLink", &[], None)
+            {
+                log::error!("vectorcraft-web: couldn't tell the host about the empty window's link: {e}");
+            }
+        }
+
         /// Whether any open document has unsaved changes, as the window's close button asks (the
         /// crate posts only a change).
         pub(crate) fn report_dirty(&self, app: &VectorcraftApp) {
             self.host().post_dirty(vectorcraft_ui_egui::unsaved::any_dirty(app));
+        }
+
+        /// Hand the host a file the app would otherwise download, with the id its answer will carry.
+        fn post_save(&self, name: &str, bytes: &[u8], save_as: bool) -> Result<(), String> {
+            let id = self.state.last_save.get().saturating_add(1);
+            self.host().post_save(name, bytes, Some(&id.to_string()), save_as)?;
+            self.state.last_save.set(id);
+            // As the host was told it: a name it can't take is cleaned of folders and control characters.
+            let name = file_name(Some(name), "document");
+            let mut sent = self.state.sent.borrow_mut();
+            if sent.len() >= MAX_SENT {
+                sent.pop_front();
+            }
+            sent.push_back((id, name.clone()));
+            // The document whose own save (Save, Save As) this is, none for a copy or an export.
+            let doc = vectorcraft_ui_egui::unsaved::saving_document();
+            self.state.posted.borrow_mut().push(PostedSave { id, name, doc });
+            Ok(())
+        }
+    }
+
+    /// A file the app would download, handed to the page hosting it; `None` when none does.
+    pub(crate) fn page_save(name: &str, bytes: &[u8], save_as: bool) -> Option<Result<(), String>> {
+        let bridge = ACTIVE.with(|active| active.borrow().clone())?;
+        Some(bridge.post_save(name, bytes, save_as).inspect_err(|e| log::error!("couldn't hand {name} to the page: {e}")))
+    }
+
+    /// Post a change to Data Recovery's entries to the host (`ParentStore`'s post): from a plain
+    /// function, since the store holds no browser objects.
+    pub(crate) fn post_recovery(change: Change) -> Result<(), String> {
+        let channel = ACTIVE.with(|active| active.borrow().as_ref().map(Bridge::channel)).ok_or("no host page")?;
+        match change {
+            Change::Write { name, bytes } => {
+                let buffer = js_sys::Uint8Array::from(bytes).buffer();
+                channel.post("recoveryWrite", &[("name", name.into()), ("bytes", buffer.clone().into())], Some(&buffer))
+            }
+            Change::Remove { name } => channel.post("recoveryRemove", &[("name", name.into())], None),
+        }
+    }
+
+    /// A string field: left out (or `null`), a string, or something else.
+    fn field(data: &JsValue, key: &str) -> Field<String> {
+        match js_sys::Reflect::get(data, &JsValue::from_str(key)) {
+            Ok(v) if v.is_undefined() || v.is_null() => Field::Absent,
+            Ok(v) => v.as_string().map_or(Field::Wrong, Field::Given),
+            Err(_) => Field::Wrong,
+        }
+    }
+
+    /// A boolean field: left out (or `null`), a boolean, or something else.
+    fn boolean(data: &JsValue, key: &str) -> Field<bool> {
+        match js_sys::Reflect::get(data, &JsValue::from_str(key)) {
+            Ok(v) if v.is_undefined() || v.is_null() => Field::Absent,
+            Ok(v) => v.as_bool().map_or(Field::Wrong, Field::Given),
+            Err(_) => Field::Wrong,
+        }
+    }
+
+    /// An array-of-strings field: left out (or `null`), such an array (of at most
+    /// `protocol::MAX_HIDDEN` + 1 read, so a huge one is refused without copying it), or something else.
+    fn strings(data: &JsValue, key: &str) -> Field<Vec<String>> {
+        let Ok(v) = js_sys::Reflect::get(data, &JsValue::from_str(key)) else { return Field::Wrong };
+        if v.is_undefined() || v.is_null() {
+            return Field::Absent;
+        }
+        if !js_sys::Array::is_array(&v) {
+            return Field::Wrong;
+        }
+        let array = js_sys::Array::from(&v);
+        let mut out = Vec::new();
+        for item in array.iter().take(protocol::MAX_HIDDEN + 1) {
+            let Some(s) = item.as_string() else { return Field::Wrong };
+            out.push(s);
+        }
+        Field::Given(out)
+    }
+
+    /// A `vectorcraft:recoveryEntries`' `entries`: each `{ name, bytes }` as far as it reads (`None`:
+    /// not an array, or one too long to read: `protocol::recovery_entries` refuses it).
+    fn entries(data: &JsValue) -> Option<Vec<protocol::EntryFields>> {
+        let v = js_sys::Reflect::get(data, &JsValue::from_str("entries")).ok()?;
+        if !js_sys::Array::is_array(&v) {
+            return None;
+        }
+        let array = js_sys::Array::from(&v);
+        if array.length() as usize > protocol::MAX_RECOVERY_ENTRIES {
+            return None;
+        }
+        Some(array.iter().map(|e| (string(&e, "name"), bytes(&e))).collect())
+    }
+
+    /// `bytes` as an `ArrayBuffer` or `Uint8Array`.
+    fn bytes(data: &JsValue) -> Option<Vec<u8>> {
+        use wasm_bindgen::JsCast as _;
+        let bytes = js_sys::Reflect::get(data, &JsValue::from_str("bytes")).ok()?;
+        if let Some(array) = bytes.dyn_ref::<js_sys::Uint8Array>() {
+            Some(array.to_vec())
+        } else if bytes.is_instance_of::<js_sys::ArrayBuffer>() {
+            Some(js_sys::Uint8Array::new(&bytes).to_vec())
+        } else {
+            None
         }
     }
 }

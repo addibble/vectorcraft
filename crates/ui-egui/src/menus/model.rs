@@ -77,9 +77,14 @@ pub(crate) fn home_key(app: &VectorcraftApp) -> (Option<u64>, usize) {
 
 /// Whether the Home screen is up: chosen with the Home button (`app.home`), or no document is open
 /// and Preferences › General › Show The Home Screen When No Documents Are Open is on (#394). Off,
-/// an app with no document shows an empty window, and the Home button still opens the screen.
+/// an app with no document shows an empty window, and the Home button still opens the screen. An
+/// embedding page's message or link for the empty window (`vectorcraft:configure`) stands in for it.
 pub(crate) fn home_showing(app: &VectorcraftApp) -> bool {
-    app.ui.home.is_some() || (app.session.active().is_none() && app.session.prefs.show_home_screen)
+    app.ui.home.is_some()
+        || (app.session.active().is_none()
+            && app.session.prefs.show_home_screen
+            && app.ui.host_empty_message.is_none()
+            && app.ui.host_empty_link.is_none())
 }
 
 /// A label the layout writes itself, in the UI language: `{app}` is filled in before the lookup
@@ -150,6 +155,8 @@ fn rows_key(app: &VectorcraftApp, input: Option<u64>) -> u64 {
     app.ui.align_to.hash(&mut h);
     crate::panels::actions::menu::key(app).hash(&mut h);
     crate::panels::script_console::key(app).hash(&mut h);
+    // The commands and menus an embedding page hid.
+    super::host_hidden_key(app).hash(&mut h);
     h.finish()
 }
 
@@ -367,9 +374,12 @@ fn rebuild(app: &mut VectorcraftApp, target: Target) {
     // The Glyphs panel menu's East Asian glyph forms read the faces that draw the selected text from the layout this keeps.
     crate::panels::glyphs::refresh_form_faces(app);
     let listed = Listed::of(app);
+    let hidden_menus = app.ui.host_hidden_menus.clone();
     let mut build = Build { app, lang: crate::i18n::current(), states: CommandStates::new(), refs: Vec::new(), checks: Checks::default() };
     let menus: Vec<Menu> = menu_tree_named(app.session.prefs.font_names_in_english, &listed)
         .into_iter()
+        // An embedding page's hidden menus leave the bar (their commands still run).
+        .filter(|(title, _)| !hidden_menus.iter().any(|m| m == title))
         .map(|(title, nodes)| {
             let shown = build.title(title, true);
             let translated = shown != title;

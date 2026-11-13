@@ -20,10 +20,14 @@
 //! URL query flags: `?webgl` forces the WebGL2 backend instead of WebGPU; `?lang=es` (any
 //! language code) stands in for the browser's languages when the interface language is Automatic;
 //! `?host=parent` (in an `<iframe>`), or `data-host="page"` on the canvas, lets the page hosting
-//! the app open files in it and store what it saves (`host`; protocol: `docs/web-embed.md`).
+//! the app open files in it and store what it saves (`host`; protocol: `docs/web-embed.md`); with
+//! `&recovery=parent` it keeps Data Recovery's copies too (`parent_store`) in place of the browser's
+//! local storage.
 
 #[cfg(target_arch = "wasm32")]
 mod api;
+#[cfg(target_arch = "wasm32")]
+mod channel;
 #[cfg(any(target_arch = "wasm32", test))]
 mod file_drops;
 #[cfg(target_arch = "wasm32")]
@@ -37,9 +41,13 @@ mod latest;
 #[cfg(any(target_arch = "wasm32", test))]
 mod locks;
 #[cfg(any(target_arch = "wasm32", test))]
+mod parent_store;
+#[cfg(any(target_arch = "wasm32", test))]
 mod pencil;
 #[cfg(target_arch = "wasm32")]
 mod plugin_workers;
+#[cfg(any(target_arch = "wasm32", test))]
+mod protocol;
 #[cfg(any(target_arch = "wasm32", test))]
 mod saved_files;
 #[cfg(any(target_arch = "wasm32", test))]

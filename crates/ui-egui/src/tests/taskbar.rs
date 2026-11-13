@@ -2275,3 +2275,21 @@ fn the_task_bar_shape_properties_popover_anchors_to_its_button() {
         );
     });
 }
+
+/// The bar's buttons for commands an embedding page hid (`vectorcraft:configure`) leave it, as their menu items do:
+/// the bar's own buttons by the commands they run, and Recolor with Edit Colors.
+#[test]
+fn the_task_bar_leaves_out_the_commands_a_page_hid() {
+    let mut app = app();
+    app.run("tool.select", json!({"tool": "selection"})).unwrap();
+    let o = offer(&mut app).expect("a blank canvas offers actions");
+    assert!(shows(&o, "Place Image"), "{:?}", names_of(&o));
+    app.ui.host_hidden = vec!["file.place".into(), "object.path.simplify".into(), "ui.recolorDialog".into()];
+    let o = offer(&mut app).expect("a blank canvas offers actions");
+    assert!(shows(&o, "Draw (Pencil)") && !shows(&o, "Place Image"), "{:?}", names_of(&o));
+    let r = id(app.run("shape.rectangle", json!({"x": 40, "y": 40, "width": 80, "height": 60})).unwrap());
+    app.run("paint.setFill", json!({"color": "#ff0000"})).unwrap();
+    select(&mut app, &[r]);
+    let o = offer(&mut app).expect("a selected path offers actions");
+    assert!(shows(&o, "Offset Path") && !shows(&o, "Simplify") && !shows(&o, "recolor"), "{:?}", names_of(&o));
+}

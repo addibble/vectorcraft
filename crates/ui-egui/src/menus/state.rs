@@ -151,6 +151,26 @@ pub(super) fn hidden_when_disabled(id: &str) -> bool {
         || id.starts_with(crate::dialogs::perspective_presets::SLOT)
 }
 
+/// Whether an embedding page hid command `id` from the user (`vectorcraft:configure`,
+/// docs/web-embed.md): it leaves the menus, the command palette and the buttons that run it, and
+/// its shortcut does nothing. The page's own control requests still run it (they don't come
+/// through [`invoke`]).
+pub fn host_hidden(app: &VectorcraftApp, id: &str) -> bool {
+    app.ui.host_hidden.iter().any(|hidden| match hidden.strip_suffix('*') {
+        Some(prefix) => id.starts_with(prefix),
+        None => hidden == id,
+    })
+}
+
+/// What [`host_hidden`] reads, as a hash: the hidden commands and menus. A cache of what the menus or the palette
+/// show keeps it, and is built again when it changes.
+pub fn host_hidden_key(app: &VectorcraftApp) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&app.ui.host_hidden, &app.ui.host_hidden_menus).hash(&mut h);
+    h.finish()
+}
+
 /// Menu items another item stands in for right now: Envelope Distort's Reset with Warp and Reset
 /// with Mesh take the place of Make with Warp and Make with Mesh while an envelope is selected.
 /// `why_off` answers [`why_off`] for Release's id.
@@ -185,6 +205,9 @@ pub(crate) fn shown_state_with(
     p: &Value,
     why_off: &mut dyn FnMut(&str) -> Option<Option<String>>,
 ) -> Option<(bool, Option<bool>)> {
+    if host_hidden(app, id) {
+        return None;
+    }
     let en = why_off(id).is_none()
         && (id != "ui.menuDialog"
             || if p.get("command").and_then(Value::as_str) == Some("addon.arrange.artboardGuides") {

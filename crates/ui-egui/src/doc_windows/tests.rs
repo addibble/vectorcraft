@@ -1750,3 +1750,19 @@ fn a_fitted_floating_window_moved_to_another_density_keeps_fitting() {
     assert_ne!(v.zoom, zoom, "the move to a denser display keeps the zoom percentage");
     assert_eq!(crate::canvas::panes::fit_of(&app, win), Some((body, v.zoom, v.center)), "and the fit kept is the settled zoom");
 }
+
+/// `file.close {discard: true}` without an `index` closes the active document unsaved with every
+/// window of it, as a host replacing the document needs: none of it is left to be saved later.
+#[test]
+fn discard_without_an_index_closes_the_document_with_all_its_windows() {
+    let mut app = app_with(1);
+    let ctx = crate::testing::ui_context();
+    frame(&mut app, &ctx, vec![]);
+    app.run("shape.rectangle", json!({"x": 0, "y": 0, "width": 10, "height": 10})).unwrap();
+    app.run("window.newWindow", json!({})).unwrap();
+    frame(&mut app, &ctx, vec![]);
+    app.run("file.close", json!({"discard": true})).unwrap();
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.session.documents().is_empty());
+    assert!(views::windows(&app).is_empty(), "no window of it is left");
+}

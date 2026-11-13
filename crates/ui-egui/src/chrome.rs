@@ -94,19 +94,22 @@ impl Trailing {
     }
 }
 
-/// The start of the bar: the brand mark (the OS draws its own icon in a native frame), Home and the menus.
+/// The start of the bar: the brand mark (the OS draws its own icon in a native frame; an embedding page may hide it),
+/// Home (unless an embedding page hid it) and the menus.
 fn leading(ui: &mut Ui, app: &mut VectorcraftApp) {
-    if !matches!(WindowHost::of(ui.ctx()).frame(), Frame::Native) {
+    if !matches!(WindowHost::of(ui.ctx()).frame(), Frame::Native) && !app.ui.host_hide_mark {
         let image = || (*brand::image()).clone();
         Picture::new(tl!("VectorCraft"), brand::BRAND_KEY, &image).show(ui);
     }
-    let mut home = menus::home_showing(app);
-    let before = home;
-    // The title bar's Home has no rule after it, as an options bar's `BarHome` does. It is a small control: its square
-    // and glyph take the small sizes (`size.control.sm`, `size.icon.glyph_sm`).
-    ToggleButton::new(tl!("Home"), Bind::bound(&mut home)).icon(IconSpec::svg(IconId::new("home"))).icon_only().size(ControlSize::Sm).show(ui);
-    if home != before {
-        app.run("app.home", json!({})).ok();
+    if !menus::host_hidden(app, "app.home") {
+        let mut home = menus::home_showing(app);
+        let before = home;
+        // The title bar's Home has no rule after it, as an options bar's `BarHome` does. It is a small control: its
+        // square and glyph take the small sizes (`size.control.sm`, `size.icon.glyph_sm`).
+        ToggleButton::new(tl!("Home"), Bind::bound(&mut home)).icon(IconSpec::svg(IconId::new("home"))).icon_only().size(ControlSize::Sm).show(ui);
+        if home != before {
+            app.run("app.home", json!({})).ok();
+        }
     }
     // With the macOS menu bar the menus are at the top of the screen instead. General › Alt Key Selects the Menu Bar
     // decides whether a lone Alt and Alt with a letter reach this bar; F10 and clicks reach it either way.
@@ -123,7 +126,9 @@ fn leading(ui: &mut Ui, app: &mut VectorcraftApp) {
 fn trailing(ui: &mut Ui, app: &mut VectorcraftApp) {
     let safe = vectorcraft_plugins::safe_mode::active();
     Row::new().gap(Gap::Item).show(ui, |ui, _| {
-        for t in Trailing::SHOWN.into_iter().filter(|t| safe || *t != Trailing::Safe) {
+        // The community button leaves the bar while an embedding page hid its command.
+        let discord = !menus::host_hidden(app, "help.discord");
+        for t in Trailing::SHOWN.into_iter().filter(|t| (safe || *t != Trailing::Safe) && (discord || *t != Trailing::Discord)) {
             match t.rank() {
                 Some(rank) => {
                     Row::new().fit_rank(rank).show(ui, |ui, _| t.show(app, ui));

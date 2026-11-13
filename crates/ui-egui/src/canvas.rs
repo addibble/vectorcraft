@@ -134,9 +134,45 @@ pub(crate) fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         let env = Env::of(ui);
         let fill = StyleCx::of_env(ui.ctx(), &env).color(env.tokens.color.surface.canvas);
         ui.painter().rect_filled(full, 0.0, fill.egui());
+        host_empty_message(app, ui, full);
         return;
     };
     show_document(app, ui, win, BodyKind::Live);
+}
+
+/// The embedding page's message and link in the empty window, when it gave them (already in the user's language),
+/// centered in it: the link set in the message's sentence, after it, the two wrapped to the window together. The link
+/// is the page's to follow: a click is only noted for it to hear.
+fn host_empty_message(app: &mut VectorcraftApp, ui: &mut Ui, full: egui::Rect) {
+    use craft::ui::buttons::Link;
+    use craft::ui::contract::clicked;
+    use craft::ui::display::Text;
+    let (message, link) = (app.ui.host_empty_message.clone(), app.ui.host_empty_link.clone());
+    if message.is_none() && link.is_none() {
+        return;
+    }
+    let body = |ui: &mut Ui| match (&message, &link) {
+        (message, Some(link)) => {
+            let before = message.as_ref().map(|m| format!("{m} ")).unwrap_or_default();
+            clicked(&Link::new(link.clone()).in_sentence(before, String::new()).show(ui))
+        }
+        (Some(message), None) => {
+            Text::new(message.clone()).show(ui);
+            false
+        }
+        (None, None) => false,
+    };
+    // Laid out unseen for its size every pass, then drawn centered at that size: the size follows
+    // whatever sets it (the message, the room, the fonts and their sizes, a face that loads late).
+    let room = egui::Rect::from_min_size(full.min, egui::vec2((full.width() - 32.0).clamp(40.0, 560.0), full.height()));
+    let mut sizing = ui.new_child(egui::UiBuilder::new().max_rect(room).id_salt("host-empty-sizing").sizing_pass().invisible());
+    body(&mut sizing);
+    let size = sizing.min_size();
+    let at = egui::Rect::from_center_size(full.center(), size);
+    let mut shown = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt("host-empty").layout(egui::Layout::top_down(egui::Align::Min)));
+    if body(&mut shown) {
+        app.ui.host_empty_link_clicked = true;
+    }
 }
 
 /// What the body of one pass hands back to the host.

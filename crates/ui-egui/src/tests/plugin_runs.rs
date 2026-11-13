@@ -1282,8 +1282,8 @@ fn browser_file_inboxes_wait_for_a_run_that_holds_the_documents() {
     app.run("plugin.dialog", json!({"id": id})).unwrap();
     let before = app.session.documents().len();
     let active = app.session.active().unwrap().uid;
-    incoming.lock().unwrap().push(("Incoming.vectorcraft".into(), bytes.clone()));
-    page.lock().unwrap().push(("Page.vectorcraft".into(), bytes));
+    incoming.lock().unwrap().push(crate::services::OpenArrival::file("Incoming.vectorcraft", bytes.clone()));
+    page.lock().unwrap().push(crate::services::OpenArrival::file("Page.vectorcraft", bytes));
     app.drain_inbox();
     assert_eq!(app.session.documents().len(), before);
     assert_eq!(app.session.active().unwrap().uid, active);

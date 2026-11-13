@@ -636,6 +636,8 @@ fn entries(app: &VectorcraftApp, lang: Lang) -> Vec<HelpEntry> {
 pub(crate) struct BuildKey {
     catalog: u64,
     native: bool,
+    /// The commands an embedding page hid ([`menus::host_hidden_key`]), which the palette leaves out.
+    hidden: u64,
 }
 
 /// The palette's entries and their index, one pair in one order: the index names entries by
@@ -652,7 +654,9 @@ pub(crate) struct Built {
 
 /// The entries in the UI language and their index, which `ui`'s words fold and expand.
 fn build(app: &VectorcraftApp, ui: &egui::Ui) -> Built {
-    let entries = entries(app, crate::i18n::current());
+    let mut entries = entries(app, crate::i18n::current());
+    // An embedding page's hidden commands (`menus::host_hidden`) are left out.
+    entries.retain(|e| !e.ids().iter().any(|id| menus::host_hidden(app, id)));
     let env = Env::of(ui);
     let view = env.view();
     let index = SearchIndex::new(&view, &entries, &Synonyms::of(&view.words::<SearchWords>()));
@@ -758,7 +762,7 @@ pub(crate) fn is_command(id: &str) -> bool {
 /// toolbar's footer looks its command buttons up on every pass. Without a build for the key, it is
 /// [`kept_build`].
 fn kept_commands(app: &mut VectorcraftApp, ui: &egui::Ui) -> Arc<Built> {
-    let key = BuildKey { catalog: app.menus.catalog_generation(), native: app.services.native_menu.is_some() };
+    let key = BuildKey { catalog: app.menus.catalog_generation(), native: app.services.native_menu.is_some(), hidden: menus::host_hidden_key(app) };
     if let Some((kept, built)) = &app.canvas.palette
         && *kept == key
     {
@@ -771,7 +775,7 @@ fn kept_commands(app: &mut VectorcraftApp, ui: &egui::Ui) -> Arc<Built> {
 /// as costly as production's, so not per pass or per open), with the tool entries re-homed in
 /// place when a toolbar changes. A home is shown and never searched, so the index stays.
 fn kept_build(app: &mut VectorcraftApp, ui: &egui::Ui) -> Arc<Built> {
-    let key = BuildKey { catalog: app.menus.catalog_generation(), native: app.services.native_menu.is_some() };
+    let key = BuildKey { catalog: app.menus.catalog_generation(), native: app.services.native_menu.is_some(), hidden: menus::host_hidden_key(app) };
     // PLAN: assumed hub-w1 `CanvasCache::palette: Option<(BuildKey, Arc<Built>)>` (decision request)
     let mut built = match app.canvas.palette.take() {
         Some((kept, built)) if kept == key => built,

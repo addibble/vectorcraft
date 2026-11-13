@@ -11,29 +11,41 @@ use craft::ui::tabs::{DocumentTab, DocumentTabs, DocumentTabsEvent};
 
 /// [`view_tab_title`] for a document with one view.
 #[cfg(test)]
-pub(super) fn tab_title(d: &vectorcraft_engine::DocState, zoom: f64, outline: bool, print: Option<f64>) -> String {
-    view_tab_title(d, None, true, zoom, outline, print)
+pub(super) fn tab_title(d: &vectorcraft_engine::DocState, host: Option<&str>, zoom: f64, outline: bool, print: Option<f64>) -> String {
+    view_tab_title(d, host, None, true, zoom, outline, print)
 }
 
 /// A document tab's title: "Name* @ 66.67 % (RGB/Preview)", or while an opacity mask is edited
 /// "Name* @ 66.67 % (<Opacity Mask>/Opacity Mask)". For a view of a document with more than one
 /// view, the view's `number` follows the name: "Name:2* @ 66.67 % (RGB/Preview)". The `*` of unsaved changes shows
 /// when `marked`; a document tab shows its own modified mark instead.
-fn view_tab_title(d: &vectorcraft_engine::DocState, number: Option<u32>, marked: bool, zoom: f64, outline: bool, print: Option<f64>) -> String {
+///
+/// `host` is a title the host gave the document ([`crate::state::HostTitle`]), shown in place of its name.
+fn view_tab_title(
+    d: &vectorcraft_engine::DocState,
+    host: Option<&str>,
+    number: Option<u32>,
+    marked: bool,
+    zoom: f64,
+    outline: bool,
+    print: Option<f64>,
+) -> String {
     let mode = if d.doc.mask_edit.is_some() {
         format!("<{0}>/{0}", tl!("Opacity Mask"))
     } else {
         let color = if d.doc.color_mode == vectorcraft_doc::ColorMode::Cmyk { "CMYK" } else { "RGB" };
         format!("{color}/{}", if outline { tl!("Outline") } else { tl!("Preview") })
     };
-    format!("{} @ {} ({mode})", view_tab_name(d, number, marked), zoom_label(zoom, print).replace('%', " %"))
+    format!("{} @ {} ({mode})", view_tab_name(d, host, number, marked), zoom_label(zoom, print).replace('%', " %"))
 }
 
 /// The start of [`view_tab_title`], which an inactive document tab shows alone (#8582): "Name*",
 /// or for a view of a document with more than one view, "Name:2*"; the `*` only when `marked`.
-fn view_tab_name(d: &vectorcraft_engine::DocState, number: Option<u32>, marked: bool) -> String {
+/// `host` is a title the host gave the document, shown in place of its name.
+fn view_tab_name(d: &vectorcraft_engine::DocState, host: Option<&str>, number: Option<u32>, marked: bool) -> String {
     let number = number.map(|n| format!(":{n}")).unwrap_or_default();
-    format!("{}{number}{}", d.title(), if marked && d.is_dirty() { "*" } else { "" })
+    let name = host.map_or_else(|| d.title(), str::to_string);
+    format!("{name}{number}{}", if marked && d.is_dirty() { "*" } else { "" })
 }
 
 /// The title of window `w`, a view of document `d`: with the view's zoom and Outline or Preview,
@@ -41,7 +53,8 @@ fn view_tab_name(d: &vectorcraft_engine::DocState, number: Option<u32>, marked: 
 fn window_tab_title(app: &VectorcraftApp, w: crate::doc_windows::Win, d: &vectorcraft_engine::DocState, marked: bool) -> String {
     let view = crate::doc_windows::view(app, w);
     let zoom = view.map_or(1.0, |v| v.zoom);
-    view_tab_title(d, crate::doc_windows::label(app, w), marked, zoom, view.is_some_and(|v| v.outline), app.print_ppi_of(Some(w)))
+    let host = crate::state::host_title(&app.ui.host_titles, d);
+    view_tab_title(d, host, crate::doc_windows::label(app, w), marked, zoom, view.is_some_and(|v| v.outline), app.print_ppi_of(Some(w)))
 }
 
 /// The title of window `w`'s tab and floating window ([`crate::doc_windows`]).
@@ -86,9 +99,11 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
             let whole = window_tab_title(app, w, d, false);
             let tab = if Some(w) == shown {
                 // The modified mark follows the document's name, before the view's zoom and mode.
-                DocumentTab::new(w, whole).name_len(view_tab_name(d, doc_windows::label(app, w), false).len())
+                DocumentTab::new(w, whole)
+                    .name_len(view_tab_name(d, crate::state::host_title(&app.ui.host_titles, d), doc_windows::label(app, w), false).len())
             } else {
-                DocumentTab::new(w, view_tab_name(d, doc_windows::label(app, w), false)).tooltip(whole)
+                DocumentTab::new(w, view_tab_name(d, crate::state::host_title(&app.ui.host_titles, d), doc_windows::label(app, w), false))
+                    .tooltip(whole)
             };
             Some(tab.modified(d.is_dirty()))
         })

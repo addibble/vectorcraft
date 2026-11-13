@@ -217,7 +217,8 @@ fn quick_action_buttons(app: &mut VectorcraftApp, ui: &mut Ui) {
                 }
             }
         }
-        for action in shown_quick_actions(app) {
+        // Those an embedding page hid are left out, as their menu items are.
+        for action in shown_quick_actions(app).into_iter().filter(|a| !crate::menus::host_hidden(app, a.command)) {
             Button::command(action.command).label(action.label).show(ui);
         }
     });

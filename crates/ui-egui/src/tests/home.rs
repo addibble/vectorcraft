@@ -485,3 +485,105 @@ fn a_queued_reopen_keeps_the_roots_it_was_asked_in() {
     assert_eq!(app.session.documents().len(), 1, "the file outside the roots is not opened");
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// The canvas of `app` with no document, in a window `width` points wide.
+fn empty_window(app: VectorcraftApp, width: f32) -> Panel {
+    let mut window = Panel::new(app, canvas::show);
+    window.room(egui::vec2(width, 600.0));
+    window.frame();
+    window.frame();
+    window
+}
+
+/// An embedding page (`vectorcraft:configure`, docs/web-embed.md) hides commands from the user and says what the
+/// window shows with no document open: the message stands in for the Home screen, the hidden commands' menu items,
+/// shortcuts and runs from the UI are gone, and the page's own control requests still run them.
+#[test]
+fn an_embedding_page_hides_commands_and_says_what_the_empty_window_shows() {
+    fn control(app: &mut VectorcraftApp, method: &str, params: serde_json::Value) -> serde_json::Value {
+        let (req, _rx) = craft::automation::ControlRequest::new(method, params);
+        let craft::automation::Reply::Done(r) = crate::control::handle(app, &crate::testing::ui_context(), &req) else { panic!("not done") };
+        r
+    }
+    let ctx = crate::testing::ui_context();
+    let press = |app: &mut VectorcraftApp| {
+        crate::tests_synthetic::key_frame(app, &ctx, vec![]);
+        let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
+        let ev = |pressed| egui::Event::Key { key: egui::Key::N, physical_key: None, pressed, repeat: false, modifiers };
+        crate::tests_synthetic::key_frame(app, &ctx, vec![ev(true), ev(false)]);
+    };
+    let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), crate::Services::default());
+    app.ui.host_hidden = vec!["file.newWithoutDialog".into(), "file.newDialog".into(), "file.openRecent*".into(), "app.home".into()];
+    app.ui.host_empty_message = Some("No project open. Open one from the Projects tab".into());
+
+    // The message stands in for the Home screen, whatever its preference says.
+    assert!(!crate::menus::home_showing(&app));
+    assert!(!shows_document(&mut app));
+    let window = empty_window(app, 800.0);
+    assert!(window.shows("No project open. Open one from the Projects tab"), "the empty window says the page's message");
+    let mut app = window.app();
+    let app = &mut *app;
+
+    // Hidden ids, and ids under a hidden prefix, leave the menus; the rest stay.
+    assert!(crate::menus::shown_state(app, "file.newDialog", &json!(null)).is_none());
+    assert!(crate::menus::shown_state(app, "file.openRecent3", &json!(null)).is_none());
+    assert!(crate::menus::shown_state(app, "file.save", &json!(null)).is_some());
+    let listed = control(app, "ui.menu.list", json!({})).to_string();
+    assert!(!listed.contains("file.newDialog") && listed.contains("file.save"), "the menus the control channel lists follow");
+
+    // Its shortcut and a run from the UI (menus, palette, buttons: `invoke`) do nothing.
+    press(app);
+    assert!(app.session.active().is_none(), "Cmd+Alt+N made no document");
+    crate::menus::invoke(app, "file.newDialog", json!({}));
+    assert!(!dialogs_open(app, &ctx), "New Document did not open");
+    crate::menus::invoke(app, "app.home", json!({}));
+    assert!(app.ui.home.is_none());
+
+    // The page's own control requests still run them.
+    control(app, "engine.execute", json!({"command": "file.newWithoutDialog"}));
+    assert_eq!(app.session.documents().len(), 1);
+    assert!(shows_document(app));
+
+    // A page that clears them gives the user everything back.
+    app.ui.host_hidden.clear();
+    app.ui.host_empty_message = None;
+    app.run("file.close", json!({})).unwrap();
+    assert!(crate::menus::home_showing(app), "Home again with no document");
+    crate::menus::invoke(app, "file.newDialog", json!({}));
+    assert!(dialogs_open(app, &ctx), "New Document opened");
+}
+
+/// The empty window's link follows the message in its sentence, and a click on it is only noted for the page to hear
+/// (`vectorcraft:emptyLink`); it stands in for the Home screen alone too, and a long message wraps inside a narrow
+/// window rather than running off it.
+#[test]
+fn the_empty_windows_link_is_heard_shows_alone_and_wraps() {
+    let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), crate::Services::default());
+    app.ui.host_empty_message = Some("No project open.".into());
+    app.ui.host_empty_link = Some("Open one from the Projects tab".into());
+    let mut window = empty_window(app, 800.0);
+    assert!(window.shows("Open one from the Projects tab"), "the link shows");
+    window.hover("Open one from the Projects tab");
+    assert!(!window.app().ui.host_empty_link_clicked, "hovering is no click");
+    window.click("Open one from the Projects tab");
+    {
+        let app = window.app();
+        assert!(app.ui.host_empty_link_clicked, "the click is noted for the page");
+        assert!(app.session.active().is_none() && app.ui.home.is_none(), "and does nothing else");
+    }
+    window.app().ui.host_empty_message = None;
+    assert!(!crate::menus::home_showing(&window.app()), "the link stands in for the Home screen");
+    window.frame();
+    assert!(window.shows("Open one from the Projects tab"));
+
+    let long = "No project open in Bowerjack Studio. Projects open from the Projects tab, where each deck is listed with its cards.";
+    window.app().ui.host_empty_message = Some(long.into());
+    window.room(egui::vec2(320.0, 600.0));
+    window.frame();
+    window.frame();
+    let painted: Vec<egui::Rect> = window.texts().into_iter().map(|(_, r)| r).collect();
+    assert!(!painted.is_empty(), "the message shows");
+    for r in painted {
+        assert!(r.left() >= 0.0 && r.right() <= 320.0, "the message wraps inside the window: {r:?}");
+    }
+}
