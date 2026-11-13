@@ -94,7 +94,7 @@ pub(crate) use run::{normalize_panel, opt_bool, opt_index, opt_number};
 use slots::RECENT_FONT_IDS;
 #[cfg(test)]
 pub(crate) use state::WHY_OFF_ASKED;
-pub use state::{checked, enabled, plugin_revision, shortcut_of, shown_state};
+pub use state::{checked, enabled, host_hidden, host_hidden_key, plugin_revision, shortcut_of, shown_state};
 pub(crate) use state::{command_shortcuts, shown_state_with, why_off};
 pub(crate) use submenus::PATH_EFFECTS;
 pub use tree::{Listed, menu_tree, menu_tree_named};

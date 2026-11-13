@@ -129,7 +129,7 @@ pub use app::MAX_RECENT_FONTS;
 pub use caches::{CacheKey, CanvasCache, LivePaintGapsCache, Perf, PlacedKey, PrintTilingCache, SliceCache};
 #[cfg(test)]
 pub(crate) use services::browsable_url;
-pub use services::{DownloadFn, ExistsFn, Inbox, ReadFn, SaveStreamFn, SaveWriteFn, ScreenDensity, ScreenPpi, Services, WriteFn};
+pub use services::{DownloadFn, ExistsFn, Inbox, OpenArrival, ReadFn, SaveStreamFn, SaveWriteFn, ScreenDensity, ScreenPpi, Services, WriteFn};
 pub use ui_fonts::ui_fonts;
 
 pub struct VectorcraftApp {
@@ -379,8 +379,9 @@ impl VectorcraftApp {
         self.dialog_open(OpenFilter::Modal)
     }
 
-    /// Whether a question or popup is open. Applying a job's result can close its progress window.
-    pub(crate) fn asking_dialog_open(&self) -> bool {
+    /// Whether a question or popup is open. Applying a job's result can close its progress window. An embedding page
+    /// waits for none before it offers something of its own (the Data Recovery copies it gave).
+    pub fn asking_dialog_open(&self) -> bool {
         self.dialog_open(OpenFilter::Asks)
     }
 

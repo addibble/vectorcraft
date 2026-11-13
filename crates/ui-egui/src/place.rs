@@ -1290,6 +1290,10 @@ pub fn control_bar_details(app: &mut VectorcraftApp, ui: &mut egui::Ui) -> bool 
     for (label, cmd) in
         [(tl!("Mask"), "object.maskImage"), (tl!("Crop Image"), "ui.cropImage"), (tl!("Remove Background"), crate::addons::image::REMOVE_BACKGROUND)]
     {
+        // One an embedding page hid is left out, as its menu item is.
+        if crate::menus::host_hidden(app, cmd) {
+            continue;
+        }
         Row::new().fit_rank(rank::GROUP).show(ui, |ui, _| {
             if clicked(&Button::new(label.to_string()).show(ui)) {
                 crate::menus::invoke(app, cmd, json!({}));
