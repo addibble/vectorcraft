@@ -18,7 +18,10 @@
 //!   (`Cmd+=` zooms the canvas, not the page; `Cmd+Z` undoes in the document) (`keys`).
 //!
 //! URL query flags: `?webgl` forces the WebGL2 backend instead of WebGPU; `?lang=es` (any
-//! language code) stands in for the browser's languages when the interface language is Automatic.
+//! language code) stands in for the browser's languages when the interface language is Automatic;
+//! `?host=parent` (inside an `<iframe>`) talks to a same-origin parent page instead of
+//! downloading: it sends the files to open and stores what VectorCraft saves (`host`; protocol:
+//! `docs/web-embed.md`).
 
 #[cfg(target_arch = "wasm32")]
 mod api;
@@ -28,6 +31,8 @@ mod file_drops;
 mod fonts;
 #[cfg(any(target_arch = "wasm32", test))]
 mod keys;
+#[cfg(target_arch = "wasm32")]
+mod host;
 #[cfg(any(target_arch = "wasm32", test))]
 mod latest;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -36,6 +41,8 @@ mod locks;
 mod pencil;
 #[cfg(target_arch = "wasm32")]
 mod plugin_workers;
+#[cfg(any(target_arch = "wasm32", test))]
+mod protocol;
 #[cfg(any(target_arch = "wasm32", test))]
 mod saved_files;
 #[cfg(any(target_arch = "wasm32", test))]
