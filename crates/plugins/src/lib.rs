@@ -42,6 +42,7 @@
 //! run, with the same input, output, permissions and budgets.
 #![forbid(unsafe_code)]
 
+mod clock;
 pub mod deferred;
 pub mod dialog;
 pub mod effect;
