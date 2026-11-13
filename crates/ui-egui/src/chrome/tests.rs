@@ -737,6 +737,10 @@ fn the_message_of_an_open_with_several_notes_lists_them_on_hover() {
 /// is translated. Both a run that ends in one call and a run the frames take to its end show it.
 #[test]
 fn german_script_status_preserves_authored_error_and_translates_native_error() {
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("de").expect("de registered"));
     let mut app = crate::VectorcraftApp::new(Session::new(), Default::default());
     let failed = |app: &mut crate::VectorcraftApp, source: &str, frames: bool| {
@@ -803,6 +807,10 @@ fn plugin_notice_shows_after_the_plug_in_s_name_and_is_never_translated() {
     let r = app.run("plugin.run", json!({"id": id})).unwrap();
     assert_eq!(r["notice"], json!("invalid array length"));
     assert_eq!(app.ui.status, format!("Plug-in “Test {id}”: invalid array length"));
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("de").expect("de registered"));
     assert_eq!(super::status_bar::status_message(&app), format!("Plug-in „Test {id}“: invalid array length"));
     // The same words as an ordinary message are translated.
@@ -914,6 +922,10 @@ fn the_status_bar_info_field_shows_the_chosen_readout() {
     assert_eq!(shown, format!("Undos: {before}  Redos: 1"));
     assert!(status_readout_frame(&mut bar).iter().any(|t| t.text == shown), "the redo step counts");
     // The labels take the UI language's colon (#7991).
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let fr = crate::i18n::Lang::from_code("fr").unwrap();
     crate::i18n::set_current(fr);
     let (french, _) = super::status_bar::info_text(&bar.app(), &Default::default());
@@ -1874,6 +1886,10 @@ fn the_isolation_bars_controls_have_screen_reader_names() {
     bar.app().run("object.isolate", json!({"id": group.0})).unwrap();
 
     // In German.
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("de").expect("de registered"));
     let german = shown(&mut bar, Role::BUTTON);
     crate::i18n::set_current(crate::i18n::Lang::EN);

@@ -364,6 +364,10 @@ fn kerning_at_a_caret_sets_the_pair_not_the_whole_text() {
 /// edit's value.
 #[test]
 fn character_kerning_setter_and_automatic_pair_value() {
+    // Reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let german = crate::i18n::Lang::from_code("de").unwrap();
     assert!(crate::i18n::has(german, "Optical"));
     let mut app = VectorcraftApp::new(Session::new(), Default::default());

@@ -5,7 +5,6 @@ use vectorcraft_engine::Prefs;
 use vectorcraft_engine::cmd::prefscmds::GPU_PREFERENCES;
 
 use crate::VectorcraftApp;
-use crate::i18n::LangExt as _;
 use crate::theme::Brightness;
 
 /// Copy the engine prefs into `UiState` so the host persists them with the UI state.
@@ -23,11 +22,12 @@ pub fn restore(app: &mut VectorcraftApp) {
         p.ui_brightness = app.ui.brightness.id().into();
     }
     // Older preference files kept the interface language with the UI state; English was the
-    // default there, so only another language is carried over (onto an unset preference).
+    // default there, so only another language is carried over (onto an unset preference), also
+    // one this build leaves out, which the preference keeps for a build that has it.
     if let Some(code) = app.ui.legacy_language.take()
         && p.interface_language == "auto"
         && code != "en"
-        && crate::i18n::Lang::from_code(&code).is_some()
+        && crate::i18n::is_registered(&code)
     {
         p.interface_language = code;
     }

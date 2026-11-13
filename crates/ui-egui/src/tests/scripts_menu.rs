@@ -206,6 +206,10 @@ fn script_and_folder_names_are_shown_as_they_are_in_every_language() {
     write(&dir, "Layers.js", "");
     write(&dir, "Export/Layers.jsx", "");
     read(&app);
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let de = crate::i18n::Lang::from_code("de").unwrap();
     assert!(crate::i18n::tr(de, "Layers") != "Layers" && crate::i18n::tr(de, "Export") != "Export", "German translates both words");
     crate::i18n::set_current(de);

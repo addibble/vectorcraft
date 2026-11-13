@@ -234,6 +234,10 @@ fn a_plug_in_effect_s_editor_is_named_in_the_ui_language() {
     let mut panel = Panel::new(app, show);
     let group = craft::ui::contract::Role::GROUP;
     let en = panel.shows_role("Hatch", group);
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("de").unwrap());
     panel.frame();
     let de = (panel.shows_role("Schraffur", group), panel.shows_role("Hatch", group));
@@ -526,6 +530,10 @@ fn with_nothing_selected_it_lists_what_new_art_gets() {
         assert!(panel.shows(&want), "no {want:?}");
     }
     // The style name follows the UI language's colon (#7991).
+    // Reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let fr = crate::i18n::Lang::from_code("fr").unwrap();
     crate::i18n::set_current(fr);
     panel.frame();

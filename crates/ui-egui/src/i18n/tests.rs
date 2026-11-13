@@ -175,6 +175,10 @@ fn numbered_labels_translate_the_name_before_the_number() {
 
 #[test]
 fn current_language_is_a_frame_setting() {
+    // Reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     set_current(ZH());
     assert_eq!(current(), ZH());
     assert_eq!(t("Layers"), "圖層");
@@ -187,6 +191,10 @@ fn current_language_is_a_frame_setting() {
 /// another thread (by a test running beside this one) leaves this thread's text in English.
 #[test]
 fn a_language_set_by_another_test_leaves_this_one_in_english() {
+    // Reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     std::thread::spawn(|| set_current(ZH())).join().unwrap();
     assert_eq!(current(), Lang::EN);
     assert_eq!(t("Layers"), "Layers");
@@ -262,6 +270,10 @@ fn message_translations_keep_their_english_edges() {
 /// only: the tests running beside it on other threads still draw in English.
 #[test]
 fn the_engine_follows_the_interface_language() {
+    // Reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let mut app = crate::VectorcraftApp::new(vectorcraft_engine::Session::new(), crate::Services::default());
     let ctx = crate::testing::ui_context();
     let frame = |app: &mut crate::VectorcraftApp| {
@@ -289,6 +301,10 @@ fn the_engine_follows_the_interface_language() {
 /// item follows the preference, and a bad code is an error, not a change.
 #[test]
 fn language_command_sets_the_preference() {
+    // Reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     use crate::menus::{checked, run_ui_command};
     let mut app = crate::VectorcraftApp::new(vectorcraft_engine::Session::new(), crate::Services::default());
     assert_eq!(checked(&app, "app.language", &serde_json::json!({"lang": "auto"})), Some(true));
@@ -1058,6 +1074,10 @@ fn has_message_row(catalog: &I18n, lang: Lang, m: &str) -> bool {
 /// `--nocapture`.
 #[test]
 fn untranslated_report() {
+    // Reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     use std::collections::{BTreeMap, BTreeSet};
     // For each kind of string, the languages checked and what each one lacks.
     let mut gaps: Vec<(&str, BTreeMap<&str, BTreeSet<String>>)> = Vec::new();
@@ -1243,6 +1263,10 @@ fn banner_and_recovery_messages_are_translated_in_every_complete_catalog() {
 /// translates them.
 #[test]
 fn kept_menu_names_are_menu_labels_left_in_english() {
+    // Reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let labels = menu_labels();
     for keep in MENU_KEEP_AS_IS {
         assert!(labels.iter().any(|(l, ..)| l == *keep), "`{keep}` isn't a menu label");

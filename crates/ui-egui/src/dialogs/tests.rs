@@ -179,6 +179,10 @@ fn effect_preview_is_kept_as_one_undo_step() {
 /// A label followed by its value takes the UI language's colon (#7991): a style's attribute list shows one colon.
 #[test]
 fn label_and_value_colons_follow_the_ui_language() {
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let fr = crate::i18n::Lang::from_code("fr").unwrap();
     crate::i18n::set_current(fr);
     let attribute = super::form::attribute_line("fontSize", &json!(12));

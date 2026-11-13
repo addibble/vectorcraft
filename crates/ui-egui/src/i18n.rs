@@ -8,7 +8,9 @@
 //! 1. Add `xx.tsv` next to `zh-hant.tsv` (copy its header; translate from the *meaning* of the
 //!    English text, clean-room, see `zh-hant.tsv`), with an `@id` row `language.name` holding the
 //!    language's name in itself.
-//! 2. Add one entry to [`EMBEDDED`].
+//! 2. Add one entry to [`EMBEDDED`], its catalog as `catalog_tsv!("i18n/xx.tsv", "lang-xx")`, and
+//!    the feature `lang-xx` to `Cargo.toml`, listed in `translations`, so an embedder may leave it
+//!    out.
 //!
 //! That is all: the Preferences dropdown, the system-locale match, the catalog tests (parse,
 //! placeholders, plural forms) and the untranslated report pick it up from the embedded list.
@@ -38,44 +40,70 @@ use craft::i18n::{Embedded, I18n, fmt_plain};
 
 pub use craft::i18n::Lang;
 
+/// A language's catalog, compiled in with its feature (`lang-<code>`; `translations` turns on every
+/// one). Without it the catalog is empty, and the interface doesn't offer the language
+/// ([`offered_codes`]).
+macro_rules! catalog_tsv {
+    ($file:literal, $feature:literal) => {{
+        #[cfg(feature = $feature)]
+        let source = include_str!($file);
+        #[cfg(not(feature = $feature))]
+        let source = "";
+        source
+    }};
+}
+
 /// The catalogs of every language but English (the source language), by code. English is reserved
-/// by `craft-i18n` and has no catalog.
+/// by `craft-i18n` and has no catalog. Every registered language is here, one left out of the build
+/// too (its catalog empty, its `lang-<code>` feature off): [`offered_codes`] leaves it out.
 static EMBEDDED: &Embedded = &[
-    ("hi", "", include_str!("i18n/hi.tsv")),
-    ("gu", "", include_str!("i18n/gu.tsv")),
-    ("el", "", include_str!("i18n/el.tsv")),
-    ("ja", "", include_str!("i18n/ja.tsv")),
-    ("ko", "", include_str!("i18n/ko.tsv")),
-    ("vi", "", include_str!("i18n/vi.tsv")),
-    ("cs", "", include_str!("i18n/cs.tsv")),
-    ("bs", "", include_str!("i18n/bs.tsv")),
-    ("de", "", include_str!("i18n/de.tsv")),
-    ("es", "", include_str!("i18n/es.tsv")),
-    ("fr", "", include_str!("i18n/fr.tsv")),
-    ("it", "", include_str!("i18n/it.tsv")),
-    ("ka", "", include_str!("i18n/ka.tsv")),
-    ("ru", "", include_str!("i18n/ru.tsv")),
-    ("uk", "", include_str!("i18n/uk.tsv")),
-    ("bg", "", include_str!("i18n/bg.tsv")),
-    ("hu", "", include_str!("i18n/hu.tsv")),
-    ("pl", "", include_str!("i18n/pl.tsv")),
-    ("sv", "", include_str!("i18n/sv.tsv")),
-    ("pt-br", "", include_str!("i18n/pt-br.tsv")),
-    ("zh-hant", "", include_str!("i18n/zh-hant.tsv")),
-    ("zh-hans", "", include_str!("i18n/zh-hans.tsv")),
-    ("nl", "", include_str!("i18n/nl.tsv")),
-    ("da", "", include_str!("i18n/da.tsv")),
-    ("id", "", include_str!("i18n/id.tsv")),
-    ("fi", "", include_str!("i18n/fi.tsv")),
-    ("tr", "", include_str!("i18n/tr.tsv")),
-    ("ca", "", include_str!("i18n/ca.tsv")),
+    ("hi", "", catalog_tsv!("i18n/hi.tsv", "lang-hi")),
+    ("gu", "", catalog_tsv!("i18n/gu.tsv", "lang-gu")),
+    ("el", "", catalog_tsv!("i18n/el.tsv", "lang-el")),
+    ("ja", "", catalog_tsv!("i18n/ja.tsv", "lang-ja")),
+    ("ko", "", catalog_tsv!("i18n/ko.tsv", "lang-ko")),
+    ("vi", "", catalog_tsv!("i18n/vi.tsv", "lang-vi")),
+    ("cs", "", catalog_tsv!("i18n/cs.tsv", "lang-cs")),
+    ("bs", "", catalog_tsv!("i18n/bs.tsv", "lang-bs")),
+    ("de", "", catalog_tsv!("i18n/de.tsv", "lang-de")),
+    ("es", "", catalog_tsv!("i18n/es.tsv", "lang-es")),
+    ("fr", "", catalog_tsv!("i18n/fr.tsv", "lang-fr")),
+    ("it", "", catalog_tsv!("i18n/it.tsv", "lang-it")),
+    ("ka", "", catalog_tsv!("i18n/ka.tsv", "lang-ka")),
+    ("ru", "", catalog_tsv!("i18n/ru.tsv", "lang-ru")),
+    ("uk", "", catalog_tsv!("i18n/uk.tsv", "lang-uk")),
+    ("bg", "", catalog_tsv!("i18n/bg.tsv", "lang-bg")),
+    ("hu", "", catalog_tsv!("i18n/hu.tsv", "lang-hu")),
+    ("pl", "", catalog_tsv!("i18n/pl.tsv", "lang-pl")),
+    ("sv", "", catalog_tsv!("i18n/sv.tsv", "lang-sv")),
+    ("pt-br", "", catalog_tsv!("i18n/pt-br.tsv", "lang-pt-br")),
+    ("zh-hant", "", catalog_tsv!("i18n/zh-hant.tsv", "lang-zh-hant")),
+    ("zh-hans", "", catalog_tsv!("i18n/zh-hans.tsv", "lang-zh-hans")),
+    ("nl", "", catalog_tsv!("i18n/nl.tsv", "lang-nl")),
+    ("da", "", catalog_tsv!("i18n/da.tsv", "lang-da")),
+    ("id", "", catalog_tsv!("i18n/id.tsv", "lang-id")),
+    ("fi", "", catalog_tsv!("i18n/fi.tsv", "lang-fi")),
+    ("tr", "", catalog_tsv!("i18n/tr.tsv", "lang-tr")),
+    ("ca", "", catalog_tsv!("i18n/ca.tsv", "lang-ca")),
 ];
 
 /// The codes of [`EMBEDDED`] the interface offers. Browsers cannot use the native installed-font
 /// fallback, so on the web a language whose text would be missing-glyph boxes (Gujarati without a
 /// bundled Gujarati face) is not offered, including when restoring a preference.
 fn offered_codes(web: bool, gujarati_font: bool) -> Vec<&'static str> {
-    EMBEDDED.iter().map(|(code, ..)| *code).filter(|code| *code != "gu" || !web || gujarati_font).collect()
+    offered_codes_in(EMBEDDED, web, gujarati_font)
+}
+
+/// [`offered_codes`] over `table`: only the languages whose feature (`lang-<code>`) compiled their
+/// catalog in; every one with `translations`.
+fn offered_codes_in(table: &'static Embedded, web: bool, gujarati_font: bool) -> Vec<&'static str> {
+    table.iter().filter(|(_, _, app)| !app.is_empty()).map(|(code, ..)| *code).filter(|code| *code != "gu" || !web || gujarati_font).collect()
+}
+
+/// Whether `code` is a language VectorCraft has a catalog for, compiled into this build or left out
+/// (its `lang-<code>` feature off): a preference naming it is kept, and a build that has it shows it.
+pub fn is_registered(code: &str) -> bool {
+    code.eq_ignore_ascii_case("en") || EMBEDDED.iter().any(|(c, ..)| c.eq_ignore_ascii_case(code))
 }
 
 /// The one catalog set of the process, built on first use.
@@ -122,7 +150,9 @@ pub trait LangExt: Sized {
     /// Resolve the `interfaceLanguage` preference: a language code, or `auto` (and anything
     /// unknown, e.g. a code from a newer version) to follow the system locale.
     fn from_pref(pref: &str) -> Lang;
-    /// Every language available in this build.
+    /// Every language the interface offers: English and each language whose feature
+    /// (`lang-<code>`) compiled its catalog in and that this build can draw (the web needs a
+    /// bundled Gujarati face for Gujarati); every registered one with `translations`.
     fn all() -> impl Iterator<Item = Lang>;
     /// Every available language in the order a picker lists them: English first (the source
     /// language and the fallback), then the rest by their own name with accents folded, so
@@ -548,6 +578,8 @@ pub fn msg_n(n: u64, one: &str, other: &str, args: &[(&str, &str)]) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_compiled_in;
 
 /// `name` lowercased with the Latin accents that occur in language names folded away, so a
 /// byte-wise sort reads alphabetically. Other scripts are left as they are.

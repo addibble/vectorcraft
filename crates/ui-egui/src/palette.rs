@@ -1144,6 +1144,10 @@ mod tests {
             let found = ranked(&built, query);
             assert!(found.iter().any(|id| id == "ui.layerDelete") && !found.iter().any(|id| id == "layer.delete"), "{query}: {found:?}");
         }
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let zh = Lang::from_code("zh-hant").unwrap();
         let want = ["Window", "Layers", "Delete Selection"].map(|s| crate::i18n::tr(zh, s)).join(" › ");
         assert_eq!(name_of(&names(zh), "ui.layerDelete"), want);
@@ -1650,6 +1654,10 @@ mod tests {
             assert!(substring_rule(&entries, query).contains(&id), "{query}");
         }
         assert!(!substring_rule(&entries, "open continue in background").contains(&id));
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let zh = Lang::from_code("zh-hant").unwrap();
         let export = crate::i18n::tr(zh, "Export");
         assert_eq!(name_of(&self::names(zh), &id), format!("{export} › {}", crate::i18n::tr(zh, "Continue in Background")));
@@ -1727,6 +1735,10 @@ mod tests {
         };
         install(one, "{}");
         install(two, r#"{"wiggle":{"type":"bool"}}"#);
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let zh = Lang::from_code("zh-hant").unwrap();
         let built = names(zh);
         let of = |key: &str| built.iter().filter(|(id, _)| id == key).map(|(_, name)| name.clone()).collect::<Vec<_>>();
@@ -1938,6 +1950,10 @@ mod tests {
             assert!(substring_rule(&built.entries, query).iter().all(|id| shown.contains(id)), "{query}");
         }
         assert_eq!(name_of(&names(Lang::EN), "panel:layers"), "Window › Show Panel › Layers");
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let zh = Lang::from_code("zh-hant").unwrap();
         assert_eq!(name_of(&names(zh), "panel:layers"), ["Window", "Show Panel", "Layers"].map(|s| crate::i18n::tr(zh, s)).join(" › "));
         for id in ["swatches", crate::panels::asset_export::ID] {
@@ -2006,6 +2022,10 @@ mod tests {
         pick(&mut app, shadow);
         assert!(!app.any_dialog_open() && !app.ui.status.is_empty(), "{}", app.ui.status);
         // A built-in effect's name translates by its id, as the Effect menu shows it.
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let fr = Lang::from_code("fr").unwrap();
         let add = name_of(&names(fr), "effect:pathfinder.add");
         assert!(add.ends_with(crate::i18n::tr_id(fr, "pathfinder.add", "Add")), "{add}");
@@ -2022,6 +2042,10 @@ mod tests {
         for id in [one, two] {
             let manifest = format!(r#"{{"id":"{id}","name":"Same Name","version":"1","kind":"filter","params":{{"wiggle":{{"type":"bool"}}}}}}"#);
             vectorcraft_plugins::registry::install_bytes(&wat::parse_str(tpl::returning(&manifest, r#"{"objects":[]}"#)).unwrap()).unwrap();
+        }
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
         }
         let zh = Lang::from_code("zh-hant").unwrap();
         let built = names(zh);
@@ -2109,6 +2133,10 @@ mod tests {
             crate::i18n::set_current(Lang::EN);
             (found, by_english)
         };
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let (de, en) = (found(Lang::from_code("de").unwrap()), found(Lang::EN));
         vectorcraft_plugins::registry::remove(id);
         for ((found, by_english), name) in [(de, "Kanten polieren"), (en, "Smooth Edges")] {
@@ -2128,6 +2156,10 @@ mod tests {
         let id = "test.UI.palette_submenu_name";
         let manifest = format!(r#"{{"id":"{id}","name":"Open","version":"1","kind":"filter","commands":[{{"id":"go","label":"Go"}}]}}"#);
         vectorcraft_plugins::registry::install_bytes(&wat::parse_str(tpl::returning(&manifest, r#"{"objects":[]}"#)).unwrap()).unwrap();
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let de = Lang::from_code("de").unwrap();
         let shown = names(de).into_iter().find(|(i, _)| *i == format!("plugin:{id}")).map(|(_, n)| n);
         vectorcraft_plugins::registry::remove(id);
@@ -2525,6 +2557,10 @@ mod tests {
         assert_eq!(blurs, ["effect:blur.gaussian", "effect:blur.radial", "effect:blur.smart"]);
         assert!(ranked(&c, "zzzz").is_empty());
         // English names are searched in every language.
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         crate::i18n::set_current(Lang::from_code("zh-hant").unwrap());
         let zh = built_for(&app_on_current(Session::new()));
         crate::i18n::set_current(Lang::EN);

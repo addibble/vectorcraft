@@ -164,6 +164,10 @@ fn other_library_opens_a_documents_symbols_and_reports_unreadable_files() {
 fn built_in_library_symbols_are_listed_in_the_ui_language() {
     let mut app = app();
     let ctx = context();
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("fr").expect("fr registered"));
     app.run("window.symbolLibrary", json!({"library": "basic-shapes"})).unwrap();
     let panel = last_open(&app.ui).map(LibraryPanel::panel).unwrap_or_default();

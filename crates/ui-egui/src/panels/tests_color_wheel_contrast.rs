@@ -48,6 +48,10 @@ fn the_row_cuts_the_ratio_off_and_fails_aa_just_under_it() {
 #[test]
 fn the_contrast_for_menu_shows_the_categories_in_the_interface_language() {
     use vectorcraft_color::wcag::Category;
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("de").expect("de registered"));
     let names: Vec<&str> = Category::ALL.iter().map(|c| super::color_wheel::category_name(*c)).collect();
     crate::i18n::set_current(crate::i18n::Lang::EN);
