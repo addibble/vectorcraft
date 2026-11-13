@@ -709,6 +709,10 @@ mod tests {
                 s["rows"].as_array().unwrap().iter().map(|r| (r[0].as_str().unwrap().into(), r[1].as_str().unwrap().into())).collect();
             assert_eq!(shown_rows(&info, id), rows, "{id}");
         }
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let Some(de) = crate::i18n::Lang::from_code("de") else { panic!("no German catalog") };
         crate::i18n::set_current(de);
         let german = |id: &str| shown_rows(&info, id);
@@ -772,6 +776,10 @@ mod tests {
             ]
             .map(|v| Some(v.to_string()))
         );
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let Some(de) = crate::i18n::Lang::from_code("de") else { panic!("no German catalog") };
         crate::i18n::set_current(de);
         let german = shown();
@@ -824,6 +832,10 @@ mod tests {
                 &json!({"gridSize": "large", "simulatePaper": true, "flattenerPreset": "Low Resolution", "gridColors": "Purple"}),
             )
             .unwrap();
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let Some(de) = crate::i18n::Lang::from_code("de") else { panic!("no German catalog") };
         crate::i18n::set_current(de);
         let german = document(&mut app);

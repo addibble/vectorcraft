@@ -520,6 +520,10 @@ fn a_package_status_is_stored_in_english() {
     let out = dir.path("out");
     std::fs::create_dir_all(&out).unwrap();
     set(&app, "folder", json!(out)).unwrap();
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("cs").unwrap());
     let r = reply(&mut app);
     crate::i18n::set_current(crate::i18n::Lang::EN);
@@ -590,6 +594,10 @@ fn an_english_package_status_is_translated_after_a_language_switch() {
     assert!(english.contains(&"Packaged 1 file in /out/card Folder"), "{english:?}");
     assert!(english.contains(&"Packaged 1 file (fonts not copied: Mono) in /out/card (draft) v2"), "{english:?}");
     assert!(english.contains(&"Packaged 3 files"), "{english:?}");
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     for lang in Lang::all().filter(|l| l.code() != "en") {
         for (s, folder, note) in &statuses {
             let shown = message(lang, s);

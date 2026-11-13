@@ -1521,6 +1521,10 @@ mod tests {
         // A variable bound to more than one object says so in the interface language.
         app.session.execute("variable.bind", &json!({"variable": "Shown", "ids": [t]})).unwrap();
         rebuilt(&mut d, &mut app, "a second binding");
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         crate::i18n::set_current(crate::i18n::Lang::from_code("de").expect("de registered"));
         let rows = rebuilt(&mut d, &mut app, "the language");
         crate::i18n::set_current(crate::i18n::Lang::EN);

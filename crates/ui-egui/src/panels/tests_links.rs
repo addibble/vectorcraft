@@ -348,6 +348,10 @@ fn a_nested_rows_tooltip_names_what_holds_it() {
     let row = json!({"id": 9, "name": "a.png", "status": "ok", "path": "/x/a.png"});
     assert_eq!(super::links::status_tip(&row, None), "/x/a.png");
     // The labels take the UI language's colon (#7991).
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let fr = crate::i18n::Lang::from_code("fr").unwrap();
     crate::i18n::set_current(fr);
     let french = tip(json!({"kind": "symbol", "name": "Mark", "maskOf": 7}), None);

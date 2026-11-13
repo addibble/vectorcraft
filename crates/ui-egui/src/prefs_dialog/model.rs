@@ -231,7 +231,8 @@ impl Live<'_> {
                 RowKind::Color(Rgba::from_hex(&hex).unwrap_or(Rgba::BLACK))
             }
             PrefKind::Text if key == "interfaceLanguage" => {
-                // `auto` plus every registered language, by its own name.
+                // `auto` plus every language compiled in, by its own name. A saved language this
+                // build leaves out reads as Auto, and is kept unless another is chosen.
                 let options: Vec<Entry<&str>> = std::iter::once(Entry::new("auto", tl!("Auto")))
                     .chain(Lang::for_picker().into_iter().map(|l| Entry::new(l.code(), l.name())))
                     .collect();

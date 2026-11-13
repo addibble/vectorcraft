@@ -80,6 +80,10 @@ fn the_magic_wand_rows_wrap_in_a_narrow_panel_in_french() {
 
     let captions = ["Tolerance:"];
     let panel = floated(app_with_rect(), "magicWand", "fr", Place::Floating(PANEL_MIN_WIDTH), &captions);
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let prefix = format!("{} ", tr(Lang::from_code("fr").unwrap(), "Tolerance:"));
     let fields: Vec<_> = panel.nodes.iter().filter(|(name, _)| name.starts_with(&prefix)).cloned().collect();
     assert_eq!(fields.len(), 4, "{fields:?}");

@@ -506,6 +506,10 @@ mod tests {
     /// one and the command id.
     #[test]
     fn rows_show_the_translated_path_and_match_english_shown_text_and_ids() {
+        // Reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let de = Lang::from_code("de").unwrap();
         let rows = build(de, true, &menus::Listed::default());
         let group = rows.iter().find(|r| r.command == "object.group").unwrap();
@@ -529,6 +533,10 @@ mod tests {
         app.session.attach_proof_setups(dir.join("Proof Setups"));
         proof_setup::refresh_saved(&app);
         proof_setup::wait();
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let de = Lang::from_code("de").unwrap();
         crate::i18n::set_current(de);
         // The installed fonts' scan, which builds the rows again when it ends, is over first.

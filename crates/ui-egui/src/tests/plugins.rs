@@ -1219,6 +1219,10 @@ fn last_effect_leaves_a_plugins_translated_name_as_it_gives_it() {
     let module = wat::parse_str(tpl::returning(&manifest, r#"{"objects":[]}"#)).unwrap();
     app.run("plugin.install", json!({"dataBase64": vectorcraft_format::base64_encode(&module)})).unwrap();
     app.last_effect = Some((vectorcraft_plugins::effect::effect_id(effect), json!({})));
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let de = crate::i18n::Lang::from_code("de").unwrap();
     crate::i18n::set_current(de);
     let shown = menus::display_label(&app, "effect.last", "Last Effect…");
@@ -1239,6 +1243,10 @@ fn keyboard_shortcuts_leave_a_plugin_commands_text_as_the_plugin_gives_it() {
     let manifest = format!(r#"{{"id":"{id}","name":"Close","kind":"filter","commands":[{{"id":"go","label":"Open"}}]}}"#);
     let module = wat::parse_str(tpl::returning(&manifest, r#"{"objects":[]}"#)).unwrap();
     app.run("plugin.install", json!({"dataBase64": vectorcraft_format::base64_encode(&module)})).unwrap();
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("de").unwrap());
     let shown = crate::shortcut_editor::entry(&format!("plugin.{id}.go")).map(|e| crate::shortcut_editor::shown_name(&e));
     let expected = format!("{} › {} › Close › Open", crate::i18n::t("Object"), crate::i18n::t("Plug-ins"));

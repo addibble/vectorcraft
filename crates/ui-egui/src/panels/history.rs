@@ -312,6 +312,10 @@ mod tests {
             run("charStyle.apply", json!({"name": name, "id": text}));
         }
         run("charStyle.setAttrs", json!({"name": "Graphic Style “X”", "attrs": {"size": 30.0}}));
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let ja = crate::i18n::Lang::from_code("ja").expect("ja registered");
         crate::i18n::set_current(ja);
         let rows = names(&app);
@@ -342,6 +346,10 @@ mod tests {
             let menu_row = crate::i18n::has(lang, "Clean Up…").then(|| crate::i18n::tr(lang, "Clean Up…").trim_end_matches('…').to_string());
             let plain_row = crate::i18n::has(lang, "Clean Up").then(|| crate::i18n::tr(lang, "Clean Up").to_string());
             assert_eq!(step_name(lang, "Clean Up"), plain_row.or(menu_row), "{}", lang.code());
+        }
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
         }
         let ja = crate::i18n::Lang::from_code("ja").expect("ja registered");
         assert_eq!(step_name(ja, "No Such Step"), None);
@@ -401,6 +409,10 @@ mod tests {
     /// Redo name as the Effect menu names Feather, in French as in English.
     #[test]
     fn an_effect_kept_from_its_dialog_preview_is_named_after_the_effect() {
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let fr = crate::i18n::Lang::from_code("fr").expect("fr registered");
         let mut app = crate::testing::windowed(app_with_two_rectangles());
         crate::i18n::set_current(fr);

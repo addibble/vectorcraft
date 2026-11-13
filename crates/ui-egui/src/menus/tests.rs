@@ -102,6 +102,10 @@ fn view_snapping_submenu_keeps_top_level_commands_and_shortcuts() {
         assert_eq!(top.shortcut, shortcut_of(&app, id).map(|c| c.to_string()).unwrap_or_default(), "{id}");
     }
     let previous_lang = crate::i18n::current();
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("de").unwrap());
     model::refresh(&mut app, &ctx);
     let view = app.menus.bar.menus.iter().find(|m| m.title == tl!("View")).unwrap();
@@ -429,6 +433,10 @@ fn discover_command_results_follow_their_menu_label() {
 #[test]
 fn menu_entry_shown_paths_keep_script_folder_names() {
     let app = VectorcraftApp::new(vectorcraft_engine::Session::new(), crate::Services::default());
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let de = crate::i18n::Lang::from_code("de").unwrap();
     assert_ne!(crate::i18n::tr(de, "File"), "File");
     let script = json!({"path": "File/a.jsx"});
@@ -465,6 +473,10 @@ fn discover_leaves_out_menus_the_window_does_not_show() {
 fn discover_finds_commands_by_their_shown_menu_label() {
     // Help searches in the window's interface language.
     let mut app = crate::testing::windowed(VectorcraftApp::new(vectorcraft_engine::Session::new(), crate::Services::default()));
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let fr = crate::i18n::Lang::from_code("fr").unwrap();
     let shown = crate::i18n::tr_id(fr, "pathfinder.add", "Add");
     assert_ne!(shown, crate::i18n::tr(fr, "Add"));
@@ -514,6 +526,10 @@ fn discover_results_show_the_current_shortcut_and_language_after_a_change() {
     assert!(text.contains(&crate::keymap::chord_text("Cmd+Alt+Shift+F8")), "{text}");
     assert!(!text.contains(&crate::keymap::chord_text("Cmd+Alt+Shift+F9")), "{text}");
 
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let de = crate::i18n::Lang::from_code("de").unwrap();
     assert_ne!(crate::i18n::tr(de, "New…"), "New…");
     crate::i18n::set_current(de);
@@ -641,6 +657,10 @@ fn last_effect_dialog_and_view_toggles() {
 /// French does for Feather, and any other step by `panels::history::step_name` of its label.
 #[test]
 fn undo_and_redo_name_the_step_as_the_history_panel_does() {
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let fr = crate::i18n::Lang::from_code("fr").expect("fr registered");
     crate::i18n::set_current(fr);
     let mut app = app_with_a_rectangle();
@@ -1127,6 +1147,10 @@ fn undo_and_redo_name_a_style_step_around_the_style_name() {
     let text = app.run("text.create", json!({"x": 0, "y": 40, "text": "Hello"})).unwrap()["id"].clone();
     app.run("charStyle.new", json!({"name": "Brush"})).unwrap();
     app.run("charStyle.apply", json!({"name": "Brush", "id": text})).unwrap();
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     let ja = crate::i18n::Lang::from_code("ja").expect("ja registered");
     crate::i18n::set_current(ja);
     let step = |template: &str| {
@@ -1672,6 +1696,10 @@ fn new_window_opens_a_view_of_the_current_document() {
 /// active interface language (e.g. French), rather than staying frozen in English alphabetical order.
 #[test]
 fn window_menu_panels_are_sorted_alphabetically_in_active_language() {
+    // Reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     use crate::i18n::{Lang, current, name_sort_key, set_current, tr, tr_id};
 
     let prev = current();

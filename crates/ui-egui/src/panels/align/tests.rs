@@ -827,6 +827,10 @@ fn a_dimmed_align_or_distribute_button_says_why() {
     assert!(off_reasons(&app, false).iter().all(|(_, r)| r.is_none()), "one object aligns");
     all_say(&off_reasons(&app, true), "select at least two objects");
     // The reason is shown in the interface language.
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("de").unwrap());
     let german = crate::i18n::msg("select at least two objects");
     let reasons = off_reasons(&app, true);

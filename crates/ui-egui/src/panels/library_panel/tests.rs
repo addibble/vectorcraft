@@ -762,6 +762,10 @@ fn a_panel_closes_when_its_library_is_gone() {
 fn built_in_library_swatches_are_listed_in_the_ui_language() {
     let mut app = app();
     let ctx = context();
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("fr").expect("fr registered"));
     app.run("window.swatchLibrary", json!({"library": "earth-tones"})).unwrap();
     let panel = shown(&app);

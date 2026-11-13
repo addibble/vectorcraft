@@ -101,6 +101,10 @@ fn built_in_style_names_show_in_the_ui_language() {
     let ctx = context();
     app.run("window.graphicStyleLibrary", json!({"library": "paper-cutouts"})).unwrap();
     app.run("ui.libraryPanel", json!({"panel": "library:graphicStyles:paper-cutouts", "view": "largeList"})).unwrap();
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("fr").unwrap());
     let mut texts = vec![];
     for t in [0.0, 0.25] {

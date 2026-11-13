@@ -4513,6 +4513,10 @@ fn the_canvas_type_editor_uses_the_interface_language() {
     ctx.enable_accesskit();
     let former = crate::i18n::current();
     start_typing(&mut app, &ctx);
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("fr").unwrap());
     let out = typing_frame(&mut app, &ctx, vec![egui::Event::Text("Bonjour".into())]);
     crate::i18n::set_current(former);

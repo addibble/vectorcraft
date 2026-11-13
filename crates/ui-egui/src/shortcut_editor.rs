@@ -2792,6 +2792,10 @@ mod tests {
     /// plug-in items in the new language.
     #[test]
     fn the_entries_are_built_again_when_the_language_changes() {
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         let (en, again, de) = with_steady_plugins(|| {
             let en = snapshot();
             let again = snapshot();
@@ -2821,6 +2825,10 @@ mod tests {
         crate::tests::synthetic::key_frame(&mut app, &ctx, vec![]);
         let (grow, own) = (format!("plugin.{id}.grow"), format!("plugin:{id}"));
         let set = |app: &mut VectorcraftApp, id: &str, shortcut: Value| app.run("shortcuts.set", json!({"id": id, "shortcut": shortcut}));
+        // The rest reads catalogs other than English, compiled in with `translations`.
+        if !cfg!(feature = "translations") {
+            return;
+        }
         crate::i18n::set_current(crate::i18n::Lang::from_code("de").unwrap());
         let mut conflict = |first: &str, second: &str| {
             set(&mut app, first, json!("Cmd+Alt+Shift+F7")).unwrap();

@@ -89,6 +89,10 @@ fn built_in_library_brushes_are_listed_in_the_ui_language() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut app = app();
     let ctx = context();
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("fr").expect("fr registered"));
     let list = |app: &mut VectorcraftApp, t: f64| {
         let panel = last_open(&app.ui).map(LibraryPanel::panel).unwrap_or_default();
@@ -181,6 +185,10 @@ fn the_window_menu_and_the_brushes_panel_open_brush_libraries() {
     let r = app.run("window.brushLibrary", json!({"library": "Artistic Brushes"})).unwrap();
     assert_eq!((r["open"].as_str(), r["count"].as_u64()), (Some("artistic"), Some(4)));
     let previous = crate::i18n::current();
+    // The rest reads catalogs other than English, compiled in with `translations`.
+    if !cfg!(feature = "translations") {
+        return;
+    }
     crate::i18n::set_current(crate::i18n::Lang::from_code("de").unwrap());
     assert_eq!(crate::menus::display_label(&app, "window.brushLibrary", "Artistic Brushes"), "Künstlerische Pinsel");
     crate::i18n::set_current(previous);
