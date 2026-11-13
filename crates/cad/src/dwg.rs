@@ -11,7 +11,47 @@ use std::hash::BuildHasher;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use web_time::Instant;
+use clock::Instant;
+
+/// The monotonic clock of the failure cache: `std::time::Instant` on the desktop; on wasm32 in a
+/// browser (`target_os = "unknown"`) the page's `performance.now()` through web-time when the
+/// binary turns on `web-clock`, as vectorcraft-plugins' clock does. A module with no JavaScript
+/// imports (the engine Worker's) has no clock: [`now`] reads `None`, and a failed conversion is
+/// never kept, so every read converts the drawing again.
+mod clock {
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    pub(super) type Instant = std::time::Instant;
+
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    pub(super) fn now() -> Option<Instant> {
+        Some(Instant::now())
+    }
+
+    #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "web-clock"))]
+    pub(super) type Instant = web_time::Instant;
+
+    #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "web-clock"))]
+    pub(super) fn now() -> Option<Instant> {
+        Some(Instant::now())
+    }
+
+    /// No instant can be made without a clock: the type has no values.
+    #[cfg(all(target_family = "wasm", target_os = "unknown", not(feature = "web-clock")))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum Instant {}
+
+    #[cfg(all(target_family = "wasm", target_os = "unknown", not(feature = "web-clock")))]
+    impl Instant {
+        pub(super) fn saturating_duration_since(&self, _: Self) -> std::time::Duration {
+            match *self {}
+        }
+    }
+
+    #[cfg(all(target_family = "wasm", target_os = "unknown", not(feature = "web-clock")))]
+    pub(super) fn now() -> Option<Instant> {
+        None
+    }
+}
 
 pub use craft_dwg::{Unwritten, WORKER_ARG, allow_in_process, use_own_worker};
 
@@ -150,7 +190,7 @@ type Outcome = Result<Arc<Converted>, String>;
 struct Kept {
     hasher: std::collections::hash_map::RandomState,
     /// The last outcome, by key, and when it was kept.
-    last: Option<((u64, usize), Outcome, Instant)>,
+    last: Option<((u64, usize), Outcome, Option<Instant>)>,
     /// The conversions handed out by [`hold`], while a [`Held`] for each exists.
     held: Vec<((u64, usize), Weak<Converted>)>,
 }
@@ -160,8 +200,11 @@ impl Kept {
         (self.hasher.hash_one(bytes), bytes.len())
     }
 
-    fn get(&self, key: (u64, usize), now: Instant) -> Option<Outcome> {
-        let fresh = |outcome: &Outcome, at: &Instant| outcome.is_ok() || now.saturating_duration_since(*at) < FAILURE_KEPT;
+    fn get(&self, key: (u64, usize), now: Option<Instant>) -> Option<Outcome> {
+        // A failure is kept only with a clock to tell when its time is up.
+        let fresh = |outcome: &Outcome, at: &Option<Instant>| {
+            outcome.is_ok() || matches!((now, at), (Some(now), Some(at)) if now.saturating_duration_since(*at) < FAILURE_KEPT)
+        };
         if let Some((_, outcome, _)) = self.last.as_ref().filter(|(k, outcome, at)| *k == key && fresh(outcome, at)) {
             return Some(outcome.clone());
         }
@@ -173,7 +216,7 @@ impl Kept {
         self.held.push((key, Arc::downgrade(converted)));
     }
 
-    fn keep(&mut self, key: (u64, usize), outcome: &Outcome, now: Instant) {
+    fn keep(&mut self, key: (u64, usize), outcome: &Outcome, now: Option<Instant>) {
         if outcome.as_ref().is_ok_and(|c| c.dxf.len() > MAX_KEPT) {
             self.last = None;
         } else {
@@ -189,11 +232,16 @@ const FAILURE_KEPT: Duration = Duration::from_secs(10);
 /// The conversion of `bytes` that `kept` holds, else `convert`'s, which `kept` then holds. The
 /// lock is not held while `convert` runs, so another drawing can be converted at the same time.
 fn through(kept: &Mutex<Kept>, bytes: &[u8], convert: impl FnOnce(&[u8]) -> Result<Converted, String>) -> Outcome {
-    through_at(kept, bytes, &Instant::now, convert)
+    through_at(kept, bytes, &clock::now, convert)
 }
 
 /// [`through`] with the time read from `now`; an outcome is kept from when `convert` returned.
-fn through_at(kept: &Mutex<Kept>, bytes: &[u8], now: &dyn Fn() -> Instant, convert: impl FnOnce(&[u8]) -> Result<Converted, String>) -> Outcome {
+fn through_at(
+    kept: &Mutex<Kept>,
+    bytes: &[u8],
+    now: &dyn Fn() -> Option<Instant>,
+    convert: impl FnOnce(&[u8]) -> Result<Converted, String>,
+) -> Outcome {
     let key = {
         let kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
         let key = kept.key(bytes);
@@ -338,8 +386,8 @@ mod tests {
     fn a_refused_file_is_refused_again_without_converting_and_an_oversized_rendition_is_not_kept() {
         let kept = Mutex::new(Kept::default());
         let calls = std::cell::Cell::new(0);
-        let start = Instant::now();
-        let at_start = move || start;
+        let start = std::time::Instant::now();
+        let at_start = move || Some(start);
         assert_eq!(through_at(&kept, b"AC1015 bad", &at_start, |_| Err("DWG: no".to_string())).unwrap_err(), "DWG: no");
         let again = through_at(&kept, b"AC1015 bad", &at_start, counting(&calls, b"0\nEOF\n"));
         assert_eq!((again.unwrap_err().as_str(), calls.get()), ("DWG: no", 0));
@@ -353,8 +401,8 @@ mod tests {
     fn a_failed_conversion_is_tried_again_once_its_time_is_up() {
         let kept = Mutex::new(Kept::default());
         let calls = std::cell::Cell::new(0);
-        let clock = std::cell::Cell::new(Instant::now());
-        let now = || clock.get();
+        let clock = std::cell::Cell::new(std::time::Instant::now());
+        let now = || Some(clock.get());
         // The worker fails after running for longer than FAILURE_KEPT: the failure is kept from then.
         let slow_failure = |_: &[u8]| {
             clock.set(clock.get() + FAILURE_KEPT * 2);
@@ -370,6 +418,19 @@ mod tests {
         // A conversion that worked is kept whatever the time.
         clock.set(clock.get() + FAILURE_KEPT * 100);
         through_at(&kept, b"AC1015 bad", &now, counting(&calls, b"other")).unwrap();
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn without_a_clock_a_failed_conversion_is_not_kept() {
+        let kept = Mutex::new(Kept::default());
+        let calls = std::cell::Cell::new(0);
+        let none = || None;
+        assert_eq!(through_at(&kept, b"AC1015 bad", &none, |_| Err("DWG: no".to_string())).unwrap_err(), "DWG: no");
+        let again = through_at(&kept, b"AC1015 bad", &none, counting(&calls, b"0\nEOF\n"));
+        assert_eq!((again.unwrap().dxf.as_slice(), calls.get()), (b"0\nEOF\n".as_slice(), 1), "converted again");
+        // A conversion that worked is kept with no clock too.
+        through_at(&kept, b"AC1015 bad", &none, counting(&calls, b"other")).unwrap();
         assert_eq!(calls.get(), 1);
     }
 

@@ -340,7 +340,9 @@ fn sfnt(letters: &Letters, family: &str, pairs: &str, flavor: Flavor) -> Result<
             return Err("Use fewer separate Unicode ranges for this font.".into());
         }
     }
-    let timestamp = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
+    // The host supplies the clock. A wasm module without JavaScript stamps the Unix epoch.
+    use craft_host::time::{SystemTime, UNIX_EPOCH};
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
     let date = write_fonts::types::LongDateTime::new(timestamp as i64 + 2_082_844_800);
     let mut flags = Flags::empty();
     if web {
