@@ -274,3 +274,30 @@ mod tests {
         }
     }
 }
+
+/// What places the symbols' art besides the art itself, as `doc` holds it: their 9-slice guides
+/// and their natural sizes ([`vectorcraft_doc::SYMBOL_SIZES`]), which the guides' map and inline
+/// graphics read.
+pub(crate) type SymbolPlacing<'a> = [Option<&'a vectorcraft_brush::serde_json::Value>; 2];
+
+pub(crate) fn symbol_placing(doc: &Document) -> SymbolPlacing<'_> {
+    [doc.unknown.get(vectorcraft_doc::SYMBOL_NINE_SLICE), doc.unknown.get(vectorcraft_doc::SYMBOL_SIZES)]
+}
+
+/// Hash the same two values that [`same_placing`] compares.
+pub(crate) fn placing_hash(placing: SymbolPlacing<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    placing.hash(&mut h);
+    h.finish()
+}
+
+/// A copy of [`symbol_placing`]'s values, which the renderer keeps, and their hash.
+pub(crate) fn kept_placing(placing: SymbolPlacing<'_>) -> ([Option<vectorcraft_brush::serde_json::Value>; 2], u64) {
+    (placing.map(|v| v.cloned()), placing_hash(placing))
+}
+
+/// Do the values a renderer `kept` ([`kept_placing`]) equal `placing`?
+pub(crate) fn same_placing(kept: &[Option<vectorcraft_brush::serde_json::Value>; 2], placing: SymbolPlacing) -> bool {
+    kept.iter().map(Option::as_ref).eq(placing)
+}
