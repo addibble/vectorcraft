@@ -3614,12 +3614,11 @@ fn expanding_a_stained_instance_keeps_its_inks() {
         let st = s.doc_mut().unwrap();
         let d = std::sync::Arc::make_mut(&mut st.doc);
         d.swatches.push(Swatch { name: "Spot".into(), paint: Paint::solid(Color::cmyk(1.0, 0.7, 0.0, 0.4)), global: true, spot: true });
-        let shape = vectorcraft_geom::shapes::rectangle(Rect::new(0.0, 0.0, 40.0, 40.0));
+        let shape = craft_geom::shapes::rectangle(Rect::new(0.0, 0.0, 40.0, 40.0));
         let art = Node::path(d.alloc_id(), shape, vectorcraft_doc::Appearance::basic(spot(1.0), Paint::None, 0.0));
         let art = Node::group(d.alloc_id(), vec![std::sync::Arc::new(art)]);
         d.symbols.push(vectorcraft_doc::Symbol { dynamic: false, name: "Dot".into(), art: std::sync::Arc::new(art) });
-        let mut inst =
-            Node::new(d.alloc_id(), NodeKind::SymbolInstance { symbol: "Dot".into(), xf: vectorcraft_geom::Affine::translate((50.0, 50.0)) });
+        let mut inst = Node::new(d.alloc_id(), NodeKind::SymbolInstance { symbol: "Dot".into(), xf: craft_geom::Affine::translate((50.0, 50.0)) });
         inst.appearance = vectorcraft_doc::Appearance::basic(stain.clone(), Paint::None, 0.0).into();
         if let Some(f) = inst.appearance.fill_mut() {
             f.opacity = opacity;

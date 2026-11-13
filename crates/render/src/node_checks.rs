@@ -252,7 +252,7 @@ mod tests {
 
     /// An instance of symbol `S` whose fill `fill` stains it in full.
     fn stained(fill: Paint) -> Node {
-        let mut inst = Node::new(NodeId(1), NodeKind::SymbolInstance { symbol: "S".into(), xf: vectorcraft_geom::Affine::IDENTITY });
+        let mut inst = Node::new(NodeId(1), NodeKind::SymbolInstance { symbol: "S".into(), xf: craft_geom::Affine::IDENTITY });
         inst.appearance.set_fill(fill);
         inst
     }

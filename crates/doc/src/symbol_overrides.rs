@@ -320,7 +320,7 @@ mod tests {
     /// A path painted `paint`, and an instance stained by `fill` at `opacity`.
     fn stained_by(paint: Paint, fill: Paint, opacity: f32) -> Paint {
         let art = Node::path(NodeId(1), shapes::rectangle(Rect::new(0.0, 0.0, 10.0, 10.0)), Appearance::basic(paint, Paint::None, 0.0));
-        let mut inst = Node::new(NodeId(2), NodeKind::SymbolInstance { symbol: "Dot".into(), xf: vectorcraft_geom::Affine::IDENTITY });
+        let mut inst = Node::new(NodeId(2), NodeKind::SymbolInstance { symbol: "Dot".into(), xf: craft_geom::Affine::IDENTITY });
         inst.appearance = Appearance::basic(fill, Paint::None, 0.0).into();
         if let Some(f) = inst.appearance.fill_mut() {
             f.opacity = opacity;
