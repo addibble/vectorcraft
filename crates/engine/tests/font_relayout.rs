@@ -131,6 +131,33 @@ fn a_document_waits_while_its_interaction_is_open() {
     assert!(measured_now(&text(&other, id)));
 }
 
+/// A face a host adds while an interaction is open (RFC-0034 section 4: never in the middle of an
+/// edit) waits for it like any font change: the interaction's snapshot is not rewritten, Cancel
+/// brings back the type measured in the face now, and no undo step is added.
+#[test]
+fn a_host_face_arriving_during_an_interaction_waits_for_it() {
+    let _serial = serial();
+    const FAMILY: &str = "Relayout Host Sans";
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 300, "height": 200})).unwrap();
+    let id = point_type(&mut s, 40.0, FAMILY);
+    s.doc_mut().unwrap().mark_saved();
+    let steps = s.doc().unwrap().history.undo.len();
+    s.execute("select.set", &json!({"ids": [id]})).unwrap();
+    s.begin_interaction("Move").unwrap();
+    s.preview("object.move", &json!({"dx": 5, "dy": 0})).unwrap();
+    let shown = s.doc().unwrap().doc.clone();
+    add_face(FAMILY);
+    vectorcraft_engine::cmd::fontfiles::relayout_type(&mut s);
+    assert!(Arc::ptr_eq(&s.doc().unwrap().doc, &shown), "nothing is measured while the interaction is open");
+    assert!(s.poll_fonts(), "the document waits for the interaction to end");
+    s.cancel_interaction().unwrap();
+    assert!(!s.poll_fonts(), "nothing waits once it ended");
+    assert!(measured_now(&text(&s, id)), "Cancel brings back type measured in the face now");
+    assert!(!s.doc().unwrap().is_dirty(), "its arrival is no edit");
+    assert_eq!(s.doc().unwrap().history.undo.len(), steps, "and adds no undo step");
+}
+
 /// Keeping an interaction that previewed nothing records no step, though the fonts changed while
 /// it was open.
 #[test]

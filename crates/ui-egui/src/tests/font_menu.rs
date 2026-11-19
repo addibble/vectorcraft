@@ -291,7 +291,7 @@ fn pick_only(app: &mut VectorcraftApp, ui: &mut egui::Ui) {
     let out = {
         let PickerHold { settings, filters, document, recently_added } = &mut held;
         let sets = family_sets(document.as_deref(), recently_added);
-        family_picker("Font", Bind::given("Inter".to_owned()), Bind::bound(settings), Bind::bound(filters), &sets).show(ui)
+        family_picker("Font", Bind::given("Inter".to_owned()), Bind::bound(settings), Bind::bound(filters), &sets, &[]).show(ui)
     };
     held.store(app, &before);
     if let Some(family) = out.picked {
@@ -342,4 +342,35 @@ fn show_samples_on_white_is_a_saved_preference_the_menus_follow() {
     assert!(saved.font_samples_on_white, "saved and read back");
     let older: vectorcraft_engine::Prefs = serde_json::from_str("{}").unwrap();
     assert!(!older.font_samples_on_white, "preferences saved before it read as off");
+}
+
+/// Browsing a host's family not loaded yet fetches nothing (RFC-0034 section 2.3): the row under the
+/// pointer isn't previewed and a wheel's step onto it isn't either; picking it sets it, and only then
+/// does the type set in it ask for its face.
+#[test]
+fn a_host_family_is_fetched_only_when_picked() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+    // Sorts ahead of Inter, which other tests step down from.
+    const FAMILY: &str = "Aa Browse Fam";
+    let index = host_index(&[(FAMILY, &[IndexFile { path: "b/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("font-menu-browse", index).unwrap();
+    let asked = || FontDb::global().take_face_requests_of(FAMILY).len();
+    let mut app = VectorcraftApp::new(Session::new(), Default::default());
+    app.run("file.new", json!({"width": 300, "height": 200})).unwrap();
+    let id = app.session.execute("text.create", &json!({"x": 20, "y": 50, "text": "Gagaku", "font": "Inter"})).unwrap()["id"].as_u64().unwrap();
+    app.session.execute("select.set", &json!({"ids": [id]})).unwrap();
+    apply_preview(&mut app, owner(), Preview::Shows(FAMILY.into()), None);
+    assert!(!app.session.in_interaction(), "not previewed");
+    let gesture = GestureId::new(7);
+    apply_family(&mut app, EditEvent::begin(gesture, Mixed::Same("Inter".into()), "Font Family".into(), None), None);
+    apply_family(&mut app, EditEvent::update(gesture, "Source Sans 3".to_string()), None);
+    assert_eq!(font_of(&app, id), "Source Sans 3", "a wheel's step onto a loaded family is previewed");
+    apply_family(&mut app, EditEvent::update(gesture, FAMILY.to_string()), None);
+    assert_eq!(
+        (font_of(&app, id).as_str(), asked()),
+        ("Inter", 0),
+        "nor stepped onto by the wheel, which takes the step before's preview back, and nothing fetched"
+    );
+    apply_family(&mut app, EditEvent::commit(gesture, Mixed::Same("Inter".into()), FAMILY.to_string()), None);
+    assert_eq!((font_of(&app, id).as_str(), asked()), (FAMILY, 1), "the run's end sets it, and its type asks for it");
 }

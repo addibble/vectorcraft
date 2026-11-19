@@ -295,9 +295,12 @@ impl FontDb {
 
     /// The (family, style) of the installed face whose PostScript name is `name` (ignoring ASCII
     /// case). Documents name fonts this way, and a family can hold hyphens
-    /// ("Rounded-X-Mplus-1c-black" is Rounded-X M+ 1c, black), so the name can't be split.
+    /// ("Rounded-X-Mplus-1c-black" is Rounded-X M+ 1c, black), so the name can't be split. Then a
+    /// face a host's font index lists by exactly that name, as its index names it
+    /// ([`FontDb::host_postscript`]).
     pub fn by_postscript_name(&self, name: &str) -> Option<(String, String)> {
-        self.cataloged_postscript(name).map(|f| (f.family, f.style))
+        let installed = self.cataloged_postscript(name).map(|f| (f.family, f.style));
+        installed.or_else(|| self.host_postscript(name).map(|l| (l.family, l.style)))
     }
 
     /// The cataloged face of PostScript name `name`: an installed face before a bundled face of another family with the
@@ -398,7 +401,7 @@ impl FontDb {
 
     /// Load the installed files of `family` once (other versions of faces already loaded from
     /// elsewhere); a no-op on wasm, where no fonts are installed.
-    fn load_family_files(&self, family: &str) {
+    pub(super) fn load_family_files(&self, family: &str) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let key = family.to_ascii_lowercase();

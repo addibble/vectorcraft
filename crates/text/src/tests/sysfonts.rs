@@ -854,6 +854,11 @@ fn the_scan_reads_suitcase_fonts() {
 /// The bundled Source Sans 3 Regular with a `name` table of `records` (platform, language, name id,
 /// text): Windows Unicode (UTF-16) or Mac Roman (ASCII here).
 fn named(records: &[(u16, u16, u16, &str)]) -> Vec<u8> {
+    named_from("SourceSans3-Regular.ttf", records)
+}
+
+/// [`named`] made from the bundled font `file`.
+fn named_from(file: &str, records: &[(u16, u16, u16, &str)]) -> Vec<u8> {
     let mut records = records.to_vec();
     records.sort_by_key(|r| (r.0, r.1, r.2));
     let (mut name, mut strings) = (vec![], vec![]);
@@ -870,7 +875,7 @@ fn named(records: &[(u16, u16, u16, &str)]) -> Vec<u8> {
         strings.extend(bytes);
     }
     name.extend(strings);
-    let base = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/SourceSans3-Regular.ttf")).unwrap();
+    let base = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts").join(file)).unwrap();
     let font = skrifa::FontRef::new(&base).unwrap();
     let mut builder = write_fonts::FontBuilder::new();
     builder.add_raw(write_fonts::types::Tag::new(b"name"), name);
@@ -1344,4 +1349,31 @@ fn a_search_finds_a_style_among_the_faces_of_a_shared_legacy_family() {
         assert_eq!(wanted.provided_by(&file), [0], "{order}");
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// A style given by another of its names (`太字`, the Japanese name of an installed family's Bold) is
+/// fitted to that style while the family is installed but not loaded yet, as [`FontDb::face`] finds
+/// it: the family's faces are loaded for their names, not fitted by the name's weight alone.
+#[test]
+fn a_style_named_in_another_language_fits_an_installed_family_not_loaded_yet() {
+    const ALIASED: &str = "Aliasstyle Sans";
+    let dir = std::env::temp_dir().join(format!("vc-sysfonts-{}-style-alias", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let face = |file: &str, style: &str, ja: &str| {
+        let postscript = format!("AliasstyleSans-{style}");
+        named_from(
+            file,
+            &[(3, EN, 1, ALIASED), (3, EN, 2, style), (3, EN, 6, &postscript), (3, EN, 16, ALIASED), (3, EN, 17, style), (3, JA, 17, ja)],
+        )
+    };
+    std::fs::write(dir.join("Regular.ttf"), face("SourceSans3-Regular.ttf", "Regular", "標準")).unwrap();
+    std::fs::write(dir.join("Bold.ttf"), face("SourceSans3-Bold.ttf", "Bold", "太字")).unwrap();
+    let db = FontDb::with_font_dirs(vec![dir.clone()]);
+    assert_eq!(db.styles(ALIASED), ["Regular", "Bold"], "cataloged");
+    assert!(!db.is_loaded(ALIASED), "not loaded yet");
+    let fitted = db.listed_style(ALIASED, "太字", Fit::Closest).map(|l| l.style);
+    assert_eq!(fitted.as_deref(), Some("Bold"));
+    assert_eq!(db.face(ALIASED, "太字").map(|f| f.style.clone()).as_deref(), Some("Bold"), "as the face found");
+    let _ = std::fs::remove_dir_all(&dir);
 }

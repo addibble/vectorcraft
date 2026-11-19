@@ -22,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Fonts in Document",
             [],
             None,
-            "{selectionOnly?} (the type in the opacity masks of the objects in scope and in the art of the symbols and patterns in scope included: all of the document's, a pattern swatch that nothing paints included, or those the selected objects show through their instances and paints; disabled masks too) → [{family, style, runs, objects, missing, status: exact|substitute|missing, resolved: {family, style}, missingGlyphs, version?: the installed version the type names (when it names one)}] sorted by name. A font is found by any of its names (ヒラギノ角ゴシック = Hiragino Sans) among the loaded and installed fonts; substitute: the family is there but not the style (resolved names the stand-in); missing: the family is unknown (the fallback family stands in); missingGlyphs: characters of its text the resolved font lacks (drawn by a fallback font). For a composite font, status is the worst among the parts its characters are drawn in, and missingGlyphs counts the characters their part's font lacks",
+            "{selectionOnly?} (the type in the opacity masks of the objects in scope and in the art of the symbols and patterns in scope included: all of the document's, a pattern swatch that nothing paints included, or those the selected objects show through their instances and paints; disabled masks too) → [{family, style, runs, objects, missing, status: exact|substitute|missing, resolved: {family, style}, missingGlyphs, version?: the installed version the type names (when it names one), activation?: pending|failed}] sorted by name. A font is found by any of its names (ヒラギノ角ゴシック = Hiragino Sans) among the loaded and installed fonts; substitute: the family is there but not the style (resolved names the stand-in); missing: the family is unknown (the fallback family stands in); missingGlyphs: characters of its text the resolved font lacks (drawn by a fallback font). For a composite font, status is the worst among the parts its characters are drawn in, and missingGlyphs counts the characters their part's font lacks. activation: for a face of a font index the host gives (RFC-0034; the web build), pending while it is on its way and failed when it couldn't be loaded (text.activateFont asks again); its type draws in the fallback meanwhile",
             has_doc,
             fonts
         ),
@@ -70,6 +70,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{family, style?} the OpenType categories of the font's glyphs, what the Glyphs panel's Show menu lists after Alternates for Current Selection: from the font's GSUB table, the glyphs that the single, alternate, multiple and ligature substitutions of each kind's features give, each glyph once by id, in this order: `ligatures` (liga, dlig, hlig), `swashes` (swsh, cswh), `stylisticAlternates` (salt), `ss01` to `ss20`, `smallCaps` (smcp, c2sc), `ornaments` (ornm), `fractions` (frac, afrc, numr, dnom) and `figures` (lnum, onum, pnum, tnum); a kind without glyphs is left out; contextual lookups are not followed → {family, style, categories: [{id, name?: a stylistic set's name in the font, glyphs: [glyph id]}]} (style omitted: the family's first style; an error when the family or style isn't available)",
             always,
             glyph_categories
+        ),
+        cmd!(
+            query "text.activateFont",
+            "Activate Font",
+            [],
+            None,
+            "{family, style?: \"Regular\"} ask again for a face of a font index the host gave (RFC-0034) that couldn't be fetched or failed its checks: Missing Fonts' Activate, a retry. Type set in it draws in it once it arrives; until then it is missing. Not an edit → {activating: true}; an error when that face didn't fail",
+            always,
+            activate_font
         ),
         cmd!(
             "text.rescanFonts",
@@ -986,6 +995,9 @@ fn font_inventory(s: &Session, selected: Option<&[NodeId]>) -> Result<Value> {
             if let Some(v) = version {
                 row["version"] = json!(v);
             }
+            if let Some(a) = super::fontfiles::activation(&family, &style) {
+                row["activation"] = json!(a);
+            }
             row
         })
         .collect();
@@ -999,17 +1011,39 @@ fn font_param(p: &Value, k: &str, c: &str) -> Result<(String, Option<String>)> {
     Ok((family.to_string(), v.get("style").and_then(Value::as_str).map(str::to_string)))
 }
 
+/// `text.replaceFont`: the type in one family and style (in the selection, or the whole document)
+/// set in another, which is available, installed or a font source.
 fn replace(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "text.replaceFont";
     let (ff, fs) = font_param(p, "from", C)?;
-    let (tf, ts) = font_param(p, "to", C)?;
+    let (tf, mut ts) = font_param(p, "to", C)?;
     let db = vectorcraft_text::FontDb::global();
     // Any name of the family (ヒラギノ角ゴシック) is stored as its own name (Hiragino Sans), and a
     // composite font as its own name.
     let composite = db.composite_font(&tf).is_some();
-    let Some(tf) = db.stored_family(&tf, ts.as_deref().unwrap_or("Regular")) else {
-        return Err(bad(C, format!("font family `{tf}` is not available")));
+    let tf = match db.stored_family(&tf, ts.as_deref().unwrap_or("Regular")) {
+        Some(f) => f,
+        // A family of a host's font index, as the index names it: the type takes it now and draws
+        // in it once its face arrives (RFC-0034 section 5.1).
+        None => match db.source_family(&tf) {
+            Some(f) => f,
+            None => return Err(bad(C, format!("font family `{tf}` is not available"))),
+        },
     };
+    // A style given, of a family only a host's index supplies, must be one the family lists, by
+    // any name its face is found by (`700`, `Semi Bold`), whether or not a face of it has loaded; it
+    // is stored as the family lists it. An installed or bundled family's is kept as given, as
+    // before, whether or not an index lists the family too.
+    if !composite
+        && db.is_source(&tf)
+        && !db.has_own_face(&tf)
+        && let Some(style) = ts.clone()
+    {
+        match db.listed_style(&tf, &style, vectorcraft_text::Fit::Exact) {
+            Some(listed) => ts = Some(listed.style),
+            None => return Err(bad(C, format!("no style `{tf} {style}`"))),
+        }
+    }
     let matches = |st: &vectorcraft_doc::CharStyle| {
         st.font_family.eq_ignore_ascii_case(&ff) && fs.as_ref().is_none_or(|x| st.font_style.eq_ignore_ascii_case(x))
     };
@@ -1021,7 +1055,14 @@ fn replace(s: &mut Session, p: &Value) -> Result<Value> {
         }
         // An explicit style, else the closest the new family has to the old one (a composite font's
         // parts name their own styles: the run keeps its style).
-        let closest = || if composite { None } else { db.face(&tf, &st.font_style).map(|f| f.style.clone()) };
+        // The closest is among the styles the family lists, its installed ones and its index's,
+        // whatever of it has loaded (`fit_font_style`'s rule).
+        let closest = || {
+            if composite {
+                return None;
+            }
+            db.listed_style(&tf, &st.font_style, vectorcraft_text::Fit::Closest).map(|l| l.style)
+        };
         let style = ts.clone().or_else(closest).unwrap_or_else(|| st.font_style.clone());
         (st.font_family != tf || st.font_style != style || st.font_version.is_some() || !st.font_axes.is_empty()).then_some(style)
     };
@@ -1226,19 +1267,31 @@ impl FontScope {
     }
 }
 
+/// `text.fontList`: every family the font menus list and the families a host's index lists that no
+/// face of has arrived yet, as the font pickers list them, or one family's styles and the axes of
+/// one style (none for a font source not loaded yet).
 fn font_list(_: &mut Session, p: &Value) -> Result<Value> {
     let db = vectorcraft_text::FontDb::global();
     match str_param(p, "family") {
         Some(family) => {
-            if !db.has_family(family) {
+            // A font source not loaded yet is listed, though no font of it is available yet.
+            if !db.has_family(family) && !db.is_source(family) {
                 return Err(bad("text.fontList", format!("font family `{family}` is not available")));
             }
-            // The name as the font spells it.
-            let name = db.family_list().iter().find(|f| f.eq_ignore_ascii_case(family)).cloned().unwrap_or_else(|| family.to_string());
+            // The name as the font spells it, a host's family as its index does by any spelling
+            // [`vectorcraft_text::FontDb::is_source`] takes.
+            let served = || db.source_family(family).filter(|f| db.served_families().contains(f));
+            let name =
+                db.family_list().iter().find(|f| f.eq_ignore_ascii_case(family)).cloned().or_else(served).unwrap_or_else(|| family.to_string());
             let styles = db.styles(family);
             let style = str_param(p, "style").map(str::to_string).or_else(|| styles.first().cloned()).unwrap_or_else(|| "Regular".into());
-            let axes: Vec<Value> = db
-                .face(family, &style)
+            // A host's family has no axes to tell for a style whose face isn't loaded (on its way,
+            // failed or never asked for), nor in another family's face standing in for it; listing
+            // it asks for nothing (only type set in it does).
+            let host = db.is_source(family) && db.composite_font(family).is_none();
+            let own = |f: &std::sync::Arc<vectorcraft_text::FontFace>| f.family.eq_ignore_ascii_case(&db.canonical(family, "").0);
+            let face = db.face(family, &style).filter(|f| !host || (!db.is_unloaded_host_style(family, &style) && own(f)));
+            let axes: Vec<Value> = face
                 .map(|face| {
                     let axes = face.axes();
                     axes.iter()
@@ -1253,7 +1306,15 @@ fn font_list(_: &mut Session, p: &Value) -> Result<Value> {
                 .unwrap_or_default();
             Ok(json!({ "family": name, "styles": styles, "axes": axes }))
         }
-        None => Ok(json!({ "families": *db.menu_family_list() })),
+        None => {
+            // The composite fonts first, as the menus list them, then every other family by name.
+            let menu = db.menu_family_list();
+            let composites = db.composite_font_names().len().min(menu.len());
+            let mut families: Vec<String> = menu[composites..].iter().chain(db.served_families().iter()).cloned().collect();
+            families.sort_by_cached_key(|f| f.to_lowercase());
+            let families: Vec<String> = menu[..composites].iter().cloned().chain(families).collect();
+            Ok(json!({ "families": families }))
+        }
     }
 }
 
@@ -1279,7 +1340,13 @@ fn similar_fonts(_: &mut Session, p: &Value) -> Result<Value> {
     // Any of the family's names, spelled as the font menus list it; a family they don't list is not available.
     let menu = db.menu_family_list();
     let listed = db.has_family(family).then(|| db.canonical(family, "").0).and_then(|c| menu.iter().find(|f| f.eq_ignore_ascii_case(&c)).cloned());
-    let Some(family) = listed else { return Err(bad(C, format!("font family `{family}` is not available"))) };
+    let Some(family) = listed else {
+        // A host's family `text.fontList` lists before a face of it arrives has no face to compare.
+        if db.source_family(family).is_some_and(|f| db.served_families().contains(&f)) {
+            return Err(bad(C, format!("font family `{family}` isn't loaded yet: set type in it to load it")));
+        }
+        return Err(bad(C, format!("font family `{family}` is not available")));
+    };
     let mut families = db.similar_families(&family, &menu);
     if let Some(n) = limit.and_then(|n| usize::try_from(n).ok()) {
         families.truncate(n);
@@ -1342,27 +1409,436 @@ fn fonts_changed() {
     GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
+/// The fonts changed by the host (a face of its font indexes added, its indexes given): the type is
+/// laid out again as [`Session::poll_fonts`] lays it out, once nothing is under way in its
+/// document, never in the middle of an edit (RFC-0034 section 4). It is not a command, so unlike
+/// [`relayout_text`] it can arrive while an interaction is open, a script or a plug-in call runs
+/// or a tool's gesture is going: what waits is measured by the frame that finds it idle. Not an edit.
+pub(crate) fn relayout_when_idle(s: &mut Session) {
+    fonts_changed();
+    s.poll_fonts();
+}
+
+/// `text.rescanFonts`: the font folders scanned again, and the type laid out in the fonts available now.
 pub(crate) fn rescan(s: &mut Session, _: &Value) -> Result<Value> {
     let db = vectorcraft_text::FontDb::global();
     #[cfg(not(target_arch = "wasm32"))]
     let faces = db.load_system_fonts();
     #[cfg(target_arch = "wasm32")]
     let faces = 0;
-    // The canvas redraws type in the fonts available now (renderers lay it out again when the
-    // fonts change), and the bounds follow: the type of every open document is laid out again now,
-    // a step of `command.batch` after this one reading it so, and that of every state that comes
-    // back later (Undo, Redo, a canceled preview) once it is current.
+    relayout_text(s);
+    Ok(json!({ "families": db.menu_family_list().len(), "faces": faces }))
+}
+
+/// The type of every open document laid out in the fonts available now. The canvas redraws type in
+/// the fonts available now (renderers lay it out again when the fonts change), and the bounds
+/// follow: the type of every open document is laid out again now, a step of `command.batch` after
+/// this one reading it so, and that of every state that comes back later (Undo, Redo, a canceled
+/// preview) once it is current. Not an edit.
+pub(crate) fn relayout_text(s: &mut Session) {
     fonts_changed();
     // The Type tool takes the text that flowed as it is now, as no edit of its own or a command's.
     if s.measure_type_in_fonts_now(false).0 {
         s.notify_text_tool("text.relayout");
     }
-    Ok(json!({ "families": db.menu_family_list().len(), "faces": faces }))
+}
+
+/// `text.activateFont`: a face of a host's font index that failed, asked for again.
+fn activate_font(_: &mut Session, p: &Value) -> Result<Value> {
+    const C: &str = "text.activateFont";
+    let family = str_param(p, "family").ok_or_else(|| bad(C, "give the font's family"))?;
+    let style = str_param(p, "style").unwrap_or("Regular");
+    if !vectorcraft_text::FontDb::global().activate_source(family, style) {
+        return Err(bad(C, format!("{family} {style} is no font a font index lists that failed to load")));
+    }
+    Ok(json!({ "activating": true }))
+}
+
+/// The font indexes the host gives (RFC-0034), in place of those it gave before: each `(id, bytes)`
+/// read as the source `host:<id>` ([`vectorcraft_text::FontDb::set_host_indexes`]), all or nothing,
+/// and the type of every open document laid out again, so type set in their families asks for its
+/// faces. Only the host calls this: it is no command, so no control channel, MCP server, script or
+/// plug-in can give an index (RFC-0034 section 7). Not an edit. Answers `{families}`: the names of
+/// those the indexes list, each once.
+pub(crate) fn set_host_indexes(s: &mut Session, list: Vec<(String, Vec<u8>)>) -> std::result::Result<Value, String> {
+    let families = vectorcraft_text::FontDb::global().set_host_indexes(list).map_err(|e| e.to_string())?;
+    relayout_when_idle(s);
+    Ok(json!({ "families": families }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+
+    /// A host's index of `family` with a Regular and a Bold file (Source Sans 3's, renamed
+    /// `family`, 13 bytes long), and the Regular file's bytes.
+    fn two_styles(family: &str) -> (Vec<u8>, Vec<u8>) {
+        let regular = vectorcraft_testkit::fonts::renamed(family);
+        let bold = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/SourceSans3-Bold.ttf")).unwrap();
+        let index = host_index(&[(
+            family,
+            &[
+                IndexFile { path: "f/Regular.ttf", bytes: &regular, italic: false, weight: 400 },
+                IndexFile { path: "f/Bold.ttf", bytes: &bold, italic: false, weight: 700 },
+            ],
+        )]);
+        (index, regular)
+    }
+
+    /// The id of the first run's style of text `id`: (family, style).
+    fn run_font(s: &Session, id: u64) -> (String, String) {
+        match &s.doc().unwrap().doc.node(NodeId(id)).unwrap().kind {
+            NodeKind::Text(t) => (t.runs[0].style.font_family.clone(), t.runs[0].style.font_style.clone()),
+            other => panic!("not text: {other:?}"),
+        }
+    }
+
+    /// RFC-0034 acceptance tests 2 and 4: a family of a host's index is listed at once and listing
+    /// it fetches nothing; type set in it asks for its face once; the face's arrival draws the type
+    /// in it, leaves the document unmodified and adds no undo step.
+    #[test]
+    fn a_host_family_is_listed_fetched_for_type_and_drawn_once_it_arrives() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Host Family 1";
+        let (index, regular) = two_styles(FAMILY);
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 200, "height": 100})).unwrap();
+        let db = vectorcraft_text::FontDb::global();
+        // Taken away again when the test ends, also when a check below fails.
+        let _index = vectorcraft_text::test_fonts::HostIndexRemoved("engine-test-1".into());
+        assert_eq!(set_host_indexes(&mut s, vec![("engine-test-1".into(), index)]).unwrap()["families"], json!([FAMILY]));
+        let list = s.execute("text.fontList", &json!({})).unwrap();
+        assert!(list["families"].as_array().unwrap().iter().any(|f| f == FAMILY), "listed before it is loaded");
+        assert_eq!(s.execute("text.fontList", &json!({"family": FAMILY})).unwrap()["styles"], json!(["Regular", "Bold"]));
+        assert!(db.take_face_requests_of(FAMILY).is_empty(), "listing a family fetches nothing");
+
+        s.execute("text.create", &json!({"x": 10, "y": 50, "text": "Hosted", "font": FAMILY})).unwrap();
+        s.execute("text.fonts", &json!({})).unwrap();
+        let asked: Vec<_> = db.take_face_requests_of(FAMILY);
+        assert_eq!(asked.len(), 1, "asked for once type names it");
+        assert_eq!(asked[0].urls, ["https://fonts.test/f/Regular.ttf"]);
+        let status = |s: &mut Session| s.execute("text.fonts", &json!({})).unwrap()[0]["status"].clone();
+        assert_eq!(status(&mut s), "missing", "drawn in the fallback face until it arrives");
+        assert_eq!(s.execute("text.fonts", &json!({})).unwrap()[0]["activation"], "pending", "on its way");
+
+        s.doc_mut().unwrap().mark_saved();
+        let undo = s.doc().unwrap().history.undo.len();
+        assert!(matches!(db.settle(&asked[0], Ok(regular)), vectorcraft_text::Settled::Added(_)));
+        crate::cmd::fontfiles::relayout_type(&mut s);
+        assert_eq!(status(&mut s), "exact", "drawn in it once it arrives");
+        assert!(s.execute("text.fonts", &json!({})).unwrap()[0].get("activation").is_none(), "loaded");
+        assert!(!s.doc().unwrap().is_dirty(), "its arrival is no edit");
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo, "and adds no undo step");
+    }
+
+    /// RFC-0034 acceptance test 5: a face that fails is drawn in the fallback and reported missing;
+    /// `text.activateFont` (Missing Fonts' Activate) asks for it again, and refuses a face that
+    /// didn't fail.
+    #[test]
+    fn a_failed_face_is_missing_and_activate_asks_again() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Failed Face 1";
+        let (index, _) = two_styles(FAMILY);
+        let _index = add_host_index("engine-test-2", index).unwrap();
+        let db = vectorcraft_text::FontDb::global();
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 200, "height": 100})).unwrap();
+        s.execute("text.create", &json!({"x": 10, "y": 50, "text": "Fails", "font": FAMILY})).unwrap();
+        s.execute("text.fonts", &json!({})).unwrap();
+        let src = db.take_face_requests_of(FAMILY).remove(0);
+        assert!(matches!(db.settle(&src, Ok(b"not a font".to_vec())), vectorcraft_text::Settled::Refused(_)));
+        assert_eq!(s.execute("text.fonts", &json!({})).unwrap()[0]["status"], "missing");
+        let missing = s.execute("text.missingFonts", &json!({})).unwrap();
+        let row = missing["fonts"].as_array().unwrap().iter().find(|f| f["family"] == FAMILY).cloned().expect("reported missing");
+        assert_eq!(row["activation"], "failed", "with Activate");
+        assert_eq!(s.execute("text.activateFont", &json!({"family": FAMILY})).unwrap(), json!({"activating": true}));
+        assert_eq!(db.take_face_requests_of(FAMILY).len(), 1, "fetched again");
+        assert!(s.execute("text.activateFont", &json!({"family": FAMILY})).is_err(), "it is on its way, not failed");
+        assert!(s.execute("text.activateFont", &json!({"family": FAMILY, "style": "Bold"})).is_err(), "Bold never failed");
+    }
+
+    /// Replace Font to a host family not loaded yet takes it by name in a style its index lists,
+    /// and refuses one it doesn't list without fetching anything (RFC-0034 sections 2.2 and 5.1).
+    #[test]
+    fn replacing_with_a_host_family_takes_its_name_and_listed_styles() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Replace Hst 1";
+        let (index, regular) = two_styles(FAMILY);
+        let _index = add_host_index("engine-test-3", index).unwrap();
+        let db = vectorcraft_text::FontDb::global();
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 200, "height": 100})).unwrap();
+        let id = s.execute("text.create", &json!({"x": 10, "y": 50, "text": "Swap", "font": "Source Sans 3", "style": "Bold"})).unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        db.take_face_requests_of(FAMILY);
+        // A bundled family an index lists too keeps a style given as given, as any installed one.
+        let _bundled = add_host_index(
+            "engine-test-3b",
+            host_index(&[("Source Sans 3", &[IndexFile { path: "s/Thin.ttf", bytes: b"thin", italic: false, weight: 100 }])]),
+        )
+        .unwrap();
+        let to = json!({"family": "Source Sans 3", "style": "Book"});
+        s.execute("text.replaceFont", &json!({"from": {"family": "Source Sans 3"}, "to": to})).unwrap();
+        assert_eq!(run_font(&s, id), ("Source Sans 3".to_string(), "Book".to_string()), "an installed family's style, as given");
+        s.execute("text.replaceFont", &json!({"from": {"family": "Source Sans 3"}, "to": {"family": "Source Sans 3", "style": "Bold"}})).unwrap();
+        let to = json!({"family": FAMILY, "style": "Thin"});
+        let e = s.execute("text.replaceFont", &json!({"from": {"family": "Source Sans 3"}, "to": to})).unwrap_err().to_string();
+        assert!(e.contains("no style"), "{e}");
+        assert!(db.take_face_requests_of(FAMILY).is_empty(), "a refused replacement fetches nothing");
+        s.execute("text.replaceFont", &json!({"from": {"family": "Source Sans 3"}, "to": {"family": FAMILY.to_uppercase()}})).unwrap();
+        assert_eq!(run_font(&s, id), (FAMILY.to_string(), "Bold".to_string()), "the index lists Bold: kept");
+        // A style by another name its face is found by is taken, as the index names it.
+        let to = json!({"family": FAMILY, "style": "400"});
+        s.execute("text.replaceFont", &json!({"from": {"family": FAMILY}, "to": to})).unwrap();
+        assert_eq!(run_font(&s, id), (FAMILY.to_string(), "Regular".to_string()), "400 is the index's Regular");
+        // Design test 12: the same once a face of the family has loaded (review round 2, item 5).
+        s.execute("text.fonts", &json!({})).unwrap();
+        let src = db.take_face_requests_of(FAMILY).into_iter().find(|r| r.file.weight == 400).expect("Regular asked for");
+        assert!(matches!(db.settle(&src, Ok(regular)), vectorcraft_text::Settled::Added(_)));
+        let to = json!({"family": FAMILY, "style": "700"});
+        s.execute("text.replaceFont", &json!({"from": {"family": FAMILY}, "to": to})).unwrap();
+        assert_eq!(run_font(&s, id), (FAMILY.to_string(), "Bold".to_string()), "700 is Bold, loaded or not");
+        let to = json!({"family": FAMILY, "style": "Thin"});
+        let e = s.execute("text.replaceFont", &json!({"from": {"family": FAMILY}, "to": to})).unwrap_err().to_string();
+        assert!(e.contains("no style"), "an unlisted style is refused once a face has loaded too: {e}");
+    }
+
+    /// Type set in a host family takes the style the index lists closest to its own, whatever of
+    /// the family has loaded: the document saved doesn't depend on which faces arrived first
+    /// (review round 1, item 6). Only that style is fetched, never a stand-in for it (RFC-0034
+    /// section 5.4).
+    #[test]
+    fn setting_a_host_family_takes_its_index_s_closest_style() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Style Kept 01";
+        let (index, regular) = two_styles(FAMILY);
+        let _index = add_host_index("engine-test-4", index).unwrap();
+        let db = vectorcraft_text::FontDb::global();
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 200, "height": 100})).unwrap();
+        let semibold = |s: &mut Session| {
+            s.execute("text.create", &json!({"x": 10, "y": 50, "text": "Fit", "font": "Source Sans 3", "style": "Semibold"})).unwrap()["id"]
+                .as_u64()
+                .unwrap()
+        };
+        let id = semibold(&mut s);
+        db.take_face_requests_of(FAMILY);
+        s.execute("text.setStyle", &json!({"ids": [id], "font": FAMILY})).unwrap();
+        s.execute("text.fonts", &json!({})).unwrap();
+        assert_eq!(run_font(&s, id), (FAMILY.to_string(), "Bold".to_string()), "600 is nearer Bold's 700 than Regular's 400");
+        let asked: Vec<_> = db.take_face_requests_of(FAMILY);
+        assert_eq!(asked.iter().map(|r| r.file.weight).collect::<Vec<_>>(), [700], "only Bold is fetched");
+        // With the Regular face arrived, the same type takes the same style.
+        assert!(db.add_font(regular) > 0);
+        let again = semibold(&mut s);
+        s.execute("text.setStyle", &json!({"ids": [again], "font": FAMILY})).unwrap();
+        assert_eq!(run_font(&s, again), (FAMILY.to_string(), "Bold".to_string()), "what has loaded doesn't decide it");
+    }
+
+    /// RFC-0034 acceptance test 6: a document's composite font that shares a host family's name
+    /// wins in that document, and its type asks for nothing from the index.
+    #[test]
+    fn a_composite_font_wins_over_a_host_family_of_its_name() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Shared Name 1";
+        let (index, _) = two_styles(FAMILY);
+        let _index = add_host_index("engine-test-5", index).unwrap();
+        let db = vectorcraft_text::FontDb::global();
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 200, "height": 100})).unwrap();
+        let part = json!({"font": "Source Sans 3"});
+        let fonts = json!([{"name": FAMILY, "parts": {"kanji": part}}]);
+        s.execute("type.compositeFonts.set", &json!({ "fonts": fonts })).unwrap();
+        db.take_face_requests_of(FAMILY);
+        let id = s.execute("text.create", &json!({"x": 10, "y": 50, "text": "Own", "font": FAMILY})).unwrap()["id"].as_u64().unwrap();
+        s.execute("text.fonts", &json!({})).unwrap();
+        assert!(db.take_face_requests_of(FAMILY).is_empty(), "the composite font draws it");
+        assert_eq!(run_font(&s, id).0, FAMILY);
+        let listed = s.execute("type.compositeFonts.list", &json!({})).unwrap();
+        assert_eq!(listed["fonts"][0]["name"], FAMILY, "its definition is kept");
+        // Design test 11: type fitted to it keeps its style, which the index doesn't list, and
+        // asks the index for nothing (review round 2, item 7).
+        let other = s.execute("text.create", &json!({"x": 10, "y": 80, "text": "Fit", "font": "Source Sans 3", "style": "Semibold"})).unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        s.execute("text.setStyle", &json!({"ids": [other], "font": FAMILY})).unwrap();
+        s.execute("text.fonts", &json!({})).unwrap();
+        assert_eq!(run_font(&s, other), (FAMILY.to_string(), "Semibold".to_string()), "the composite font keeps the style");
+        assert!(db.take_face_requests_of(FAMILY).is_empty(), "and asks for nothing");
+        // Listed once, as the composite font, with none of the index's styles (review round 6).
+        let families = s.execute("text.fontList", &json!({})).unwrap()["families"].clone();
+        let named: Vec<&Value> = families.as_array().unwrap().iter().filter(|f| *f == FAMILY).collect();
+        assert_eq!(named.len(), 1, "{families}");
+        assert!(!db.styles(FAMILY).iter().any(|s| s == "Bold"), "{:?}", db.styles(FAMILY));
+    }
+
+    /// A fresh folder of this test's own, under the testkit's private temporary root.
+    fn folder(tag: &str) -> std::path::PathBuf {
+        vectorcraft_testkit::temp_dir(&format!("host-fonts-{tag}"))
+    }
+
+    /// RFC-0034 acceptance test 2: opening a document whose type uses a host family asks for only
+    /// the faces its type uses, as the index lists them; a style the index doesn't list asks for
+    /// nothing, and the index's other faces aren't fetched.
+    #[test]
+    fn opening_a_document_fetches_only_the_listed_faces_its_type_uses() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Opened Font 1";
+        let dir = folder("open");
+        let path = dir.join("hosted.vectorcraft");
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 200, "height": 100})).unwrap();
+        s.execute("text.create", &json!({"x": 10, "y": 40, "text": "Listed", "font": FAMILY, "style": "Bold"})).unwrap();
+        // Light: the index's nearest is Regular, which no type uses, so nothing may fetch it.
+        s.execute("text.create", &json!({"x": 10, "y": 80, "text": "Unlisted", "font": FAMILY, "style": "Light"})).unwrap();
+        s.execute("file.saveAs", &json!({"path": path.to_string_lossy()})).unwrap();
+
+        let (index, _) = two_styles(FAMILY);
+        let _index = add_host_index("engine-test-6", index).unwrap();
+        let db = vectorcraft_text::FontDb::global();
+        db.take_face_requests_of(FAMILY);
+        let mut opened = Session::new();
+        opened.execute("document.open", &json!({"path": path.to_string_lossy()})).unwrap();
+        opened.execute("text.fonts", &json!({})).unwrap();
+        let asked: Vec<_> = db.take_face_requests_of(FAMILY);
+        assert_eq!(asked.iter().map(|r| (r.style.as_str(), r.file.weight)).collect::<Vec<_>>(), [("Bold", 700)], "only Bold: {asked:?}");
+        let fonts = opened.execute("text.fonts", &json!({})).unwrap();
+        assert!(!fonts.as_array().unwrap().is_empty(), "the document's type names the family: {fonts}");
+        assert!(fonts.as_array().unwrap().iter().all(|f| f["status"] == "missing"), "both draw in the fallback meanwhile: {fonts}");
+    }
+
+    /// RFC-0034 acceptance test 6: a document's composite font that shares a host family's name
+    /// keeps its definition through save, reopen, an edit and save again, and its type never asks
+    /// the index for that family.
+    #[test]
+    fn a_composite_font_of_a_host_family_s_name_survives_save_and_reopen() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Kept Compos 1";
+        let (index, _) = two_styles(FAMILY);
+        let _index = add_host_index("engine-test-7", index).unwrap();
+        let db = vectorcraft_text::FontDb::global();
+        let dir = folder("composite");
+        let path = dir.join("composite.vectorcraft");
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 200, "height": 100})).unwrap();
+        let fonts = json!([{"name": FAMILY, "parts": {"kanji": {"font": "Source Sans 3"}}}]);
+        s.execute("type.compositeFonts.set", &json!({ "fonts": fonts })).unwrap();
+        s.execute("text.create", &json!({"x": 10, "y": 50, "text": "Own", "font": FAMILY})).unwrap();
+        s.execute("file.saveAs", &json!({"path": path.to_string_lossy()})).unwrap();
+        db.take_face_requests_of(FAMILY);
+        for round in ["reopened", "edited and saved again"] {
+            let mut t = Session::new();
+            t.execute("document.open", &json!({"path": path.to_string_lossy()})).unwrap();
+            t.execute("text.fonts", &json!({})).unwrap();
+            let listed = t.execute("type.compositeFonts.list", &json!({})).unwrap();
+            assert_eq!(listed["fonts"].as_array().map(Vec::len), Some(1), "{round}: {listed}");
+            assert_eq!(listed["fonts"][0]["name"], FAMILY, "{round}");
+            assert_eq!(listed["fonts"][0]["parts"]["kanji"]["font"], "Source Sans 3", "{round}");
+            assert!(db.take_face_requests_of(FAMILY).is_empty(), "{round}: the composite font draws it");
+            t.execute("text.create", &json!({"x": 10, "y": 80, "text": "More", "font": FAMILY})).unwrap();
+            t.execute("document.save", &json!({})).unwrap();
+        }
+    }
+
+    /// RFC-0034 section 6 and acceptance test 6: a document's composite font named for a host
+    /// family survives opening once a face of that family has loaded.
+    #[test]
+    fn a_composite_font_of_a_host_family_s_name_survives_opening_once_its_face_loaded() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Host Compos 1";
+        let (index, regular) = two_styles(FAMILY);
+        let _index = add_host_index("engine-test-composite", index).unwrap();
+        let db = vectorcraft_text::FontDb::global();
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 200, "height": 100})).unwrap();
+        s.execute("text.create", &json!({"x": 10, "y": 50, "text": "Hosted", "font": FAMILY})).unwrap();
+        s.execute("text.fonts", &json!({})).unwrap();
+        let asked = db.take_face_requests_of(FAMILY);
+        assert!(matches!(db.settle(&asked[0], Ok(regular)), vectorcraft_text::Settled::Added(_)));
+        let mut doc = vectorcraft_doc::Document::new(200.0, 100.0);
+        doc.composite_fonts.push(vectorcraft_doc::CompositeFont::new(FAMILY, "Source Sans 3", "Regular"));
+        crate::cmd::compositefonts::filter_loaded(&mut doc);
+        assert_eq!(doc.composite_fonts.len(), 1, "the document's composite font is kept");
+    }
+
+    /// RFC-0034 acceptance test 7: no command gives an index (only the host's Rust call does), so
+    /// the control channel, the MCP server, scripts and plug-ins can't; and the one command that
+    /// turns fetching on (`text.activateFont`) is none a script or a plug-in may run. Reads the
+    /// real command specs: a command whose parameters name font indexes or sources, or whose
+    /// description is about a host's font indexes and which is not a reader of them, fails here
+    /// until it is refused to scripts and plug-ins.
+    #[test]
+    fn no_command_gives_a_font_index_or_lets_a_script_turn_fetching_on() {
+        // The commands that only read what a host's indexes list or how a face's load stands.
+        const READERS: &[&str] = &["text.fonts", "text.missingFonts"];
+        let mut seen = 0;
+        for spec in crate::cmd::command_specs() {
+            let text = spec.id.starts_with("text.") || spec.id.starts_with("type.");
+            let words: std::collections::HashSet<String> = spec.params.split(|c: char| !c.is_ascii_alphanumeric()).map(str::to_lowercase).collect();
+            let gives = text && ["indexes", "fontindexes", "fontsources", "sources"].iter().any(|w| words.contains(*w));
+            assert!(!gives, "{} takes font indexes or sources: only the host's Rust call may give them", spec.id);
+            let about_host = text && spec.params.to_lowercase().contains("font index");
+            if about_host && !READERS.contains(&spec.id) {
+                seen += 1;
+                assert!(crate::script::refused_to_scripts(spec.id), "{} is about a host's font indexes: a script may not run it", spec.id);
+                assert!(crate::cmd::plugin_call::denied(spec).is_some(), "{} is about a host's font indexes: a plug-in may not call it", spec.id);
+            }
+        }
+        assert!(seen > 0, "text.activateFont is found by its description");
+        let mut s = Session::new();
+        for id in ["text.addFont", "text.addFontSources", "text.addFontIndexes"] {
+            assert!(s.execute(id, &json!({})).is_err(), "{id}");
+        }
+    }
+
+    /// `text.fontList {family, style}` of a host's family tells no axes for a style whose face isn't
+    /// loaded: not those of another face standing in for it.
+    #[test]
+    fn a_host_style_not_loaded_lists_no_axes() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Axes Host Fm1";
+        let regular = vectorcraft_text::test_fonts::variable_font().unwrap();
+        let regular = vectorcraft_text::test_fonts::restyled_font(&regular, FAMILY, "Regular", 400, "AxesHostFm1-Regular").unwrap();
+        let bold = vectorcraft_text::test_fonts::host_face(FAMILY, "Bold", 700).unwrap();
+        let index = host_index(&[(FAMILY, &[IndexFile { path: "f/Bold.ttf", bytes: &bold, italic: false, weight: 700 }])]);
+        let _index = add_host_index("engine-test-axes", index).unwrap();
+        let db = vectorcraft_text::FontDb::global();
+        assert!(db.add_font(regular) > 0);
+        let mut s = Session::new();
+        let axes = |s: &mut Session, style: &str| s.execute("text.fontList", &json!({"family": FAMILY, "style": style})).unwrap()["axes"].clone();
+        assert!(axes(&mut s, "Regular").as_array().is_some_and(|a| !a.is_empty()), "the loaded variable face's axes");
+        assert_eq!(axes(&mut s, "Bold"), json!([]), "Bold isn't loaded: no axes of the Regular standing in for it");
+        assert_eq!(axes(&mut s, "Black"), json!([]), "a style the index doesn't list: none either");
+        s.execute("file.new", &json!({"width": 200, "height": 100})).unwrap();
+        s.execute("text.create", &json!({"x": 10, "y": 50, "text": "Fails", "font": FAMILY, "style": "Bold"})).unwrap();
+        let src = db.take_face_requests_of(FAMILY).remove(0);
+        assert!(matches!(db.settle(&src, Err("HTTP 503".into())), vectorcraft_text::Settled::Refused(_)));
+        assert_eq!(axes(&mut s, "Bold"), json!([]), "nor once Bold failed");
+    }
+
+    /// A host's family no face of which has arrived is listed by `text.fontList`, as the font
+    /// pickers list it, and `text.similarFonts` says it isn't loaded yet: it has no face to compare.
+    #[test]
+    fn an_unloaded_host_family_is_listed_and_similar_fonts_says_it_isnt_loaded() {
+        let _fonts = crate::adding_fonts();
+        const FAMILY: &str = "Listed Sim 01";
+        let (index, _) = two_styles(FAMILY);
+        let _index = add_host_index("engine-test-similar", index).unwrap();
+        let mut s = Session::new();
+        let listed = s.execute("text.fontList", &json!({})).unwrap();
+        assert!(listed["families"].as_array().unwrap().iter().any(|f| f == FAMILY), "listed");
+        let e = s.execute("text.similarFonts", &json!({"family": FAMILY})).unwrap_err().to_string();
+        assert!(e.contains("isn't loaded yet"), "{e}");
+        // By any spelling the index takes, as type set in it would (review round 6).
+        let squeezed = FAMILY.replace(' ', "");
+        let e = s.execute("text.similarFonts", &json!({"family": squeezed})).unwrap_err().to_string();
+        assert!(e.contains("isn't loaded yet"), "{e}");
+        let one = s.execute("text.fontList", &json!({"family": squeezed})).unwrap();
+        assert_eq!(one["family"], FAMILY, "spelled as the index does");
+    }
 
     /// Type › Options › Additional Fonts Folder (#683) adds its folder to the system font scan,
     /// trimmed; clearing it takes the folder out again.

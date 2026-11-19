@@ -205,7 +205,7 @@ fn composite_alias(base: &str, reserved: &BTreeSet<String>, cmd: &str) -> Result
         let name = format!("{}{suffix}", stem.trim_end());
         if CompositeFont::clean_name(&name).as_deref() == Some(name.as_str())
             && !reserved.contains(&name.to_lowercase())
-            && !db.has_installed_family(&name)
+            && !db.shadows_composite_font(&name)
         {
             return Ok(name);
         }
@@ -242,7 +242,7 @@ pub(super) fn plan_import(
     // define: they stay undefined under a free name instead of taking the target's meaning.
     let undefined: Vec<String> = source_families
         .iter()
-        .filter(|family| !source_names.contains(*family) && !FontDb::global().has_installed_family(family))
+        .filter(|family| !source_names.contains(*family) && !FontDb::global().shadows_composite_font(family))
         .filter_map(|family| CompositeFont::named(&target.composite_fonts, family).map(|font| font.name.clone()))
         .collect();
     // Their alias may be a family the target's art already names without defining it, as an
@@ -267,7 +267,7 @@ pub(super) fn plan_import(
         // A dimension keeps its own spelling of a reused name of the same font, so only an alias
         // under another name has to fit the bytes its options keep.
         let mut reused = CompositeFont::named(&target.composite_fonts, &font.name).filter(equal);
-        let needs_alias = reused.is_none() && (target_taken.contains(&font.name.to_lowercase()) || db.has_installed_family(&font.name));
+        let needs_alias = reused.is_none() && (target_taken.contains(&font.name.to_lowercase()) || db.shadows_composite_font(&font.name));
         if needs_alias {
             // A repeated import reuses its already-installed equal alias.
             reused = target.composite_fonts.iter().find(|other| equal(other) && (!dimension || other.name.len() <= ALIAS_BYTES_MAX));
@@ -294,7 +294,7 @@ pub(super) fn plan_import(
     if combined.len() > COMPOSITE_FONTS_MAX {
         return Err(bad(cmd, format!("a document keeps at most {COMPOSITE_FONTS_MAX} composite fonts")));
     }
-    if let Some(font) = combined.iter().skip(target.composite_fonts.len()).find(|font| db.has_installed_family(&font.name)) {
+    if let Some(font) = combined.iter().skip(target.composite_fonts.len()).find(|font| db.shadows_composite_font(&font.name)) {
         return Err(bad(cmd, format!("`{}` is the name of an installed font", font.name)));
     }
     if CompositeFont::usable(&combined).is_some() {
@@ -346,7 +346,7 @@ pub(crate) fn filter_loaded(doc: &mut vectorcraft_doc::Document) {
     if let Some(kept) = CompositeFont::usable(&doc.composite_fonts) {
         *doc.composite_fonts = kept;
     }
-    doc.composite_fonts.retain(|f| !db.has_installed_family(&f.name));
+    doc.composite_fonts.retain(|f| !db.shadows_composite_font(&f.name));
 }
 
 fn list(s: &mut Session, _: &Value) -> Result<Value> {
@@ -440,7 +440,7 @@ pub(crate) fn check_set(fonts: &[CompositeFont], c: &str) -> Result<()> {
         if !names.insert(f.name.to_lowercase()) {
             return Err(bad(c, format!("two composite fonts are named `{}`", f.name)));
         }
-        if db.has_installed_family(&f.name) {
+        if db.shadows_composite_font(&f.name) {
             return Err(bad(c, format!("`{}` is the name of an installed font", f.name)));
         }
     }

@@ -1,5 +1,6 @@
 # VectorCraft MCP server
 
+> **Last updated:** 2026-12-01 · **Change:** fonts a host supplies (RFC-0034): `text.activateFont`, and `activation` in `text.fonts` and `text.missingFonts` rows; previously: Anchor Inspector: canceled Corner and Shared Edge option edits restore their opening values; previously: Production Preflight command and report coverage; previously: `text.setFormat {composer}` and paragraph styles also take `standardSingleLine` and `standardEveryLine` (#4935); existing values and responses unchanged. Previously: Pencil ignores Smart Guides and Snap to Point and shows no Smart Guides, #7252; no response-shape change. Previously: Pencil continuation, straight-line and closing cursors; scores and estimates unchanged; no response-shape change. Previously: Snap to Point with Smart Guides off draws no Smart Guides labels or lines, #7250; no response-shape change. Previously: Envelopes: a top object's side whose pieces are all one curve split at anchors follows that curve's parameter (#7097); existing response shapes retained.
 > **Last updated:** 2026-12-09 · **Change:** `pattern.options {proportional}` keeps the tile's proportions when only `width` or `height` is given (#8566); previously: the open window takes agents again without the suite's `AI-MCP` flag: *Let AI agents use this window* in Preferences › AI Integrations (off by default) lets plain `vectorcraft-cli mcp` reach it; [Install and register](#install-and-register) sets up the open window and a headless server with both automation roots. Previously: plain `vectorcraft-cli mcp` finds the open window through the ArtCraft Launcher's AI agents switch (no port or token to configure), `--when-closed`, the `agent_folders` tool, Preferences › AI Integrations and `prefs.agents`; `--connect` is deprecated. Previously: Anchor Inspector: canceled Corner and Shared Edge option edits restore their opening values; previously: Production Preflight command and report coverage; previously: `text.setFormat {composer}` and paragraph styles also take `standardSingleLine` and `standardEveryLine` (#4935); existing values and responses unchanged. Previously: Pencil ignores Smart Guides and Snap to Point and shows no Smart Guides, #7252; no response-shape change. Previously: Pencil continuation, straight-line and closing cursors; scores and estimates unchanged; no response-shape change. Previously: Snap to Point with Smart Guides off draws no Smart Guides labels or lines, #7250; no response-shape change. Previously: Envelopes: a top object's side whose pieces are all one curve split at anchors follows that curve's parameter (#7097); existing response shapes retained.
 >
 > Tech Circuit update (2026-11-14): three original procedural brushes; ten built-in brush libraries (G5).
@@ -4659,7 +4660,7 @@ for it, as in a headless server; use `script.stop` for a run the app started. A 
 change anything outside the documents: `script.*` except `script.check`, `plugin.*`, `prefs.*`, `actionSet.*`,
 `shortcutSet.*`, `help.*`, `print.*`, `library.*`, `importMatches.*`, `edit.undoGroup.*`, `file.recovery.*`,
 `stroke.widthProfile.*`, `proof.*` (Language packs), saving, importing or deleting a preset, `text.addFontFiles`, `text.findFontFiles`,
-`text.rescanFonts`, `links.findFiles`, `file.place.queue`, `color.loadProfile`, `color.removeProfile`, `file.print`,
+`text.activateFont`, `text.rescanFonts`, `links.findFiles`, `file.place.queue`, `color.loadProfile`, `color.removeProfile`, `file.print`,
 `view.proofSetup`, `view.proofSetup.save`, `view.proofSetup.load`, `view.proofColors`, `view.overprintPreview` and
 `view.separationsPreview`. It also cannot run
 `edit.clearHistory`: a run keeps each document's undo steps from before it and adds one. Calling one of these throws
@@ -17809,6 +17810,19 @@ the fallback font and is listed as missing, without editing the document. The ty
 symbols and pattern swatches is laid out again too, and inline graphics take the new size of their symbols' art. The app does so by
 itself when its window comes to the front and a font folder changed meanwhile.
 
+The web build has no installed fonts: the page hosting it gives font indexes in craft-font-index format (RFC-0034)
+through the hosting contract's `fonts` message, each message the host's whole set in place of the one before, read all
+or nothing (at most 20000 font files in all). No command gives an index, so neither MCP, the control channel, a script
+nor a plug-in can. Their families are listed in the font menus and `text.fontList` at once, with the styles each index
+lists (a menu lists one no face of which has loaded by name, without a sample), but are no installed family until a face
+arrives. Only type set in one fetches a face: of exactly its style as the index finds it, from the index's URLs, with no
+referrer and credentials only to the page's origin; listing, previews, samples and Find Font fetch nothing. A fetched
+face joins only when it is the file its entry names and the family, style and PostScript name it claims. Until then
+the type draws in the fallback face, and its `text.fonts` and `text.missingFonts` rows have `activation: "pending"`, or
+`"failed"` when it couldn't be loaded; `text.activateFont {family, style?}` (Missing Fonts' Activate) asks again for one
+that failed (`{activating: true}`; an error for a face that didn't fail). A document's composite font of a host family's
+name wins in that document. Activation is not an edit: nothing is saved, journaled or undone.
+
 `text.similarFonts {family, limit?}` gives the families `text.fontList` lists in the order a font menu's Show Similar
 Fonts lists them (the ≈ button on a family's row; the ≈ chip under the filters clears it): `{family, families}`, with
 `family` the family's own name first, then the families that set the same script (Japanese, Thai or neither), then the
@@ -17828,6 +17842,7 @@ other `limit` with `` `limit` must be a whole number from 1 to 100000 ``.
 {"name":"run_command","arguments":{"command":"text.fontList","params":{"family":"Source Serif 4"}}}
 {"name":"run_command","arguments":{"command":"text.similarFonts","params":{"family":"Source Sans 3","limit":10}}}
 {"name":"run_command","arguments":{"command":"text.rescanFonts","params":{}}}
+{"name":"run_command","arguments":{"command":"text.activateFont","params":{"family":"Roboto Slab","style":"Bold"}}}
 ```
 
 `text.missingFonts` lists the fonts that the active document's type uses, in its layers, its symbols and its pattern
@@ -20741,6 +20756,7 @@ the error text. The interactive fallback applies only to ordinary File > Save, n
 | Date | Change |
 |---|---|
 | 2026-12-10 | Document JSON: `document.query`, `document.schema` and `document.patch` (the `query_document`, `document_schema` and `patch_document` tools) over the model's JSON, which leaves out some fields at their defaults; `document.patch` answers `notes` when it first reads the document as its file would, and is refused while automation read roots are in force (use the document's commands there; `document.query` and `document.schema {at}` name linked files outside them by file name only). |
+| 2026-12-01 | Fonts a host supplies (RFC-0034): font indexes through the hosting contract, faces checked against their entries, `text.activateFont`, `activation` in font rows. |
 | 2026-11-28 | `pattern.options {proportional}`: a new width or height keeps the tile's proportions, as the Pattern Options panel's Constrain Width and Height Proportions link does (#8566). |
 | 2026-11-27 | Existing 3D effect options: unchanged validated parameters preserve the stored effect, document revision and Undo, including defaults and equivalent numeric JSON. |
 | 2026-11-27 | Brush Options: untouched approval preserves the brush, document revision and Undo; changed settings save in one step. Native UI and automation covered. Scores and estimates unchanged. |

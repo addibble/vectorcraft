@@ -584,9 +584,12 @@ fn arrow_style_row(ui: &mut Ui, o: &mut DimensionOptions, e: &mut Edited) {
 /// The dimension text's family and style.
 fn font_rows(ui: &mut Ui, o: &mut DimensionOptions, font: &mut FontPickerSettings, filters: &mut FontFilters) {
     let catalog = FontDb::global().catalog();
+    // A host's families not loaded yet are listed as in every family picker (RFC-0034 section 2.3).
+    let served = FontDb::global().served_families();
     Field::new(tl!("Font Family")).show(ui, |ui, _| {
         let before = o.font_family.clone();
         let picked = FontPicker::new(tl!("Font Family"), Bind::bound(&mut o.font_family), catalog)
+            .served(&served)
             .settings(Bind::bound(&mut *font))
             .filters(Bind::bound(&mut *filters))
             .preview_text("123.45")
@@ -1025,5 +1028,29 @@ mod tests {
         let drawn: Vec<_> = choices.iter().map(|c| format!("{:?}", c.drawn())).collect();
         assert_eq!(drawn.iter().collect::<std::collections::HashSet<_>>().len(), drawn.len(), "{drawn:?}");
         assert!(choices[4..].iter().all(|c| c.style == ArrowStyle::Filled && c.head.is_some()));
+    }
+
+    /// The dimension text's family picker lists a host's family not loaded yet, as every family
+    /// picker does (RFC-0034 section 2.3), and listing it fetches nothing.
+    #[test]
+    fn the_font_family_lists_a_host_family_not_loaded() {
+        use craft::ui::testing::Room;
+        use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+        const FAMILY: &str = "Aa Dim Served";
+        let index = host_index(&[(FAMILY, &[IndexFile { path: "d/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+        let _index = add_host_index("dimension-served", index).unwrap();
+        // The picker lists the catalog once its scan is done.
+        FontDb::global().family_list();
+        let (mut o, mut font, mut filters) = (DimensionOptions::default(), FontPickerSettings::default(), FontFilters::default());
+        let mut fx = Fixture::new(move |ui| font_rows(ui, &mut o, &mut font, &mut filters));
+        fx.in_room(Room::Window);
+        fx.settle();
+        fx.key(egui::Key::Tab, egui::Modifiers::NONE);
+        fx.key(egui::Key::ArrowDown, egui::Modifiers::ALT);
+        fx.type_text("Aa Dim");
+        fx.settle();
+        let present = fx.by_label(FAMILY).is_some() || fx.texts().iter().any(|t| t.text == FAMILY);
+        assert!(present, "listed: {:?}", fx.texts().iter().map(|t| t.text.clone()).collect::<Vec<_>>());
+        assert!(FontDb::global().take_face_requests_of(FAMILY).is_empty(), "nothing fetched");
     }
 }

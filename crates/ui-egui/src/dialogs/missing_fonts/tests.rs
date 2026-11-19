@@ -524,3 +524,132 @@ fn the_web_says_how_many_fonts_are_missing() {
     after_open_for(&mut app, &json!({"warnings": ["fonts"]}), true);
     assert_eq!(app.ui.status, "Opened with 1 note: fonts");
 }
+
+/// A host's font that couldn't be loaded (RFC-0034 section 5.3) brings its document's dialog, which
+/// lists it with Activate; Activate asks for its face again and the row says it is on its way.
+#[test]
+fn a_host_font_that_failed_is_listed_with_activate() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+    const FAMILY: &str = "Aa Activate Fam";
+    let index = host_index(&[(FAMILY, &[IndexFile { path: "a/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("missing-fonts-activate", index).unwrap();
+    let db = vectorcraft_text::FontDb::global();
+    let dir = folder("activate");
+    let mut app = app_for(&dir);
+    app.run("file.new", json!({"width": 200, "height": 100})).unwrap();
+    app.run("text.create", json!({"x": 10, "y": 40, "text": "Type", "font": FAMILY})).unwrap();
+    let src = db.take_face_requests_of(FAMILY).into_iter().next().expect("type set in it asks for it");
+    assert!(matches!(db.settle(&src, Err("HTTP 503".into())), vectorcraft_text::Settled::Refused(_)));
+    app.font_source_failed(FAMILY, "HTTP 503");
+    pump(&mut app);
+    let row = fields(&app).and_then(|f| f["fonts"].as_array().and_then(|r| r.iter().find(|f| f["family"] == FAMILY).cloned()));
+    assert_eq!(row.as_ref().map(|r| r["activation"].clone()), Some(json!("failed")), "{row:?}");
+    let mut state = host(&app, |h| h.get::<MissingFontsDialog>().map(|d| d.state.clone())).expect("the dialog");
+    state.activate = Some((FAMILY.into(), "Regular".into()));
+    answer_cancel(&mut app);
+    settle(&mut app, Answer { act: Act::Activate, state });
+    assert_eq!(db.take_face_requests_of(FAMILY).len(), 1, "asked for again");
+    let row = fields(&app).and_then(|f| f["fonts"].as_array().and_then(|r| r.iter().find(|f| f["family"] == FAMILY).cloned()));
+    assert_eq!(row.map(|r| r["activation"].clone()), Some(json!("pending")), "on its way");
+}
+
+/// A host's face that failed brings the dialog of each document set in it by any name of its family
+/// (`AaAliasFailFam`), and not of one missing another style of it, whose face is still on its way.
+#[test]
+fn a_failed_host_face_brings_the_dialogs_of_the_documents_set_in_it() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+    const FAMILY: &str = "Aa Alias Fail Fam";
+    let files = [
+        IndexFile { path: "a/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 },
+        IndexFile { path: "a/Bold.ttf", bytes: b"never fetched either", italic: false, weight: 700 },
+    ];
+    let _index = add_host_index("missing-fonts-alias", host_index(&[(FAMILY, &files)])).unwrap();
+    let db = vectorcraft_text::FontDb::global();
+    let mut app = app_for(&folder("alias-failed"));
+    let mut uids = vec![];
+    for (font, style) in [("AaAliasFailFam", "Regular"), (FAMILY, "Bold")] {
+        app.run("file.new", json!({"width": 200, "height": 100})).unwrap();
+        app.run("text.create", json!({"x": 10, "y": 40, "text": "Type", "font": font, "style": style})).unwrap();
+        uids.push(app.session.active().map(|d| d.uid).expect("the new document"));
+    }
+    let asked = db.take_face_requests_of(FAMILY);
+    assert_eq!(asked.iter().map(|s| s.file.weight).collect::<Vec<_>>(), [400, 700], "each document's face is asked for");
+    assert!(matches!(db.settle(&asked[0], Err("HTTP 503".into())), vectorcraft_text::Settled::Refused(_)));
+    app.font_source_failed(FAMILY, "HTTP 503");
+    assert_eq!(app.ui.pending_fonts, [uids[0]], "the document set in the face that failed, by its alias");
+}
+
+/// A host's index of other fonts, given while a document missing none of them opens, changes
+/// nothing: its missing fonts are worked out once and its rows go once the dialog opens, whatever
+/// the host gives (the process's other tests hold indexes of their own meanwhile).
+#[test]
+fn an_unrelated_host_index_leaves_the_dialog_of_other_fonts_as_it_is() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+    let index = host_index(&[("Aa Unrelated Fam", &[IndexFile { path: "u/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("missing-fonts-unrelated", index).unwrap();
+    let root = folder("unrelated");
+    let mut app = app_for(&root);
+    let doc = root.join("doc.vectorcraft");
+    save_doc(&mut app, &doc, "No Such Font Family", false);
+    open(&mut app, &doc);
+    ROW_SCANS.set(0);
+    assert!(!crate::opening::may_switch(&mut app), "the dialog waits for the pump");
+    pump(&mut app);
+    assert_eq!(family(&app).as_deref(), Some("No Such Font Family"));
+    assert_eq!(ROW_SCANS.get(), 1, "one look at the document's fonts");
+    assert!(app.canvas.missing_fonts.is_empty(), "the rows go once the dialog opens");
+}
+
+/// Once every font the dialog lists has arrived, it closes: Activate asked for the face that
+/// failed, and it loaded.
+#[test]
+fn the_dialog_closes_once_its_host_fonts_arrive() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_face, host_index};
+    const FAMILY: &str = "Aa Arrive Fam";
+    let regular = host_face(FAMILY, "Regular", 400).unwrap();
+    let index = host_index(&[(FAMILY, &[IndexFile { path: "a/Regular.ttf", bytes: &regular, italic: false, weight: 400 }])]);
+    let _index = add_host_index("missing-fonts-arrive", index).unwrap();
+    let db = vectorcraft_text::FontDb::global();
+    let mut app = app_for(&folder("arrive"));
+    app.run("file.new", json!({"width": 200, "height": 100})).unwrap();
+    app.run("text.create", json!({"x": 10, "y": 40, "text": "Type", "font": FAMILY})).unwrap();
+    let src = db.take_face_requests_of(FAMILY).into_iter().next().expect("type set in it asks for it");
+    assert!(matches!(db.settle(&src, Err("HTTP 503".into())), vectorcraft_text::Settled::Refused(_)));
+    app.font_source_failed(FAMILY, "HTTP 503");
+    pump(&mut app);
+    assert!(is_open::<MissingFontsDialog>(&app), "the dialog lists the font that failed");
+    assert!(db.activate_source(FAMILY, "Regular"));
+    let src = db.take_face_requests_of(FAMILY).into_iter().next().expect("asked for again");
+    assert!(matches!(db.settle(&src, Ok(regular)), vectorcraft_text::Settled::Added(_)));
+    pump(&mut app);
+    pump(&mut app);
+    assert!(!is_open::<MissingFontsDialog>(&app), "nothing left to do in it");
+}
+
+/// Activate on a font that arrived before it asked leaves no row: the dialog doesn't open again
+/// with nothing to do.
+#[test]
+fn activate_after_the_font_arrived_closes_the_dialog() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_face, host_index};
+    const FAMILY: &str = "Aa Arrived Fm";
+    let regular = host_face(FAMILY, "Regular", 400).unwrap();
+    let index = host_index(&[(FAMILY, &[IndexFile { path: "a/Regular.ttf", bytes: &regular, italic: false, weight: 400 }])]);
+    let _index = add_host_index("missing-fonts-arrived", index).unwrap();
+    let db = vectorcraft_text::FontDb::global();
+    let mut app = app_for(&folder("arrived"));
+    app.run("file.new", json!({"width": 200, "height": 100})).unwrap();
+    app.run("text.create", json!({"x": 10, "y": 40, "text": "Type", "font": FAMILY})).unwrap();
+    let src = db.take_face_requests_of(FAMILY).into_iter().next().expect("type set in it asks for it");
+    assert!(matches!(db.settle(&src, Err("HTTP 503".into())), vectorcraft_text::Settled::Refused(_)));
+    app.font_source_failed(FAMILY, "HTTP 503");
+    pump(&mut app);
+    let mut state = host(&app, |h| h.get::<MissingFontsDialog>().map(|d| d.state.clone())).expect("the dialog");
+    // The face arrives before the dialog's Activate is run.
+    assert!(db.activate_source(FAMILY, "Regular"));
+    let src = db.take_face_requests_of(FAMILY).into_iter().next().expect("asked for again");
+    assert!(matches!(db.settle(&src, Ok(regular)), vectorcraft_text::Settled::Added(_)));
+    state.activate = Some((FAMILY.into(), "Regular".into()));
+    answer_cancel(&mut app);
+    settle(&mut app, Answer { act: Act::Activate, state });
+    assert!(!is_open::<MissingFontsDialog>(&app), "no rows: nothing to do in it");
+}

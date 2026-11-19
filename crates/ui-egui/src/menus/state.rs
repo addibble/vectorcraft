@@ -412,7 +412,10 @@ fn ui_enabled(app: &VectorcraftApp, id: &str) -> bool {
         }
         "ui.importSvgFilter" => app.session.active().is_some(),
         crate::dialogs::save_pdf::SAVE_SUMMARY => crate::dialogs::save_pdf::summary_open(app),
-        "ui.missingFontsDialog" => !cfg!(target_arch = "wasm32") && app.session.active().is_some(),
+        // On the web only for a host's fonts (RFC-0034), whose Activate it has.
+        "ui.missingFontsDialog" => {
+            (!cfg!(target_arch = "wasm32") || vectorcraft_text::FontDb::global().source_count() > 0) && app.session.active().is_some()
+        }
         "ui.findFontsInFolder" => app.session.active().is_some(),
         "ui.swatchOptions" | "ui.newSwatch" | "ui.newColorGroup" | "ui.colorGroupOptions" => app.session.active().is_some(),
         "ui.graphicStyleOptions" | "ui.charStyleOptions" | "ui.paraStyleOptions" | "ui.newCharStyle" | "ui.newParaStyle" => {

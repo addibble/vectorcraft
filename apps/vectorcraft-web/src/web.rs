@@ -451,6 +451,26 @@ impl eframe::App for WebShell {
             self.restart(&why);
         }
         let Some(app) = &mut self.app else { return };
+        // Fonts a host supplies (RFC-0034): the latest index set it gave replaces the last; the faces
+        // type asked for are fetched, and those fetched join once they pass their checks, the type
+        // laid out again once for all of them. One that fails is a missing font, with Activate.
+        if let Some(list) = crate::fonts::take_indexes() {
+            if let Err(e) = list.and_then(|list| app.set_font_indexes(list)) {
+                log::warn!("font indexes: {e}");
+                app.font_indexes_refused(&e);
+            }
+            // The faces the set no longer lists aren't fetched on.
+            crate::fonts::abort_unwanted();
+        }
+        crate::fonts::fetch_requested(ctx);
+        let settled = crate::settle::settle_fetches(vectorcraft_text::FontDb::global(), crate::fonts::take_fetched());
+        if settled.added {
+            app.fonts_added();
+        }
+        for (src, reason) in settled.refused {
+            log::warn!("font source {} {}: {reason}", src.family, src.style);
+            app.font_source_failed(&src.family, &reason);
+        }
         app.tick(ctx);
         embed::logic(ctx, || app.close_decision());
         // A hidden tab runs no UI pass, but its control requests and the host's files still
@@ -506,6 +526,11 @@ impl eframe::App for WebShell {
             if let Some(bridge) = &self.host.bridge {
                 bridge.report_dirty(app);
             }
+        }
+        // Type laid out in this frame may have asked for host faces: the next frame fetches them,
+        // while a fetch is free (a fetch that ends asks for its own frame).
+        if crate::fonts::wants_frame() {
+            ctx.request_repaint();
         }
     }
 }

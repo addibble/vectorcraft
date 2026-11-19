@@ -1118,6 +1118,29 @@ fn commands_outside_the_documents_are_refused_in_a_batch_too() {
     assert_eq!(r["log"], json!([0, true]));
 }
 
+/// A script's type set in a host's font family fetches its face (RFC-0034 section 2.3), but a script
+/// cannot run `text.activateFont`, which asks for a face again: it turns fetching on.
+#[test]
+fn a_script_sets_type_that_fetches_but_cannot_activate_a_font() {
+    let _fonts = crate::adding_fonts();
+    const FAMILY: &str = "Script Host 1";
+    let regular = vectorcraft_testkit::fonts::renamed(FAMILY);
+    let index = vectorcraft_text::test_fonts::host_index(&[(
+        FAMILY,
+        &[vectorcraft_text::test_fonts::IndexFile { path: "f/Regular.ttf", bytes: &regular, italic: false, weight: 400 }],
+    )]);
+    let _index = vectorcraft_text::test_fonts::add_host_index("script-test-activate", index).unwrap();
+    let db = vectorcraft_text::FontDb::global();
+    let mut s = two_docs();
+    let source = format!(
+        "vc.run('text.create', {{x: 10, y: 50, text: 'Hosted', font: '{FAMILY}'}}); vc.run('text.fonts', {{}});\
+         var m = ''; try {{ vc.run('text.activateFont', {{family: '{FAMILY}'}}); }} catch (e) {{ m = e.message; }} vc.log(m);"
+    );
+    let r = run(&mut s, &source).unwrap();
+    assert_eq!(r["log"], json!(["a script cannot run `text.activateFont`"]), "{r}");
+    assert_eq!(db.take_face_requests_of(FAMILY).len(), 1, "the type the script set asked for its face");
+}
+
 #[test]
 fn a_script_cannot_clear_the_undo_steps_from_before_its_run() {
     let mut s = two_docs();

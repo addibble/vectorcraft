@@ -60,7 +60,7 @@ pub use face::{FALLBACK_FAMILY, FontFace, IcfMargins, OutlineFormat};
 pub(crate) use face::{MAX_LIVE_INSTANCES, MAX_OUTLINE_VISITS, outline_glyphs_read};
 pub(crate) use glyph_pen::FlipPen;
 pub use gsub::{GlyphCategory, GlyphCategoryKind, GlyphOrigin, JoiningPosition, Substitution, SubstitutionKind};
-pub use host::{FaceRequest, HostIndexError, Refusal, Settled};
+pub use host::{FaceKey, FaceRequest, Fit, HostIndexError, Listed, Origin, Refusal, Settled, SourceState, UNREADABLE_FACE};
 pub use installed::{InstalledFace, UnloadedFile};
 #[cfg(not(target_arch = "wasm32"))]
 use names::SysFallback;

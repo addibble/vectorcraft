@@ -352,7 +352,8 @@ fn document_fonts(app: &mut VectorcraftApp, missing: bool) -> (Arc<Vec<Value>>, 
     let Some(st) = app.session.active() else { return (Arc::default(), false) };
     // The generation is read first: fonts loaded while the answers are worked out leave the entry
     // under the older generation, so the next frame works them out again.
-    let key = FontsKey { uid: st.uid, doc: Arc::downgrade(&st.doc), generation: vectorcraft_text::FontDb::global().generation() };
+    let db = vectorcraft_text::FontDb::global();
+    let key = FontsKey { uid: st.uid, doc: Arc::downgrade(&st.doc), generation: db.generation(), host: db.host_generation() };
     if app.canvas.find_font.as_ref().is_none_or(|c| c.key != key) {
         let fonts = Arc::new(fonts(app));
         app.canvas.find_font = Some(FindFontCache { key, fonts, missing: None });
@@ -1226,6 +1227,21 @@ mod tests {
         assert!(row_matches("Source Sans 3", "Semibold", "sans 3 sem"));
         assert!(!row_matches("Arial", "Bold", "times"));
         assert!(!row_matches("Arial", "Bold", "bold italic"));
+    }
+
+    /// System's rows are the installed families: a host's family no face of which has arrived isn't
+    /// one, so Change couldn't use its row (RFC-0034 section 5.1).
+    #[test]
+    fn the_system_rows_leave_out_a_host_family_not_loaded() {
+        use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+        const FAMILY: &str = "Aa Find Hostf";
+        let index = host_index(&[(FAMILY, &[IndexFile { path: "f/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+        let _index = add_host_index("find-font-host", index).unwrap();
+        let mut app = two_font_document();
+        let used = fonts(&mut app);
+        let system = while_fonts_hold(|| replacement_rows(&app, "system", &used));
+        assert!(!system.iter().any(|r| r.family == FAMILY), "not installed, so no row Change could use: {system:?}");
+        assert!(!installed(FAMILY));
     }
 
     /// Replace With Font's rows: Document lists the family and style pairs the document uses, once

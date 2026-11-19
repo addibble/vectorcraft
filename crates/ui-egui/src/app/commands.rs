@@ -756,4 +756,39 @@ impl VectorcraftApp {
             self.status(w);
         }
     }
+
+    /// A face of a host's font index the host couldn't fetch, or that failed its checks: its type
+    /// stays in the fallback face, which the status line says, and each open document set in it gets
+    /// its Missing Fonts dialog, whose Activate asks for it again (RFC-0034 section 5.3).
+    pub fn font_source_failed(&mut self, font: &str, reason: &str) {
+        let reason = crate::font_reasons::reason(reason);
+        self.status(crate::i18n::fmt(
+            tl!("{font} couldn't be loaded ({reason}): its text shows in another font"),
+            &[("font", font), ("reason", &reason)],
+        ));
+        crate::dialogs::missing_fonts::source_failed(self, font);
+    }
+
+    /// The font indexes the host gave couldn't be fetched or read (refused whole): the status line
+    /// says why.
+    pub fn font_indexes_refused(&mut self, why: &str) {
+        let why = crate::font_reasons::reason(why);
+        self.status(crate::i18n::fmt(tl!("The fonts this page supplies couldn't be listed: {why}"), &[("why", &why)]));
+    }
+
+    /// The host added the faces of its font indexes (`FontDb::settle`): the type is laid out again in
+    /// them once for them all, after the edit the active tool is computing applies (RFC-0034 section 4).
+    pub fn fonts_added(&mut self) {
+        self.wait_for_tool_edit("text.addFontFiles");
+        vectorcraft_engine::cmd::fontfiles::relayout_type(&mut self.session);
+    }
+
+    /// The font indexes the host gives (RFC-0034), its whole set in place of the one before
+    /// ([`vectorcraft_engine::cmd::fontfiles::set_host_indexes`]). Only the host calls this, through
+    /// the hosting contract (section 7): it is no command, so neither the control channel, MCP, a
+    /// script nor a plug-in can give an index. Not an edit. Answers `{families}`.
+    pub fn set_font_indexes(&mut self, list: Vec<(String, Vec<u8>)>) -> Result<serde_json::Value, String> {
+        self.wait_for_tool_edit("text.addFontFiles");
+        vectorcraft_engine::cmd::fontfiles::set_host_indexes(&mut self.session, list)
+    }
 }

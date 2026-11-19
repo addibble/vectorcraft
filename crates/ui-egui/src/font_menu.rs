@@ -10,6 +10,11 @@
 //! interaction while the row under the pointer previews, one undo step per pick); a host that only picks a font
 //! reads the pick from a [`family_picker`] over its [`PickerHold`]. [`paint_family_sample`] and [`menu_sample`] set a sample of text in a family's own
 //! face.
+//!
+//! The families of a host's font indexes (RFC-0034) are listed by name, without a sample, until a face
+//! of them arrives (the picker's served rows); browsing fetches nothing (section 2.3): a family whose
+//! face for the selected type isn't loaded is neither previewed nor drawn as a sample
+//! ([`fetches`]). Picking one sets it, and the type set in it asks for its face.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -108,8 +113,10 @@ pub(crate) fn family_picker<'a>(
     settings: Bind<'a, FontPickerSettings>,
     filters: Bind<'a, FontFilters>,
     sets: &'a [FamilySet<'a>],
+    served: &'a [String],
 ) -> FontPicker<'a> {
     FontPicker::new(label, family, FontDb::global().catalog())
+        .served(served)
         .settings(settings)
         .filters(filters)
         .sets(sets)
@@ -173,7 +180,8 @@ fn show_picker(
     let out = {
         let PickerHold { settings, filters, document, recently_added } = &mut hold;
         let sets = family_sets(document.as_deref(), recently_added);
-        let mut picker = family_picker(label, Bind::given(family.to_owned()), Bind::bound(settings), Bind::bound(filters), &sets);
+        let served = FontDb::global().served_families();
+        let mut picker = family_picker(label, Bind::given(family.to_owned()), Bind::bound(settings), Bind::bound(filters), &sets, &served);
         if let Some(text) = sample {
             picker = picker.preview_text(text);
         }
@@ -211,8 +219,18 @@ pub(crate) fn font_fields(app: &mut VectorcraftApp, ui: &mut Ui) {
 }
 
 /// Sets `family` (and `style`, else the closest the family has) on the text the font fields act on, in
-/// the phase of the gesture.
+/// the phase of the gesture. A wheel's step onto a family that would fetch is not previewed, and the
+/// step before's preview is taken back, so the type shows the font it has; the run's last step is
+/// set ([`fetches`]).
 fn apply_font(app: &mut VectorcraftApp, family: &str, style: Option<&str>, phase: Live) {
+    if phase != Live::Released && fetches(app, family, style) {
+        // A picker's own preview is the picker's to end ([`apply_preview`]).
+        if app.font_preview_owner.is_none() && app.session.in_interaction() {
+            app.session.cancel_interaction().ok();
+            app.sync_views();
+        }
+        return;
+    }
     if phase == Live::Released {
         crate::panels::character::end_typing(app);
     }
@@ -231,6 +249,9 @@ pub(crate) fn apply_family(app: &mut VectorcraftApp, event: EditEvent<String>, s
 /// style of a style row, and without one the family takes the closest style it has.
 pub(crate) fn apply_preview(app: &mut VectorcraftApp, owner: egui::Id, preview: Preview<String>, style: Option<&str>) {
     match preview {
+        // Browsing fetches nothing (RFC-0034 section 2.3): a family whose face isn't loaded isn't
+        // previewed, as it shows no sample.
+        Preview::Shows(family) if fetches(app, &family, None) => cancel_preview(app),
         Preview::Shows(family) => {
             if app.font_preview_owner.is_none() {
                 crate::panels::character::end_typing(app);
@@ -248,6 +269,54 @@ pub(crate) fn apply_preview(app: &mut VectorcraftApp, owner: egui::Id, preview: 
         }
         Preview::Ended => cancel_preview(app),
         _ => {}
+    }
+}
+
+/// Whether setting `family` (in `style`, else each run's own style fitted to it) on the text the font
+/// fields act on would draw a face of a host's font index that isn't loaded, and so fetch it.
+pub(crate) fn fetches(app: &VectorcraftApp, family: &str, style: Option<&str>) -> bool {
+    let db = FontDb::global();
+    if !db.is_source(family) {
+        return false;
+    }
+    if let Some(style) = style {
+        return db.is_unloaded_host_style(family, style);
+    }
+    let mut styles = target_styles(app);
+    if styles.is_empty() {
+        styles.push("Regular".into());
+    }
+    styles.iter().any(|s| db.is_unloaded_host_style(family, s))
+}
+
+/// The styles of the runs a font change sets ([`font_command`]): every frame of a story after Select
+/// All, the Type tool's range (its whole object at a caret), else every run of the selected stories.
+fn target_styles(app: &VectorcraftApp) -> Vec<String> {
+    use crate::panels::character as ch;
+    let Some(st) = app.session.active() else { return vec![] };
+    let runs = |id: vectorcraft_doc::NodeId| match st.doc.node(id).map(|n| &n.kind) {
+        Some(vectorcraft_doc::NodeKind::Text(t)) => t.runs.clone(),
+        _ => vec![],
+    };
+    let styles = |runs: Vec<vectorcraft_doc::TextRun>| runs.into_iter().map(|r| r.style.font_style).collect::<Vec<_>>();
+    if let Some(story) = ch::text_story(app) {
+        return story.into_iter().flat_map(|id| styles(runs(id))).collect();
+    }
+    match ch::text_editing(app) {
+        Some((id, a, b)) if b > a => {
+            let mut at = 0;
+            let mut out = vec![];
+            for run in runs(id) {
+                let end = at + run.text.len();
+                if at < b && end > a {
+                    out.push(run.style.font_style);
+                }
+                at = end;
+            }
+            out
+        }
+        Some((id, ..)) => styles(runs(id)),
+        None => ch::selected_story_texts(app).iter().flat_map(|t| t.runs.iter().map(|r| r.style.font_style.clone())).collect(),
     }
 }
 
@@ -318,7 +387,7 @@ pub(crate) fn document_family_set(app: &mut VectorcraftApp) -> Arc<[String]> {
     let db = FontDb::global();
     let Some(state) = app.session.active() else { return Arc::from(Vec::new()) };
     let doc = state.interaction.as_ref().map_or(&state.doc, |interaction| &interaction.doc);
-    let key = FontsKey { uid: state.uid, doc: Arc::downgrade(doc), generation: db.generation() };
+    let key = FontsKey { uid: state.uid, doc: Arc::downgrade(doc), generation: db.generation(), host: db.host_generation() };
     if let Some((held, families)) = &app.canvas.document_families
         && *held == key
     {
@@ -356,6 +425,10 @@ pub(crate) fn recently_added_set(app: &mut VectorcraftApp, now: SystemTime) -> A
 /// colour. Nothing is painted while the face loads or when it cannot be loaded.
 pub(crate) fn paint_family_sample(cx: &ContentPainterCx, rect: Rect, family: &str, style: &str, text: Option<&str>, on_white: bool) {
     let db = FontDb::global();
+    // A host's family not loaded yet has no sample (RFC-0034 section 2.3), rather than the fallback's.
+    if db.is_unloaded_host_style(family, style) {
+        return;
+    }
     let catalog = db.catalog();
     let loaded = db.face(family, style);
     let state = match catalog.resolve(family, style) {

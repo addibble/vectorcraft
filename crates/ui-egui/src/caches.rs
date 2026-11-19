@@ -304,11 +304,13 @@ pub struct FontsKey {
     pub uid: u64,
     pub doc: std::sync::Weak<vectorcraft_doc::Document>,
     pub generation: u64,
+    /// [`vectorcraft_text::FontDb::host_generation`]: a host's face failed or was asked for again.
+    pub host: u64,
 }
 
 impl PartialEq for FontsKey {
     fn eq(&self, other: &Self) -> bool {
-        self.uid == other.uid && self.generation == other.generation && std::sync::Weak::ptr_eq(&self.doc, &other.doc)
+        self.uid == other.uid && self.generation == other.generation && self.host == other.host && std::sync::Weak::ptr_eq(&self.doc, &other.doc)
     }
 }
 

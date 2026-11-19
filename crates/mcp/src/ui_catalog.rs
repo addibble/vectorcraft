@@ -128,7 +128,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
         "ui.missingFontsDialog",
         "Missing Fonts Dialog",
         "",
-        "{folder?} open Missing Fonts (dialog `missingFonts`) for the fonts the active document uses that aren't available (text.missingFonts); with folder, it looks for their files there at once (text.findFontFiles). An error when no font is missing. Opening a document whose fonts are missing shows it after the missing linked file questions (dialog `missingLinks`). Disabled on the web",
+        "{folder?} open Missing Fonts (dialog `missingFonts`) for the fonts the active document uses that aren't available (text.missingFonts); with folder, it looks for their files there at once (text.findFontFiles). An error when no font is missing. Opening a document whose fonts are missing shows it after the missing linked file questions (dialog `missingLinks`). A font of a font index the host gives (RFC-0034; the web build) shows Activating… while its file is on its way, and Activate when it couldn't be loaded, which asks for it again (text.activateFont). Disabled on the web unless the host gave font indexes",
     ),
     (
         "ui.findFontsInFolder",

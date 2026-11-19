@@ -347,3 +347,40 @@ fn a_highlighted_font_style_applies_only_once_it_is_chosen() {
     assert_eq!(style, styles[1], "Enter applies the style");
     assert_eq!(undo, before.1 + 1, "the choice is one undo step");
 }
+
+/// A host's family no face of which has arrived is listed by the picker as a served row, by name and
+/// without a sample (RFC-0034 section 2.3), under a search as any family is; listing and resting on
+/// it fetch nothing.
+#[test]
+fn a_host_family_not_loaded_lists_as_a_served_row_and_fetches_nothing() {
+    use craft::font_manager::picker::{FontFilters, FontPickerSettings};
+    use craft::ui::contract::{Bind, Show as _};
+    use craft::ui::testing::{Fixture, Room};
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+    // Sorts ahead of Inter, which other tests step down from.
+    const FAMILY: &str = "Aa Served Fam";
+    let index = host_index(&[(FAMILY, &[IndexFile { path: "s/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("font-menu-served", index).unwrap();
+    let asked = || vectorcraft_text::FontDb::global().take_face_requests_of(FAMILY).len();
+    // The picker lists the catalog once its scan is done.
+    vectorcraft_text::FontDb::global().family_list();
+    let (mut family, mut settings, mut filters) = ("Inter".to_string(), FontPickerSettings::default(), FontFilters::default());
+    let mut fx = Fixture::new(move |ui| {
+        let served = vectorcraft_text::FontDb::global().served_families();
+        super::family_picker("Font", Bind::bound(&mut family), Bind::bound(&mut settings), Bind::bound(&mut filters), &[], &served).show(ui);
+    });
+    fx.in_room(Room::Window);
+    fx.settle();
+    fx.key(egui::Key::Tab, egui::Modifiers::NONE);
+    fx.key(egui::Key::ArrowDown, egui::Modifiers::ALT);
+    fx.type_text("Aa Served");
+    fx.settle();
+    let present = |fx: &Fixture, text: &str| fx.by_label(text).is_some() || fx.texts().iter().any(|t| t.text == text);
+    assert!(present(&fx, FAMILY), "listed: {:?}", fx.texts().iter().map(|t| t.text.clone()).collect::<Vec<_>>());
+    assert!(present(&fx, "Not installed"), "as a served row");
+    let row = fx.by_label(FAMILY).expect("its row");
+    fx.frame(vec![egui::Event::PointerMoved(row.center())]);
+    fx.advance(1.0);
+    fx.settle();
+    assert_eq!(asked(), 0, "listing and resting on it fetch nothing");
+}

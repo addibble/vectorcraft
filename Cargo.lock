@@ -9176,6 +9176,7 @@ name = "vectorcraft-web"
 version = "0.25.3"
 dependencies = [
  "craft",
+ "craft-font-store",
  "craft-platform",
  "craft-web-api",
  "craft-web-host",

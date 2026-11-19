@@ -90,7 +90,7 @@ fn two_styles(family: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 }
 
 /// Where the face type set in `family` and `style` asks for is, once type asked for it.
-fn state(db: &FontDb, family: &str, style: &str) -> Option<State> {
+fn state(db: &FontDb, family: &str, style: &str) -> Option<SourceState> {
     let host = db.host();
     host.faces.get(&host.key_for(family, style)?).map(|(state, _)| *state)
 }
@@ -121,10 +121,10 @@ fn only_type_set_in_a_host_family_asks_for_its_face() {
     let _ = db.styles("Checked Fam 1");
     assert!(take(&db).is_empty(), "nothing asked");
     draw(&db, "Checked Fam 1", "Regular");
-    assert_eq!(state(&db, "Checked Fam 1", "Regular"), Some(State::Queued));
+    assert_eq!(state(&db, "Checked Fam 1", "Regular"), Some(SourceState::Queued));
     let asked = take(&db);
     assert_eq!(asked.iter().map(|s| (s.family.as_str(), s.style.as_str())).collect::<Vec<_>>(), [("Checked Fam 1", "Regular")]);
-    assert_eq!(state(&db, "Checked Fam 1", "Regular"), Some(State::Fetching(asked[0].take)));
+    assert_eq!(state(&db, "Checked Fam 1", "Regular"), Some(SourceState::Fetching(asked[0].take)));
 }
 
 /// Only the style asked for is fetched, exactly (RFC-0034 section 2.2): a style the index doesn't
@@ -166,7 +166,7 @@ fn the_host_takes_faces_in_order_as_it_has_room() {
     draw(&db, "Room Fam 001", "Bold");
     draw(&db, "Room Fam 001", "Regular");
     assert_eq!(db.take_face_requests(1).iter().map(|s| s.style.as_str()).collect::<Vec<_>>(), ["Bold"]);
-    assert_eq!(state(&db, "Room Fam 001", "Regular"), Some(State::Queued));
+    assert_eq!(state(&db, "Room Fam 001", "Regular"), Some(SourceState::Queued));
     assert_eq!(take(&db).iter().map(|s| s.style.as_str()).collect::<Vec<_>>(), ["Regular"]);
 }
 
@@ -197,7 +197,7 @@ fn a_fetched_face_must_be_what_the_index_says() {
             "{style}"
         );
         assert!(!db.has_family("Other Fam 001") && !db.has_family("Right Fam 001"), "{style}: nothing added");
-        assert_eq!(state(&db, "Right Fam 001", style), Some(State::Failed), "{style}");
+        assert_eq!(state(&db, "Right Fam 001", style), Some(SourceState::Failed), "{style}");
         draw(&db, "Right Fam 001", style);
         assert!(take(&db).is_empty(), "{style}: not asked for again by itself");
     }
@@ -208,7 +208,7 @@ fn a_fetched_face_must_be_what_the_index_says() {
     assert!(matches!(db.settle(&req, Ok(regular)), Settled::Added(n) if n > 0));
     assert_ne!(db.generation(), generation, "the fonts changed");
     assert!(db.has_family("Right Fam 001") && db.family_list().iter().any(|f| f == "Right Fam 001"), "available");
-    assert_eq!(state(&db, "Right Fam 001", "Regular"), Some(State::Loaded));
+    assert_eq!(state(&db, "Right Fam 001", "Regular"), Some(SourceState::Loaded));
     assert_eq!(draw(&db, "Right Fam 001", "Regular").map(|f| f.family.clone()).as_deref(), Some("Right Fam 001"), "drawn in it");
     assert!(take(&db).is_empty(), "and asked for no more");
     assert_eq!(db.settle(&req, Ok(face("Right Fam 001", "Regular", 400))), Settled::Stale, "added already");
@@ -246,7 +246,7 @@ fn a_face_being_fetched_is_asked_for_again_by_a_new_set() {
     assert_eq!(db.settle(&old, Ok(b"truncated".to_vec())), Settled::Stale, "nor its bad bytes");
     let new = take(&db).remove(0);
     assert_eq!(db.settle(&old, Err("HTTP 503".into())), Settled::Stale, "nor once the face is taken again");
-    assert_eq!(state(&db, "Flight Fam 0A", "Regular"), Some(State::Fetching(new.take)));
+    assert_eq!(state(&db, "Flight Fam 0A", "Regular"), Some(SourceState::Fetching(new.take)));
     assert!(matches!(db.settle(&old, Ok(regular.clone())), Settled::Added(_)), "its good bytes are added");
     assert_eq!(db.settle(&new, Err("HTTP 503".into())), Settled::Stale, "and the new fetch is done with");
     db.set_host_indexes(vec![("page".into(), index)]).unwrap();
@@ -304,7 +304,7 @@ fn a_late_face_of_a_replaced_index_is_dropped() {
     assert_eq!(state(&db, "Late Face 001", "Regular"), None, "and nothing failed");
     db.set_host_indexes(vec![("page".into(), first)]).unwrap();
     draw(&db, "Late Face 001", "Regular");
-    assert_eq!(state(&db, "Late Face 001", "Regular"), Some(State::Queued), "listed again: asked for again");
+    assert_eq!(state(&db, "Late Face 001", "Regular"), Some(SourceState::Queued), "listed again: asked for again");
     assert_eq!(db.settle(&req, Err("HTTP 404".into())), Settled::Stale, "the old fetch's failure isn't the new one's");
     assert_eq!(take(&db).len(), 1);
 }
@@ -373,6 +373,61 @@ fn a_composite_font_of_a_host_family_s_name_asks_for_nothing() {
     assert!(db.set_composite_font(&vectorcraft_doc::CompositeFont::new("Comp Fam 0001", "Source Sans 3", "Regular")));
     draw(&db, "Comp Fam 0001", "Regular");
     assert!(take(&db).is_empty());
+}
+
+/// A document's composite font of a host family's name survives the family's face arriving: only
+/// an installed or bundled family shadows a composite font, as the host family's own index didn't
+/// (RFC-0034 section 6, acceptance test 6).
+#[test]
+fn a_composite_font_of_a_host_family_s_name_is_lent_once_its_face_has_loaded() {
+    let db = db();
+    let (index, regular, _) = two_styles("Comp Fam 0002");
+    db.set_host_indexes(vec![("page".into(), index)]).unwrap();
+    draw(&db, "Comp Fam 0002", "Regular");
+    let req = take(&db).remove(0);
+    assert!(matches!(db.settle(&req, Ok(regular)), Settled::Added(n) if n > 0));
+    assert!(db.has_installed_family("Comp Fam 0002"), "the face has loaded");
+    let font = vectorcraft_doc::CompositeFont::new("Comp Fam 0002", "Source Sans 3", "Regular");
+    let _lent = db.lend_composite_fonts(std::slice::from_ref(&font));
+    assert!(db.composite_font("Comp Fam 0002").is_some(), "the document's composite font is still its own");
+}
+
+/// A face is added with the host's lock let go (a lock order: the faces', then the host's), and
+/// still counts as loaded once it is.
+#[test]
+fn a_face_is_added_without_the_host_s_lock() {
+    let db = db();
+    let (index, regular, _) = two_styles("Lock Fam 0001");
+    db.set_host_indexes(vec![("page".into(), index)]).unwrap();
+    draw(&db, "Lock Fam 0001", "Regular");
+    let req = take(&db).remove(0);
+    assert!(matches!(db.settle(&req, Ok(regular)), Settled::Added(n) if n > 0));
+    assert!(db.is_unloaded_host_style("Lock Fam 0001", "Bold"));
+    assert!(!db.is_unloaded_host_style("Lock Fam 0001", "Regular"), "loaded");
+}
+
+/// The styles that counted as a host's loaded faces are forgotten with the faces asked for again
+/// when a rescan drops the faces an installed file drew.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_rescan_that_forgets_the_loaded_faces_forgets_which_styles_were_the_host_s() {
+    let dir = std::env::temp_dir().join(format!("vc-host-fonts-{}-loaded", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = FontDb::with_font_dirs(vec![dir.clone()]);
+    let (index, regular, _) = two_styles("Gone Fam 0001");
+    db.set_host_indexes(vec![("page".into(), index)]).unwrap();
+    draw(&db, "Gone Fam 0001", "Regular");
+    let req = take(&db).remove(0);
+    let path = dir.join("Regular.ttf");
+    std::fs::write(&path, &regular).unwrap();
+    db.load_system_fonts();
+    assert!(draw(&db, "Gone Fam 0001", "Regular").is_some_and(|f| f.family == "Gone Fam 0001"), "the installed file draws it");
+    assert_eq!(db.settle(&req, Ok(regular)), Settled::Added(0), "nothing of its own");
+    assert!(!db.host().loaded.is_empty(), "taken for the host's face");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(&dir).unwrap();
+    db.load_system_fonts();
+    assert!(db.host().loaded.is_empty(), "the face went with the file: no style stays the host's");
 }
 
 /// A face whose bytes arrived while an installed file drew it is asked for again once the file is

@@ -2315,7 +2315,7 @@ pub fn message_literals() -> std::collections::BTreeSet<String> {
 }
 
 /// The message literals of [`message_literals`] in the crates `names` alone.
-fn message_literals_in(names: &[&str]) -> std::collections::BTreeSet<String> {
+pub(crate) fn message_literals_in(names: &[&str]) -> std::collections::BTreeSet<String> {
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut out = std::collections::BTreeSet::new();
     let mut files = vec![];

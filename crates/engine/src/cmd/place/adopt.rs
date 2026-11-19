@@ -609,7 +609,7 @@ pub(crate) fn adopt(dst: &mut Document, src: &Document, nodes: &mut [Node], cmd:
     let fonts = src
         .composite_fonts
         .iter()
-        .filter(|font| families.contains(&font.name.to_lowercase()) && font.check().is_ok() && !db.has_installed_family(&font.name))
+        .filter(|font| families.contains(&font.name.to_lowercase()) && font.check().is_ok() && !db.shadows_composite_font(&font.name))
         .cloned()
         .collect::<Vec<_>>();
     // A family the source does not define as a composite font, which the destination defines as
