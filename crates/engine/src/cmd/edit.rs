@@ -1128,6 +1128,9 @@ fn undo(s: &mut Session, _: &Value) -> Result<Value> {
     let editing_symbol = st.doc.symbol_edit.clone();
     let doc = std::mem::replace(&mut st.doc, e.doc);
     keep_unrecorded(&doc, &e.unrecorded, &mut st.doc);
+    if e.relayout {
+        super::fonts::relayout_restored(st);
+    }
     let selection = std::mem::replace(&mut st.selection, Arc::unwrap_or_clone(e.selection));
     let selection = shared_selection(selection, st.history.redo.last());
     let mut turned = crate::HistoryEntry::turned(e.label, doc, selection, &st.doc, costs);
@@ -1166,6 +1169,9 @@ fn redo(s: &mut Session, _: &Value) -> Result<Value> {
     let editing_symbol = st.doc.symbol_edit.clone();
     let doc = std::mem::replace(&mut st.doc, e.doc);
     keep_unrecorded(&doc, &e.unrecorded, &mut st.doc);
+    if e.relayout {
+        super::fonts::relayout_restored(st);
+    }
     let selection = std::mem::replace(&mut st.selection, Arc::unwrap_or_clone(e.selection));
     let selection = shared_selection(selection, st.history.undo.last());
     let mut turned = crate::HistoryEntry::turned(e.label, doc, selection, &st.doc, costs);
@@ -1221,12 +1227,18 @@ fn new_document_from_state(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
         Some(row) => {
             let v = &p["index"];
-            Some(st.history.state(&st.doc, row).ok_or_else(|| bad(C, format!("no history state {v}")))?.clone())
+            let state = st.history.state(&st.doc, row).ok_or_else(|| bad(C, format!("no history state {v}")))?.clone();
+            Some((state, st.history.state_relayout(row)))
         }
     };
     settle_interaction(s)?;
     let st = s.doc()?;
-    let mut doc = Document::clone(chosen.as_ref().unwrap_or(&st.doc));
+    let mut doc = Document::clone(chosen.as_ref().map_or(&st.doc, |(d, _)| d));
+    // A state laid out before fonts changed has its type laid out in the fonts available now, as
+    // undo would bring it back ([`super::fonts::relayout_restored`]).
+    if chosen.as_ref().is_some_and(|(_, relayout)| *relayout) {
+        super::fonts::relayout_copy(&mut doc);
+    }
     let (imported_from, import_losses, opened_by) = (st.imported_from.clone(), st.import_losses.clone(), st.opened_by.clone());
     let base = super::links::LinkBase::of(st);
     if base.doc.is_some() {

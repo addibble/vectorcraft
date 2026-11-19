@@ -36,7 +36,7 @@ pub mod findfiles;
 pub mod flare;
 pub mod flatten;
 pub mod fontfiles;
-mod fonts;
+pub(crate) mod fonts;
 pub(crate) mod freeform;
 pub mod globaledit;
 pub(crate) mod gradient;

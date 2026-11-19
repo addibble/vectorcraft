@@ -577,7 +577,7 @@ pub fn msg_n(n: u64, one: &str, other: &str, args: &[(&str, &str)]) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod tests_compiled_in;
 

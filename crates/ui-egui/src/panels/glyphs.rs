@@ -330,6 +330,19 @@ impl VcGlyphs<'static> {
                 Err(note) => VcGlyphs { db: FontDb::global(), family, style, face: None, fit: None, listing: None, empty: Some(note) },
             };
         }
+        // A host's font not loaded yet (RFC-0034): nothing to browse until type set in it loads it.
+        if FontDb::global().is_unloaded_host_style(&family, &style) {
+            let db = FontDb::global();
+            let note = match db.host_face_state(&family, &style) {
+                Some(vectorcraft_text::SourceState::Failed) => tl!("This font couldn't be loaded: Missing Fonts can activate it again."),
+                Some(_) => tl!("This font is loading…"),
+                // Type set in a style the index has no file of loads nothing (RFC-0034 section 2.2).
+                None if db.host_source(&family, &style).is_none() => tl!("The font has no such style: choose one it lists."),
+                None => tl!("This font isn't loaded yet: set type in it to load it."),
+            }
+            .to_string();
+            return VcGlyphs { db: FontDb::global(), family, style, face: None, fit: None, listing: None, empty: Some(note) };
+        }
         let fit = face.as_ref().map(|f| Fit::of(app, f));
         let empty = face.is_none().then(|| tl!("No fonts are available.").to_string());
         VcGlyphs { db: FontDb::global(), family, style, face, fit, listing: None, empty }
@@ -396,7 +409,8 @@ impl GlyphSource for VcGlyphs<'_> {
     }
 
     fn revision(&self) -> u64 {
-        self.db.generation()
+        // A host's face failing or asked for again changes the note shown for it.
+        self.db.generation() ^ self.db.host_generation().rotate_left(32)
     }
 
     fn categories(&self, _family: &str, _style: &str) -> Vec<(String, String)> {
@@ -463,7 +477,11 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         let (family, style) = source.font();
         (family.to_string(), style.to_string())
     };
-    let (families, styles) = (db.families(), db.styles(&family));
+    // A host's families no face of which has arrived are listed too, as in the font pickers.
+    let mut families = db.families();
+    families.extend(db.served_families().iter().cloned());
+    families.sort_by_key(|f| f.to_lowercase());
+    let styles = db.styles(&family);
     let can_insert = can_insert(app);
     let mut panel =
         GlyphsPanel::new(tl!("Glyphs"), &source, Bind::bound(&mut family), Bind::bound(&mut style), Bind::bound(&mut app.ui.glyphs_panel))

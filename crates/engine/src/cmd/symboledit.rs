@@ -230,6 +230,9 @@ pub(crate) fn leave(s: &mut Session, _: &Value) -> Result<Value> {
         st.selection = Arc::unwrap_or_clone(entry.selection);
         st.selection.prune(&st.doc);
         st.history.redo = Arc::unwrap_or_clone(redo);
+        if entry.relayout {
+            super::fonts::relayout_restored(st);
+        }
         st.revision += 1;
     } else {
         s.edit("Exit Symbol Editing Mode", |d, sel| {
@@ -262,6 +265,18 @@ pub(crate) fn finish(d: &mut Document, sel: &mut Selection) {
 pub(crate) struct Return {
     redo: Arc<Vec<crate::HistoryEntry>>,
     before: Option<Arc<Document>>,
+}
+
+impl Return {
+    /// Fonts changed: the redo steps leaving brings back lay their type out again as Redo brings
+    /// each back ([`crate::cmd::fonts::relayout_text`]).
+    pub(crate) fn relayout_later(&mut self) {
+        if !self.redo.is_empty() {
+            for e in Arc::make_mut(&mut self.redo) {
+                e.relayout = true;
+            }
+        }
+    }
 }
 
 /// Isolate the editing layer `layer` and draw into it.

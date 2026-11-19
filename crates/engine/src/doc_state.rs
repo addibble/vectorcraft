@@ -91,6 +91,10 @@ pub struct DocState {
     pub(crate) global_edit_forms: cmd::globaledit::FormCache,
     /// What leaving symbol editing mode goes back to ([`cmd::symboledit`]).
     pub(crate) symbol_edit_return: cmd::symboledit::Return,
+    /// How many times fonts changing laid the document's type out again
+    /// ([`cmd::fonts::relayout_text`]): a document kept from before, which an undo scope's Cancel
+    /// brings back, is laid out again then too.
+    pub(crate) relayouts: u64,
     pub interaction: Option<Interaction>,
     /// Edits made while this is open are one undo step (a scrubbed numeric field).
     pub undo_group: Option<UndoGroup>,
@@ -462,31 +466,58 @@ impl RecalledSelection {
 
 /// The documents that changes that are not edits to save (Puppet Warp pins dropped, Edit Text ended,
 /// type laid out again after a font scan) replaced, each counted as having the content of the
-/// document it was replaced by ([`DocState::change_unsaved`]). A document that nothing holds any
-/// more is dropped the next time one is added.
+/// document it was replaced by ([`DocState::change_unsaved`]). Each replacement is kept, not only
+/// the document's own: type laid out again in a drag's snapshot and in the document it previews
+/// are two at once. A replacement that no document still held can lead from or to is dropped the
+/// next time one is added, and only the newest [`SameContent::MAX`] are kept (an older one dropped
+/// counts the document modified, never the other way round). A weak reference keeps its document's
+/// allocation, so the address of one that nothing holds any more is never another's.
 #[derive(Clone, Debug, Default)]
 struct SameContent {
-    /// The document the last such change made.
-    now: std::sync::Weak<Document>,
-    /// The documents with its content that such changes replaced, oldest first.
-    before: Vec<std::sync::Weak<Document>>,
+    /// (the document replaced, the one that replaced it), oldest first.
+    replaced: Vec<(std::sync::Weak<Document>, std::sync::Weak<Document>)>,
 }
 
 impl SameContent {
+    /// The most replacements kept.
+    const MAX: usize = 64;
+
     /// Note that `now` replaced `before` without a change to its content.
     fn replaced(&mut self, before: std::sync::Weak<Document>, now: &Arc<Document>) {
-        if !self.now.ptr_eq(&before) {
-            self.before.clear();
+        self.replaced.push((before, Arc::downgrade(now)));
+        // A replacement of a document nothing holds that no other replacement made leads from no
+        // document anyone can ask about; one by such a document that nothing replaced leads to none.
+        loop {
+            let n = self.replaced.len();
+            let made =
+                |d: &std::sync::Weak<Document>, all: &[(std::sync::Weak<Document>, std::sync::Weak<Document>)]| all.iter().any(|(_, a)| a.ptr_eq(d));
+            let replaced_too =
+                |d: &std::sync::Weak<Document>, all: &[(std::sync::Weak<Document>, std::sync::Weak<Document>)]| all.iter().any(|(b, _)| b.ptr_eq(d));
+            let all = self.replaced.clone();
+            self.replaced.retain(|(b, a)| (b.strong_count() > 0 || made(b, &all)) && (a.strong_count() > 0 || replaced_too(a, &all)));
+            if self.replaced.len() == n {
+                break;
+            }
         }
-        self.before.retain(|d| d.strong_count() > 0);
-        if before.strong_count() > 0 {
-            self.before.push(before);
-        }
-        self.now = Arc::downgrade(now);
+        let extra = self.replaced.len().saturating_sub(Self::MAX);
+        self.replaced.drain(..extra);
     }
-    /// Whether `doc` is one of the documents with the content of `now`.
+    /// Whether `doc` has the content of `now`: replacements lead from it to `now`.
     fn holds(&self, now: &Arc<Document>, doc: &Arc<Document>) -> bool {
-        std::ptr::eq(self.now.as_ptr(), Arc::as_ptr(now)) && self.before.iter().any(|d| std::ptr::eq(d.as_ptr(), Arc::as_ptr(doc)))
+        let mut seen: Vec<*const Document> = vec![Arc::as_ptr(doc)];
+        let mut at = 0;
+        while let Some(&d) = seen.get(at) {
+            if std::ptr::eq(d, Arc::as_ptr(now)) {
+                return true;
+            }
+            for (_, a) in self.replaced.iter().filter(|(b, _)| std::ptr::eq(b.as_ptr(), d)) {
+                if !seen.contains(&a.as_ptr()) {
+                    seen.push(a.as_ptr());
+                }
+            }
+            at += 1;
+        }
+        false
     }
 }
 
@@ -518,6 +549,7 @@ impl DocState {
             global_edit_support: Default::default(),
             global_edit_forms: Default::default(),
             symbol_edit_return: Default::default(),
+            relayouts: 0,
             interaction: None,
             undo_group: None,
             effect_step: None,
@@ -729,6 +761,17 @@ impl DocState {
         }
         if saved {
             self.mark_saved();
+        }
+    }
+    /// [`DocState::change_unsaved`] for the open interaction's snapshot, the document its Cancel
+    /// goes back to: the snapshot made has the content of the one it replaced, so whether Cancel
+    /// leaves the document modified is told as [`DocState::is_dirty`] tells it.
+    pub(crate) fn change_snapshot_unsaved(&mut self, f: impl FnOnce(&mut Arc<Document>)) {
+        let Some(it) = &mut self.interaction else { return };
+        let before = Arc::downgrade(&it.doc);
+        f(&mut it.doc);
+        if !std::ptr::eq(before.as_ptr(), Arc::as_ptr(&it.doc)) {
+            self.unsaved_changes.replaced(before, &it.doc);
         }
     }
     /// Keep what interaction `it` (taken from this document) changed, as one undo step.

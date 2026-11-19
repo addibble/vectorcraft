@@ -1925,7 +1925,10 @@ fn lines_in_family(s: &Session, g: u64, family: Option<&str>) -> Vec<super::Line
     super::collect(d.node(NodeId(g)).unwrap(), d.parent_of(NodeId(g)), 0, &mut barrier, &mut truncated, &mut pieces);
     let db = vectorcraft_text::FontDb::global();
     let wanted = pieces.iter().filter_map(|pc| vectorcraft_text::retype::shape_key(&pc.path)).collect();
-    let index = super::RetypeIndex::build(db, super::candidate_faces(db, d, &[]), &wanted);
+    // The family is named as the command's `fonts` names it, so the faces other tests load into the
+    // process's database cannot fill the index before it.
+    let fonts: Vec<String> = family.map(str::to_string).into_iter().collect();
+    let index = super::RetypeIndex::build(db, super::candidate_faces(db, d, &fonts), &wanted);
     let first = index.matches(&pieces[0].path);
     let face = first.iter().find(|m| family.is_none_or(|f| m.face.family == f)).unwrap_or(&first[0]).face.id();
     let mut lines: Vec<super::Line> = vec![];

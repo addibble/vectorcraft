@@ -117,6 +117,9 @@ impl Session {
                     self.paint = before;
                 }
                 let undone = std::mem::replace(&mut st.doc, e.doc);
+                if e.relayout {
+                    cmd::fonts::relayout_restored(st);
+                }
                 st.selection = Arc::unwrap_or_clone(e.selection);
                 deselect_hidden(&self.menu, &st.doc, &mut st.selection);
                 st.restore_isolation(g.isolation, &undone);
@@ -234,10 +237,11 @@ impl Session {
         let paint = self.paint.clone();
         let joined = st.undo_group.as_ref().map(|g| (st.doc.clone(), st.selection.clone(), g.first.clone()));
         let isolation = st.isolation;
+        let relayouts = st.relayouts;
         if joined.is_none() {
             self.begin_undo_group();
         }
-        Some(UndoScope { uid, journal, joined, isolation, paint, color_mode_paints })
+        Some(UndoScope { uid, journal, joined, isolation, paint, color_mode_paints, relayouts })
     }
 
     /// End `scope` in its own document, whichever document is active now; undo groups open in other
@@ -274,6 +278,9 @@ impl Session {
             Some(_) => return,
         }
         let undone = std::mem::replace(&mut st.doc, doc);
+        if st.relayouts != scope.relayouts {
+            cmd::fonts::relayout_restored(st);
+        }
         st.selection = selection;
         st.restore_isolation(scope.isolation, &undone);
         cmd::globaledit::follow_history(st);

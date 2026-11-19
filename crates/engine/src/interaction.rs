@@ -199,4 +199,7 @@ pub struct UndoScope {
     /// Only used when cancelling a joined scope that converted those colors.
     pub(crate) paint: vectorcraft_tools::PaintDefaults,
     pub(crate) color_mode_paints: Option<(vectorcraft_tools::PaintDefaults, vectorcraft_tools::PaintDefaults)>,
+    /// The document's [`crate::DocState::relayouts`] when the scope began: canceling a joined scope
+    /// after fonts changed lays out the type of the document it brings back.
+    pub(crate) relayouts: u64,
 }

@@ -580,6 +580,9 @@ impl CompositeFontsDialog {
         let v_scale = Percent { column: V_SCALE, label: tl!("Vertical Scale"), range: &COMPOSITE_SCALE, edit: PartEdit::VScale };
         {
             let sets = family_sets(self.hold.document.as_deref(), &self.hold.recently_added);
+            // A host's families not loaded yet are listed as in every family picker (RFC-0034
+            // section 2.3).
+            let served = FontDb::global().served_families();
             let edits = &edits;
             Table::<usize>::new(tl!("Composite Font"), columns)
                 .select(SelectMode::None)
@@ -593,8 +596,14 @@ impl CompositeFontsDialog {
                     // PLAN: the picker's settings and filters are given by value: `Bind::bound` can't be built in this
                     // closure (the row it returns outlives the call), so a favourite or filter changed from a cell does
                     // not reach `hold` and `hold.store` has nothing to write back.
-                    let picker =
-                        family_picker(tl!("Font"), Bind::given(p.font.clone()), Bind::given(settings.clone()), Bind::given(filters.clone()), &sets);
+                    let picker = family_picker(
+                        tl!("Font"),
+                        Bind::given(p.font.clone()),
+                        Bind::given(settings.clone()),
+                        Bind::given(filters.clone()),
+                        &sets,
+                        &served,
+                    );
                     let style = Select::new(tl!("Style"), Bind::given(p.style.clone()), &row.styles);
                     let mut list = ListRow::new(row.label.clone())
                         .cells(icx.cells())
