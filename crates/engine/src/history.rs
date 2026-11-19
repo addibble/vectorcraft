@@ -38,6 +38,9 @@ pub struct HistoryEntry {
     /// The state that changes without an undo step as the next state had it: undo and redo compare
     /// it with `doc` to tell what the step changed.
     pub(crate) unrecorded: Arc<crate::cmd::Unrecorded>,
+    /// Fonts changed since `doc` was laid out ([`crate::cmd::fonts::relayout_text`]): undo and redo
+    /// lay its type out again, in the fonts available now, as they bring it back.
+    pub(crate) relayout: bool,
 }
 
 impl Clone for HistoryEntry {
@@ -57,6 +60,7 @@ impl Clone for HistoryEntry {
             color_mode_paints: self.color_mode_paints.clone(),
             color_mode_bytes: self.color_mode_bytes,
             unrecorded: self.unrecorded.clone(),
+            relayout: self.relayout,
         }
     }
 }
@@ -110,6 +114,7 @@ impl HistoryEntry {
             color_mode_paints: None,
             color_mode_bytes: 0,
             unrecorded: Arc::new(crate::cmd::Unrecorded::of(next)),
+            relayout: false,
         }
     }
 
@@ -157,6 +162,7 @@ impl HistoryEntry {
             color_mode_paints: None,
             color_mode_bytes: 0,
             unrecorded: Arc::new(crate::cmd::Unrecorded::of(now)),
+            relayout: false,
         }
     }
 
@@ -279,6 +285,17 @@ impl History {
             std::cmp::Ordering::Less => self.undo.get(row).map(|e| &e.doc),
             std::cmp::Ordering::Equal => Some(now),
             std::cmp::Ordering::Greater => self.redo.len().checked_sub(row - current).and_then(|i| self.redo.get(i)).map(|e| &e.doc),
+        }
+    }
+
+    /// Whether the document of history row `row` ([`History::state`]) was laid out before fonts
+    /// changed ([`HistoryEntry::relayout`]): the current state never is.
+    pub(crate) fn state_relayout(&self, row: usize) -> bool {
+        let current = self.undo.len();
+        match row.cmp(&current) {
+            std::cmp::Ordering::Less => self.undo.get(row).is_some_and(|e| e.relayout),
+            std::cmp::Ordering::Equal => false,
+            std::cmp::Ordering::Greater => self.redo.len().checked_sub(row - current).and_then(|i| self.redo.get(i)).is_some_and(|e| e.relayout),
         }
     }
 

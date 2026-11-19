@@ -17,6 +17,11 @@ craft-proof = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2
 # Language packs: the Craft apps' shared font store installs them (#4936).
 craft-font-store = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0" }
 craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0" }
+# Fonts a host supplies (RFC-0034): its font indexes read and checked, and a fetched face checked
+# against its entry (Index::from_host_bytes, Family::face, verify_face), from the fork's branch
+# font-store-host-3 until storytold/craft-libs#2563 lands. A second copy beside the one above, which
+# predates its restructuring; no type crosses between them.
+craft-font-store-host = { package = "craft-font-store", git = "https://github.com/addibble/craft-libs", rev = "4ca9b080a97b687e6230eb9ee19da6625f25c8d5" }
 # JSONPath queries, JSON Patch and the schema read a type at a time over the document model's JSON
 # (document.query, document.patch, document.schema and their MCP tools).
 craft-jsonquery = { git = "https://github.com/addibble/craft-libs", rev = "db07f605ce9765db5bdfdf711461133331af9712" }

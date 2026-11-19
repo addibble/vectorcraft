@@ -131,7 +131,7 @@ impl FontDb {
     }
 
     /// Whether a guard of this thread lends composite fonts of this database.
-    fn lends(&self) -> bool {
+    pub(super) fn lends(&self) -> bool {
         LENT.try_with(|l| l.borrow().iter().any(|loan| loan.db == self.id)).unwrap_or(false)
     }
 

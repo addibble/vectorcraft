@@ -1240,7 +1240,7 @@ dependencies = [
  "craft-color-ui",
  "craft-dialogs",
  "craft-draw",
- "craft-font-catalog",
+ "craft-font-catalog 0.1.0 (git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0)",
  "craft-font-manager",
  "craft-host",
  "craft-i18n",
@@ -1296,6 +1296,14 @@ dependencies = [
 name = "craft-atomic"
 version = "0.1.0"
 source = "git+https://github.com/addibble/craft-libs?rev=35f0ea878659384eae03157dc51f072f670a0abf#35f0ea878659384eae03157dc51f072f670a0abf"
+dependencies = [
+ "rustix 1.1.6",
+]
+
+[[package]]
+name = "craft-atomic"
+version = "0.1.0"
+source = "git+https://github.com/addibble/craft-libs?rev=4ca9b080a97b687e6230eb9ee19da6625f25c8d5#4ca9b080a97b687e6230eb9ee19da6625f25c8d5"
 dependencies = [
  "rustix 1.1.6",
 ]
@@ -1448,7 +1456,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d
 dependencies = [
  "block2 0.6.2",
  "craft-appkit",
- "craft-atomic",
+ "craft-atomic 0.1.0 (git+https://github.com/addibble/craft-libs?rev=35f0ea878659384eae03157dc51f072f670a0abf)",
  "craft-behavior",
  "craft-browse",
  "craft-host",
@@ -1540,6 +1548,21 @@ source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d
 [[package]]
 name = "craft-font-catalog"
 version = "0.1.0"
+source = "git+https://github.com/addibble/craft-libs?rev=4ca9b080a97b687e6230eb9ee19da6625f25c8d5#4ca9b080a97b687e6230eb9ee19da6625f25c8d5"
+dependencies = [
+ "fontique",
+ "harfrust 0.13.3",
+ "kurbo 0.13.1",
+ "skrifa 0.47.0",
+ "thiserror 2.0.21",
+ "unicode-bidi",
+ "unicode-segmentation",
+ "windows-registry",
+]
+
+[[package]]
+name = "craft-font-catalog"
+version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0#a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0"
 dependencies = [
  "fontique",
@@ -1558,8 +1581,8 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0#a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0"
 dependencies = [
  "craft-behavior",
- "craft-font-catalog",
- "craft-font-store",
+ "craft-font-catalog 0.1.0 (git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0)",
+ "craft-font-store 0.1.0 (git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0)",
  "craft-fonts-build",
  "craft-host",
  "craft-i18n",
@@ -1583,11 +1606,32 @@ dependencies = [
 [[package]]
 name = "craft-font-store"
 version = "0.1.0"
+source = "git+https://github.com/addibble/craft-libs?rev=4ca9b080a97b687e6230eb9ee19da6625f25c8d5#4ca9b080a97b687e6230eb9ee19da6625f25c8d5"
+dependencies = [
+ "cap-primitives",
+ "craft-atomic 0.1.0 (git+https://github.com/addibble/craft-libs?rev=4ca9b080a97b687e6230eb9ee19da6625f25c8d5)",
+ "craft-font-catalog 0.1.0 (git+https://github.com/addibble/craft-libs?rev=4ca9b080a97b687e6230eb9ee19da6625f25c8d5)",
+ "flate2",
+ "log",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "skrifa 0.47.0",
+ "tar",
+ "thiserror 2.0.21",
+ "toml",
+ "ureq",
+]
+
+[[package]]
+name = "craft-font-store"
+version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0#a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0"
 dependencies = [
  "cap-primitives",
- "craft-atomic",
- "craft-font-catalog",
+ "craft-atomic 0.1.0 (git+https://github.com/addibble/craft-libs?rev=35f0ea878659384eae03157dc51f072f670a0abf)",
+ "craft-font-catalog 0.1.0 (git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0)",
  "craft-font-os-windows",
  "flate2",
  "log",
@@ -1879,7 +1923,7 @@ dependencies = [
  "async-io",
  "async-process",
  "craft-appkit",
- "craft-atomic",
+ "craft-atomic 0.1.0 (git+https://github.com/addibble/craft-libs?rev=35f0ea878659384eae03157dc51f072f670a0abf)",
  "craft-docpath",
  "craft-host",
  "craft-i18n",
@@ -2008,7 +2052,7 @@ name = "craft-settings"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0#a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0"
 dependencies = [
- "craft-atomic",
+ "craft-atomic 0.1.0 (git+https://github.com/addibble/craft-libs?rev=35f0ea878659384eae03157dc51f072f670a0abf)",
  "craft-host",
  "dirs",
  "log",
@@ -2109,7 +2153,7 @@ name = "craft-theme-store"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0#a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0"
 dependencies = [
- "craft-atomic",
+ "craft-atomic 0.1.0 (git+https://github.com/addibble/craft-libs?rev=35f0ea878659384eae03157dc51f072f670a0abf)",
  "craft-behavior",
  "craft-theme",
  "craft-ui",
@@ -2196,7 +2240,7 @@ dependencies = [
  "accesskit",
  "craft-behavior",
  "craft-codepage",
- "craft-font-catalog",
+ "craft-font-catalog 0.1.0 (git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0)",
  "craft-fonts-build",
  "craft-host",
  "craft-i18n",
@@ -2405,7 +2449,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0#a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0"
 dependencies = [
  "craft-appkit",
- "craft-atomic",
+ "craft-atomic 0.1.0 (git+https://github.com/addibble/craft-libs?rev=35f0ea878659384eae03157dc51f072f670a0abf)",
  "craft-behavior",
  "craft-host",
  "craft-settings",
@@ -8846,8 +8890,8 @@ dependencies = [
  "craft-codepage",
  "craft-doc",
  "craft-docpath",
- "craft-font-catalog",
- "craft-font-store",
+ "craft-font-catalog 0.1.0 (git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0)",
+ "craft-font-store 0.1.0 (git+https://github.com/storytold/craft-libs?rev=a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0)",
  "craft-image-codecs",
  "craft-jsonquery",
  "craft-jxl",
@@ -9221,6 +9265,7 @@ name = "vectorcraft-text"
 version = "0.25.1"
 dependencies = [
  "craft",
+ "craft-font-store 0.1.0 (git+https://github.com/addibble/craft-libs?rev=4ca9b080a97b687e6230eb9ee19da6625f25c8d5)",
  "craft-fonts-build",
  "craft-proof",
  "harfrust 0.13.3",
@@ -9335,6 +9380,7 @@ name = "vectorcraft-web"
 version = "0.25.1"
 dependencies = [
  "craft",
+ "craft-font-store 0.1.0 (git+https://github.com/addibble/craft-libs?rev=4ca9b080a97b687e6230eb9ee19da6625f25c8d5)",
  "craft-platform",
  "craft-web-api",
  "eframe",
