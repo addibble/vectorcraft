@@ -183,6 +183,7 @@ pub fn refused_to_scripts(id: &str) -> bool {
     const IDS: &[&str] = &[
         "text.addFontFiles",
         "text.findFontFiles",
+        "text.activateFont",
         "text.rescanFonts",
         "links.findFiles",
         "file.place.queue",

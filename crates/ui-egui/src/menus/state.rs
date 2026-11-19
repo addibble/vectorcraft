@@ -554,7 +554,7 @@ fn ui_enabled(app: &VectorcraftApp, id: &str, document_shown: impl FnOnce() -> b
         "file.export.pdf" | "ui.savePdfDialog" | "ui.fileInfoDialog" => app.session.active().is_some(),
         "ui.rasterEffectsSettingsDialog" | "ui.svgFilterDialog" | "ui.importSvgFilter" => document_shown(),
         crate::dialogs::save_pdf::SAVE_SUMMARY => crate::dialogs::save_pdf::summary_open(app),
-        "ui.missingFontsDialog" => document_shown() && !cfg!(target_arch = "wasm32"),
+        "ui.missingFontsDialog" => document_shown() && (!cfg!(target_arch = "wasm32") || vectorcraft_text::FontDb::global().source_count() > 0),
         "ui.findFontsInFolder" => document_shown(),
         "ui.swatchOptions" | "ui.newSwatch" | "ui.newColorGroup" | "ui.colorGroupOptions" => document_shown(),
         "ui.graphicStyleOptions" | "ui.charStyleOptions" | "ui.paraStyleOptions" | "ui.newCharStyle" | "ui.newParaStyle" => document_shown(),

@@ -60,34 +60,43 @@ pub(super) fn insert_items(list: &[(&'static str, &'static str)]) -> Vec<Node> {
     list.iter().map(|(l, c)| cp(l, "type.insert", json!({ "char": c }))).collect()
 }
 
-/// Type → Font: one item per available family, the installed fonts included. Built again only when
-/// the fonts or Show Font Names in English change. The command still sets the English
+/// Type → Font: one item per available family, the installed fonts included, and the families a
+/// host's index lists that no face of has arrived yet, by name, as the font pickers list them
+/// ([`vectorcraft_text::FontDb::served_families`]). Built again only when the fonts, the host's
+/// families or Show Font Names in English change. The command still sets the English
 /// family name ([`vectorcraft_text::FontDb::canonical`]). Until the installed fonts are scanned it
 /// lists the fonts already loaded, by their English names, rather than wait for the scan: the menu
 /// bar is drawn in the window's first frame, which a large font library would otherwise hold up
 /// past the first-frame watchdog (#5483).
 pub(super) fn font_items(english_names: bool) -> Vec<Node> {
-    static ITEMS: std::sync::Mutex<(u64, bool, bool, Vec<Node>)> = std::sync::Mutex::new((u64::MAX, true, false, Vec::new()));
+    type Items = (u64, bool, bool, Option<std::sync::Arc<[String]>>, Vec<Node>);
+    static ITEMS: std::sync::Mutex<Items> = std::sync::Mutex::new((u64::MAX, true, false, None, Vec::new()));
     let db = vectorcraft_text::FontDb::global();
     // Read first: fonts that load meanwhile make the next frame build the list again. The scan
     // ends between changing the generation and counting as cataloged, so both are kept.
     let cataloged = db.installed_fonts_ready();
     let generation = db.generation();
     let fams = db.menu_family_list_now();
+    let served = db.served_families();
     let Ok(mut items) = ITEMS.lock() else { return vec![] };
-    if items.0 != generation || items.1 != english_names || items.2 != cataloged {
-        let list = fams
+    let same_served = items.3.as_ref().is_some_and(|s| std::sync::Arc::ptr_eq(s, &served));
+    if items.0 != generation || items.1 != english_names || items.2 != cataloged || !same_served {
+        let mut list: Vec<(String, Node)> = fams
             .iter()
             .map(|f| {
                 let english = f.as_str();
                 // A native name may be the catalog's, which isn't there to read yet.
                 let shown = if cataloged { db.family_display_name(english, english_names) } else { english.to_string() };
-                named(shown, "text.setStyle", json!({ "font": english }))
+                (english.to_lowercase(), named(shown, "text.setStyle", json!({ "font": english })))
             })
             .collect();
-        *items = (generation, english_names, cataloged, list);
+        // The composite fonts first, then every other family by name, the host's among them.
+        let composites = db.composite_font_names().len().min(list.len());
+        list.extend(served.iter().map(|f| (f.to_lowercase(), named(f.clone(), "text.setStyle", json!({ "font": f })))));
+        list[composites..].sort_by(|a, b| a.0.cmp(&b.0));
+        *items = (generation, english_names, cataloged, Some(served), list.into_iter().map(|(_, n)| n).collect());
     }
-    items.3.clone()
+    items.4.clone()
 }
 
 /// The catalogue's menu path of the effects in 3D and Materials › 3D (Classic).

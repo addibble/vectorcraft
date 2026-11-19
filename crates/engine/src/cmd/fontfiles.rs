@@ -50,7 +50,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Missing Fonts",
             [],
             None,
-            "{} → {fonts: [{family, style, status: missing|substitute, resolved: {family, style}}] (sorted by name; at most 1000), count, fontsNextToDocument?} the fonts the active document's type uses, in its layers, its symbols and its patterns, opacity masks included (for type in a composite font, the fonts of the parts its characters are drawn in), that aren't available as named: missing (the family is unknown and the fallback family stands in) or substitute (the family is there but not the style; resolved names the stand-in), as text.fonts says. CSS generic families such as sans-serif and names longer than 256 bytes are left out. fontsNextToDocument: the Fonts folder next to the saved document (File › Package writes it), when there is one and a search may start there (not in another app's folders, such as a mail app's attachments)",
+            "{} → {fonts: [{family, style, status: missing|substitute, resolved: {family, style}, activation?: pending|failed}] (sorted by name; at most 1000), count, fontsNextToDocument?} the fonts the active document's type uses, in its layers, its symbols and its patterns, opacity masks included (for type in a composite font, the fonts of the parts its characters are drawn in), that aren't available as named: missing (the family is unknown and the fallback family stands in) or substitute (the family is there but not the style; resolved names the stand-in), as text.fonts says; activation as text.fonts gives it. CSS generic families such as sans-serif and names longer than 256 bytes are left out. fontsNextToDocument: the Fonts folder next to the saved document (File › Package writes it), when there is one and a search may start there (not in another app's folders, such as a mail app's attachments)",
             has_doc,
             missing
         ),
@@ -111,6 +111,34 @@ pub fn missing_fonts(d: &Document) -> Vec<MissingFont> {
         .collect()
 }
 
+/// The font indexes the host gives (RFC-0034), in place of every index it gave before, read all or
+/// nothing as `host:<id>` sources, and the type laid out again so type set in their families asks
+/// for its faces: the engine's API for a host, which no command, control channel, MCP server,
+/// script or plug-in reaches (section 7). Not an edit. Answers `{families}`, the names of those
+/// the indexes list.
+pub fn set_host_indexes(s: &mut Session, list: Vec<(String, Vec<u8>)>) -> std::result::Result<serde_json::Value, String> {
+    super::fonts::set_host_indexes(s, list)
+}
+
+/// The type of every open document laid out again in the fonts available now: for a host that adds
+/// font files itself (the faces of its font indexes, `FontDb::settle`), several at once,
+/// and lays the type out once for them all, once nothing is under way in a document (an interaction
+/// open, a script or a plug-in call running, a tool's gesture) as every font change does
+/// ([`Session::poll_fonts`]). Not an edit: nothing is saved, journaled or undone.
+pub fn relayout_type(s: &mut Session) {
+    super::fonts::relayout_when_idle(s);
+}
+
+/// Where the face of a host's font index (RFC-0034) that type set in `family` and `style` asked
+/// for is: `pending` while it is on its way, `failed` when it couldn't be loaded, which
+/// `text.activateFont` asks for again. `None` for any other font, and once it has loaded.
+pub fn activation(family: &str, style: &str) -> Option<&'static str> {
+    match FontDb::global().host_face_state(family, style)? {
+        vectorcraft_text::SourceState::Failed => Some("failed"),
+        _ => Some("pending"),
+    }
+}
+
 /// `text.missingFonts`'s answer for the open document `st`, where searches go by `rules` (this
 /// computer's when `None`).
 pub fn missing_fonts_of(st: &DocState, rules: Option<&findfiles::Rules>) -> Value {
@@ -127,10 +155,14 @@ pub fn missing_font_rows(d: &Document) -> Vec<Value> {
     missing_fonts(d)
         .into_iter()
         .map(|m| {
-            json!({
+            let mut row = json!({
                 "family": m.family, "style": m.style, "status": m.status.as_str(),
                 "resolved": m.resolved.map(|(family, style)| json!({ "family": family, "style": style })),
-            })
+            });
+            if let Some(a) = activation(&m.family, &m.style) {
+                row["activation"] = json!(a);
+            }
+            row
         })
         .collect()
 }

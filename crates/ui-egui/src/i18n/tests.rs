@@ -2558,7 +2558,7 @@ pub fn message_literals() -> std::collections::BTreeSet<String> {
 }
 
 /// The message literals of [`message_literals`] in the crates `names` alone.
-fn message_literals_in(names: &[&str]) -> std::collections::BTreeSet<String> {
+pub(crate) fn message_literals_in(names: &[&str]) -> std::collections::BTreeSet<String> {
     marked_literals_in(names, MESSAGE_MARKERS)
 }
 

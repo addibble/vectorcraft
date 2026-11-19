@@ -1359,9 +1359,11 @@ fn the_font_list_offers_the_font_menus_families() {
     let names = |list: &[&str]| list.iter().map(|f| f.to_string()).collect::<Vec<_>>();
     let menu = names(&["Zeta Mixed", "Inter", "Source Sans 3"]);
     let composites = names(&["Zeta Mixed"]);
-    assert_eq!(glyph_families(&menu, &composites, "inter"), names(&["Inter", "Source Sans 3"]));
-    assert_eq!(glyph_families(&menu, &composites, ".Hidden UI"), names(&["Inter", "Source Sans 3", ".Hidden UI"]));
-    assert_eq!(glyph_families(&menu, &composites, ""), names(&["Inter", "Source Sans 3"]));
+    let hosted = names(&["Nunito"]);
+    assert_eq!(glyph_families(&menu, &composites, &hosted, "nunito"), names(&["Inter", "Nunito", "Source Sans 3"]));
+    assert_eq!(glyph_families(&menu, &composites, &[], "inter"), names(&["Inter", "Source Sans 3"]));
+    assert_eq!(glyph_families(&menu, &composites, &[], ".Hidden UI"), names(&["Inter", "Source Sans 3", ".Hidden UI"]));
+    assert_eq!(glyph_families(&menu, &composites, &[], ""), names(&["Inter", "Source Sans 3"]));
 }
 
 /// Font warnings survive presentation-form normalization, but successful available-font insertions stay quiet.

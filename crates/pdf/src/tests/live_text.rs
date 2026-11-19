@@ -515,3 +515,18 @@ fn arabic_ligatures_keep_their_letters_in_order() {
         assert_eq!(imported_texts(&face, text), [text], "in {}", face.family);
     }
 }
+
+/// A family a host's font index lists, no face of which has arrived, isn't available (RFC-0034
+/// section 5.1): text in it is named in the import's warning, as any missing font is.
+#[test]
+fn text_in_a_host_family_not_loaded_is_named_missing() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_face, host_index};
+    let font = host_face("Pdf Hostfam 1", "Regular", 400).unwrap();
+    let import = || import_with_report(&one_line_pdf(font.clone(), "Gagaku"), &ImportOptions::default()).unwrap();
+    // The family the import names the font by.
+    let family = texts(&import().document)[0].first_style().font_family.clone();
+    let index = host_index(&[(family.as_str(), &[IndexFile { path: "p/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("pdf-host-family", index).unwrap();
+    let r = import();
+    assert!(r.warnings.iter().any(|w| w.contains(family.as_str()) && w.contains("aren't available")), "{family}: {:?}", r.warnings);
+}

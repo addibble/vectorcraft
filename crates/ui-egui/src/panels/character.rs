@@ -1701,7 +1701,9 @@ pub(crate) fn controls_showing(app: &mut VectorcraftApp, ui: &mut Ui, rows: Char
     let sample = font_menu::sample_text(app);
     let unit = type_unit(app);
     let target = character_target(app, true);
+    let served = vectorcraft_text::FontDb::global().served_families();
     let mut source = FontPickerSource::new(catalog)
+        .served(&served)
         .settings(Bind::bound(&mut hold.settings))
         .filters(Bind::bound(&mut hold.filters))
         .properties(true)

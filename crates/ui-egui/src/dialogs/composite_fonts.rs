@@ -712,6 +712,7 @@ impl CompositeFontsDialog {
         let v_scale = Percent { column: V_SCALE, label: tl!("Vertical Scale"), range: &COMPOSITE_SCALE, edit: PartEdit::VScale };
         {
             let sets = family_sets(document.as_deref(), &recently_added);
+            let served = FontDb::global().served_families();
             let edits = &edits;
             Table::<usize>::new(tl!("Composite Font"), columns)
                 .select(SelectMode::None)
@@ -722,7 +723,7 @@ impl CompositeFontsDialog {
                     let at = *key;
                     let Some(row) = rows.get(at) else { return ListRow::new(Label::Empty) };
                     let p = &row.part;
-                    let picker = family_picker_with_store(tl!("Font"), Bind::given(p.font.clone()), &store, &sets);
+                    let picker = family_picker_with_store(tl!("Font"), Bind::given(p.font.clone()), &store, &served, &sets);
                     let style = Select::new(tl!("Style"), Bind::given(p.style.clone()), &row.styles);
                     let mut list = ListRow::new(row.label.clone())
                         .cells(icx.cells())
