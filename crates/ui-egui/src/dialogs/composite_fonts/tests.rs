@@ -710,3 +710,30 @@ fn composite_fonts_approval_does_not_replace_definitions_restored_by_revert() {
     ok(&mut app).unwrap();
     assert_eq!(names(&app), ["Saved Font", "Fresh Font"]);
 }
+
+/// A part's family picker lists a host's family not loaded yet, as every family picker does
+/// (RFC-0034 section 2.3), and listing it fetches nothing.
+#[test]
+fn a_part_font_lists_a_host_family_not_loaded() {
+    use craft::ui::contract::Role;
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+
+    use crate::tests::panel_harness::Panel;
+    const FAMILY: &str = "Aa Comp Served";
+    let index = host_index(&[(FAMILY, &[IndexFile { path: "c/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("composite-served", index).unwrap();
+    // The picker lists the catalog once its scan is done.
+    vectorcraft_text::FontDb::global().family_list();
+    let mut p = Panel::new(app(), crate::tests::picks::dialogs);
+    p.room(egui::vec2(1280.0, 1100.0));
+    open(&mut p.app()).unwrap();
+    new_font(&mut p.app());
+    p.frame();
+    p.frame();
+    p.click_role_nth("Font", Role::COMBO_BOX, 0);
+    p.type_text("Aa Comp");
+    p.frame();
+    p.frame();
+    assert!(p.shows(FAMILY), "listed");
+    assert!(vectorcraft_text::FontDb::global().take_face_requests_of(FAMILY).is_empty(), "nothing fetched");
+}

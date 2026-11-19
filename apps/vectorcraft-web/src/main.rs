@@ -34,6 +34,8 @@ mod host;
 #[cfg(any(target_arch = "wasm32", test))]
 mod keys;
 #[cfg(any(target_arch = "wasm32", test))]
+mod latest;
+#[cfg(any(target_arch = "wasm32", test))]
 mod locks;
 #[cfg(any(target_arch = "wasm32", test))]
 mod pencil;
@@ -43,6 +45,8 @@ mod plugin_workers;
 mod read_budget;
 #[cfg(any(target_arch = "wasm32", test))]
 mod saved_files;
+#[cfg(any(target_arch = "wasm32", test))]
+mod settle;
 #[cfg(target_arch = "wasm32")]
 mod web;
 

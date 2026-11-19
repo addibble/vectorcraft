@@ -407,3 +407,27 @@ fn eexec_on_a_large_file_in_a_loop_runs_out_of_the_budget() {
          { f resetfile f eexec cleartomark } loop",
     );
 }
+
+/// A family a host's font index lists, no face of which has arrived, isn't available (RFC-0034
+/// section 5.1): type in a font of it the file carries keeps the file's glyphs, and the import
+/// names the family as one that isn't available.
+#[test]
+fn a_host_family_not_loaded_keeps_the_files_glyphs_and_is_named() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+    let index = host_index(&[("Host One", &[IndexFile { path: "h/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("eps-host-family", index).unwrap();
+    // The test font, named `/HostOne`.
+    let mut carried = font(OWN, false);
+    let mut at = 0;
+    while let Some(i) = carried[at..].windows(7).position(|w| w == b"TestOne") {
+        carried[at + i..at + i + 7].copy_from_slice(b"HostOne");
+        at += i + 7;
+    }
+    let head = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\n%%EndComments\n".to_vec();
+    let body = b"/HostOne findfont 50 scalefont setfont 10 20 moveto (AB) show\nshowpage\n%%EOF\n".to_vec();
+    let r = import(&[head, carried, body].concat()).unwrap();
+    let t = &texts(&r)[0];
+    assert_eq!(t.runs[0].style.font_family, "Host One");
+    assert!(t.file_fonts.is_some(), "the file's glyphs kept: {:?}", r.warnings);
+    assert!(r.warnings.iter().any(|w| w.contains("aren't available") && w.ends_with("Host One")), "{:?}", r.warnings);
+}

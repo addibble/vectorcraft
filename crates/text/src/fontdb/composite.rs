@@ -131,7 +131,7 @@ impl FontDb {
     }
 
     /// Whether a guard of this thread lends composite fonts of this database.
-    fn lends(&self) -> bool {
+    pub(super) fn lends(&self) -> bool {
         LENT.try_with(|l| l.borrow().iter().any(|loan| loan.db == self.id)).unwrap_or(false)
     }
 
@@ -355,7 +355,7 @@ impl FontDb {
     fn lend(&self, fonts: &[CompositeFont], always: bool) -> LentCompositeFonts<'_> {
         // A font a document can't use (its name an installed family's, or a value out of range)
         // is not lent: an app leaves it out when it opens the document.
-        let usable: Vec<&CompositeFont> = fonts.iter().filter(|f| f.check().is_ok() && !self.has_installed_family(&f.name)).collect();
+        let usable: Vec<&CompositeFont> = fonts.iter().filter(|f| f.check().is_ok() && !self.shadows_composite_font(&f.name)).collect();
         if usable.is_empty() && !always && (self.lends() || self.composites.read().unwrap_or_else(|e| e.into_inner()).is_empty()) {
             return LentCompositeFonts { number: None, thread: PhantomData };
         }

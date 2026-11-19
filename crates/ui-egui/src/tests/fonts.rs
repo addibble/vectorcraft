@@ -38,3 +38,24 @@ fn type_font_menu_lists_every_available_family() {
     }
     panic!("the fonts kept changing");
 }
+
+/// Type › Font lists a host's family no face of which has arrived, by name among the others, as the
+/// font pickers and `text.fontList` do (RFC-0034 section 2.3; review round 6), and listing it
+/// fetches nothing.
+#[test]
+fn type_font_menu_lists_a_host_family_not_loaded() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+    const FAMILY: &str = "Menu Hostfam 01";
+    let mut app = VectorcraftApp::new(Session::new(), Default::default());
+    FontDb::global().family_list();
+    app.run("file.new", json!({})).unwrap();
+    let index = host_index(&[(FAMILY, &[IndexFile { path: "m/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("type-font-menu", index).unwrap();
+    let labels: Vec<String> = menus::menu_entries(&app).into_iter().filter(|e| e.path == ["Type", "Font"]).map(|e| e.label).collect();
+    assert!(labels.iter().any(|l| l == FAMILY), "{labels:?}");
+    let mut sorted = labels.clone();
+    let composites = FontDb::global().composite_font_names().len();
+    sorted[composites..].sort_by_key(|l| l.to_lowercase());
+    assert_eq!(labels, sorted, "by name among the others");
+    assert!(FontDb::global().take_face_requests_of(FAMILY).is_empty(), "listing fetches nothing");
+}
