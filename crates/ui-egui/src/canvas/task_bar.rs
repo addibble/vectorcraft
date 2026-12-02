@@ -525,7 +525,7 @@ fn shown_task_bar(app: &mut VectorcraftApp, ui: &mut Ui, space: &CanvasSpace) ->
                 }
             }
             // The page's own actions, after the bar's: the page's to run.
-            if let Some(id) = host_action_buttons(ui, &offer.host) {
+            if let Some(id) = host_action_buttons(app, ui, &offer.host) {
                 host_clicked = Some(id);
             }
             // Type's font family, font style and Font Size, which act as the Character panel's do: on the
@@ -812,15 +812,20 @@ fn host_actions(
 }
 
 /// The page's actions, each a button like the bar's own, named for screen readers (and `ui.widgets`); a disabled one
-/// is dimmed and not clickable. An icon the app doesn't have leaves the label alone. Answers the id of the one clicked.
-fn host_action_buttons(ui: &mut Ui, host: &[crate::state::HostTaskBarAction]) -> Option<String> {
+/// is dimmed and not clickable. An icon the app doesn't have leaves the label alone. One naming a host panel opens and
+/// closes that panel as a popover under the bar ([`crate::host_panels`]), as Shape Properties opens; the others answer
+/// the id of the one clicked.
+fn host_action_buttons(app: &mut VectorcraftApp, ui: &mut Ui, host: &[crate::state::HostTaskBarAction]) -> Option<String> {
     let mut clicked = None;
     for action in host {
         let mut button = Button::new(action.label.clone()).variant(Variant::SECONDARY).enabled(action.enabled);
         if let Some(icon) = action.icon.clone().map(|name| IconId::from(std::borrow::Cow::Owned(name))).filter(craft::ui::primitives::has_icon) {
             button = button.icon(IconSpec::svg(icon));
         }
-        if button.show(ui).clicked() {
+        let shown = button.show(ui);
+        if let Some(panel) = action.panel.as_deref().and_then(|id| crate::host_panels::task_bar_panel(app, id)) {
+            crate::host_panels::task_bar_popover(app, ui, &shown.response, action.enabled && shown.clicked(), &panel);
+        } else if shown.clicked() {
             clicked = Some(action.id.clone());
         }
     }

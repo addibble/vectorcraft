@@ -917,6 +917,8 @@ impl VectorcraftApp {
         // A shape drawn on the canvas, in a dialog or by a command in this pass shows the Transform
         // panel (Show on Shape Creation).
         panels::transform::show_on_shape_creation(self, &ctx);
+        // After every panel had its chance to draw in this pass.
+        crate::host_panels::end_stale_focus(self, &ctx);
         for t in self.session.take_toasts() {
             toast::post(&ctx, &WindowKey::main(), Toast::new(t.message).tone(tone(t.level)).timeout(Some(t.seconds as f32)));
         }
