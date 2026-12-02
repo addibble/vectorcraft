@@ -52,6 +52,18 @@
 //! - `vectorcraft:masks` (from the parent, host-only): `{ image }`, that image's opacity mask
 //!   shown as two tints (its white art red, the rest green), or `{ clear: true }`
 //!   (`protocol::masks`, `vectorcraft_ui_egui::host_region`).
+//! - `vectorcraft:fonts` (from the parent): `{ indexes: [{ bytes } | { url, sha256 }] }`, font
+//!   indexes in craft-font-index format the app lists at once and fetches faces from when type
+//!   uses them (RFC-0034), in craft-web-host's `fonts` shape and bounds (`protocol::fonts`). Each
+//!   message gives the host's whole set, in place of the one before: a host adds an index by
+//!   sending its set again with it, and one it leaves out is gone. The `n`th index is the host's
+//!   index `page` (`page-2`, … after it). The last message wins, however long its fetches take. A
+//!   list the bridge refuses, or one whose indexes the app can't fetch or read (refused whole,
+//!   logged and said on the status line), is answered with `vectorcraft:failed`, and so
+//!   is one a later message replaced before the app took it (`protocol::FONTS_REPLACED`): every
+//!   message gets one answer.
+//! - `vectorcraft:fontsListed` (to the parent): `{ families }`, the answer to a `vectorcraft:fonts`
+//!   the app took: the families its indexes list now.
 //! - `vectorcraft:failed` (to the parent): `{ error }`. The last message from the parent was
 //!   refused, its `error` beginning with that message's `type` (the app keeps running); the
 //!   listener is up from the start, so this may come before `ready` too. Before `ready`, any other
@@ -108,6 +120,9 @@ pub struct Bridge {
     region: Rc<RefCell<Option<protocol::RegionMessage>>>,
     /// The last `vectorcraft:masks` heard, until the next frame applies it.
     masks: Rc<RefCell<Option<protocol::MasksMessage>>>,
+    /// The last `vectorcraft:fonts` heard, until the next frame gives it to the app: each replaces
+    /// the set before it, so one waiting is replaced by a later one.
+    fonts: Rc<RefCell<protocol::FontsInbox>>,
 }
 
 impl Bridge {
@@ -142,6 +157,7 @@ impl Bridge {
             panels: Rc::default(),
             region: Rc::default(),
             masks: Rc::default(),
+            fonts: Rc::default(),
         })
     }
 
@@ -171,6 +187,16 @@ impl Bridge {
 
     pub fn post_failed(&self, error: &str) {
         self.send(&[("type", "vectorcraft:failed".into()), ("error", error.into())]);
+    }
+
+    /// The answer to a `vectorcraft:fonts` the app took: the families its font indexes list now
+    /// (`answer`, `{families}` as `set_font_indexes` gives it), so the page knows the set arrived.
+    pub fn post_fonts_listed(&self, answer: &serde_json::Value) {
+        let families = js_sys::Array::new();
+        for family in protocol::listed_families(answer) {
+            families.push(&JsValue::from_str(&family));
+        }
+        self.send(&[("type", "vectorcraft:fontsListed".into()), ("families", families.into())]);
     }
 
     /// Before each frame: what the parent last configured, if it said anything since, and its
@@ -211,6 +237,25 @@ impl Bridge {
         if self.offer.get() && !app.asking_dialog_open() {
             self.offer.set(false);
             vectorcraft_ui_egui::recovery::offer(app);
+        }
+    }
+
+    /// The last font index set the parent gave, to the app (`crate::fonts`, which fetches an index
+    /// given by URL first, and keeps the last set given whatever order fetches end in): only the
+    /// host gives them (RFC-0034 section 7).
+    pub fn give_fonts(&self, ctx: &egui::Context) {
+        if let Some(list) = self.fonts.borrow_mut().take() {
+            let list = list
+                .into_iter()
+                .map(|index| match index {
+                    protocol::FontIndex::Bytes(bytes) => crate::fonts::HostFontIndex::Bytes(bytes),
+                    protocol::FontIndex::Url { url, sha256 } => crate::fonts::HostFontIndex::Url { url, sha256 },
+                })
+                .collect();
+            // A set handed on earlier and replaced before the app took it is answered too.
+            if crate::fonts::give_indexes(list, ctx) {
+                self.post_failed(protocol::FONTS_REPLACED);
+            }
         }
     }
 
@@ -385,6 +430,21 @@ impl Bridge {
                     }
                     Err(error) => {
                         log::warn!("refused the page's configuration: {error}");
+                        bridge.post_failed(&error);
+                    }
+                }
+                return;
+            }
+            if string(&data, "type").as_deref() == Some("vectorcraft:fonts") {
+                match protocol::fonts(font_indexes(&data)) {
+                    Ok(list) => {
+                        if bridge.fonts.borrow_mut().heard(list) {
+                            bridge.post_failed(protocol::FONTS_REPLACED);
+                        }
+                        wake();
+                    }
+                    Err(error) => {
+                        log::warn!("refused the page's fonts: {error}");
                         bridge.post_failed(&error);
                     }
                 }
@@ -636,6 +696,32 @@ fn actions(data: &JsValue) -> Option<Vec<protocol::TaskBarActionFields>> {
 /// `bytes` as an `ArrayBuffer` or `Uint8Array`.
 fn bytes(data: &JsValue) -> Option<Vec<u8>> {
     buffer(&js_sys::Reflect::get(data, &JsValue::from_str("bytes")).ok()?)
+}
+
+/// A `vectorcraft:fonts`'s `indexes`: how many entries it has and each one's fields (`None` when it
+/// is no array). Past [`protocol::MAX_FONT_INDEXES`] no entry is read, and bytes past
+/// [`protocol::MAX_FONT_INDEX_BYTES`] are not copied into the app.
+fn font_indexes(data: &JsValue) -> Option<(usize, Vec<protocol::FontIndexFields>)> {
+    let list = js_sys::Reflect::get(data, &JsValue::from_str("indexes")).ok()?.dyn_into::<js_sys::Array>().ok()?;
+    let count = list.length() as usize;
+    if count > protocol::MAX_FONT_INDEXES {
+        return Some((count, vec![]));
+    }
+    let entries = list
+        .iter()
+        .map(|entry| protocol::FontIndexFields {
+            not_object: !entry.is_object(),
+            bytes: match js_sys::Reflect::get(&entry, &JsValue::from_str("bytes")) {
+                Ok(v) if v.is_undefined() || v.is_null() => protocol::Field::Absent,
+                Ok(v) if byte_length(&v).is_some_and(|n| n > protocol::MAX_FONT_INDEX_BYTES) => protocol::Field::Wrong,
+                Ok(v) => buffer(&v).map_or(protocol::Field::Wrong, protocol::Field::Given),
+                Err(_) => protocol::Field::Wrong,
+            },
+            url: field(&entry, "url"),
+            sha256: field(&entry, "sha256"),
+        })
+        .collect();
+    Some((count, entries))
 }
 
 /// A value's length in bytes when it is an `ArrayBuffer` or `Uint8Array`, read without copying it.

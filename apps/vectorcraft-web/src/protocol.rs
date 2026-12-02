@@ -17,7 +17,7 @@ pub struct Open {
 }
 
 /// The messages the parent may send.
-pub const FROM_PARENT: [&str; 8] = [
+pub const FROM_PARENT: [&str; 9] = [
     "vectorcraft:open",
     "vectorcraft:configure",
     "vectorcraft:saved",
@@ -26,6 +26,7 @@ pub const FROM_PARENT: [&str; 8] = [
     "vectorcraft:panel",
     "vectorcraft:region",
     "vectorcraft:masks",
+    "vectorcraft:fonts",
 ];
 
 /// Whether the bridge reads a message at all: one of [`FROM_PARENT`] from the parent window, on
@@ -598,6 +599,100 @@ impl Field<String> {
     }
 }
 
+/// The most indexes one `vectorcraft:fonts` gives: craft-web-host's `MAX_FONT_INDEXES`, whose
+/// `fonts` message this one mirrors (storytold/craft-libs#2331) until the bridge is the crate's.
+pub const MAX_FONT_INDEXES: usize = 16;
+/// The most bytes an index given as its bytes may have: craft-web-host's `MAX_FONT_INDEX_BYTES`.
+pub const MAX_FONT_INDEX_BYTES: usize = 32 << 20;
+/// The longest index URL, in bytes: craft-web-host's `MAX_FONT_INDEX_URL_BYTES`.
+pub const MAX_FONT_INDEX_URL_BYTES: usize = 2048;
+
+/// One entry of a `vectorcraft:fonts`'s `indexes` as the page sent it: `bytes` (an `ArrayBuffer` or
+/// `Uint8Array`, `Wrong` when it is neither or past [`MAX_FONT_INDEX_BYTES`]), or `url` and
+/// `sha256`.
+#[derive(Debug, Default)]
+pub struct FontIndexFields {
+    /// The entry is no object (a number, a string, `null`), so it has none of the fields.
+    pub not_object: bool,
+    pub bytes: Field<Vec<u8>>,
+    pub url: Field<String>,
+    pub sha256: Field<String>,
+}
+
+/// A font index the page gives (RFC-0034): its bytes, or an https URL and the SHA-256 of the file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FontIndex {
+    Bytes(Vec<u8>),
+    Url { url: String, sha256: String },
+}
+
+/// The `vectorcraft:failed` error a `vectorcraft:fonts` replaced before the app took it is answered
+/// with: waiting here ([`FontsInbox`]), or handed on and still fetching or read (`crate::fonts`).
+#[cfg(target_arch = "wasm32")]
+pub const FONTS_REPLACED: &str = "vectorcraft:fonts: replaced by a later vectorcraft:fonts before it was read";
+
+/// The `vectorcraft:fonts` set waiting for the app's next frame: each message gives the host's
+/// whole set (RFC-0034, craft-web-host's `fonts`), so a later one replaces one still waiting and
+/// the bridge holds one set at most. The one replaced is answered `vectorcraft:failed`
+/// ([`FONTS_REPLACED`]), so the page hears of every set it sent.
+#[derive(Debug, Default)]
+pub struct FontsInbox(Option<Vec<FontIndex>>);
+
+impl FontsInbox {
+    /// A set heard, in place of any still waiting. Returns whether one was waiting (and is dropped).
+    pub fn heard(&mut self, list: Vec<FontIndex>) -> bool {
+        self.0.replace(list).is_some()
+    }
+
+    /// The set waiting, once.
+    pub fn take(&mut self) -> Option<Vec<FontIndex>> {
+        self.0.take()
+    }
+}
+
+/// Check a `vectorcraft:fonts` the bridge accepted, by craft-web-host's rules for its `fonts`
+/// message: `indexes` (`None` when it is no array, with how many entries it has) lists 0 to
+/// [`MAX_FONT_INDEXES`] entries (none: the host has no fonts), each exactly one of `{bytes}` or `{url, sha256}` (an https URL of
+/// at most [`MAX_FONT_INDEX_URL_BYTES`], 64 lowercase hex digits). One wrong entry refuses the
+/// whole message: the app reads the indexes all or nothing (RFC-0034 section 1.3), and checks what
+/// is in them itself.
+pub fn fonts(indexes: Option<(usize, Vec<FontIndexFields>)>) -> Result<Vec<FontIndex>, String> {
+    let Some((count, entries)) = indexes else {
+        return Err("vectorcraft:fonts needs `indexes`, a list of font indexes".to_string());
+    };
+    // None at all: the host has no fonts (any it gave before are taken away).
+    if count > MAX_FONT_INDEXES || entries.len() != count {
+        return Err(format!("vectorcraft:fonts gives 0 to {MAX_FONT_INDEXES} font indexes"));
+    }
+    entries
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| match (e.bytes, e.url, e.sha256) {
+            _ if e.not_object => Err(format!("vectorcraft:fonts index {i} is no object: give `{{bytes}}` or `{{url, sha256}}`")),
+            (Field::Given(bytes), Field::Absent, Field::Absent) => Ok(FontIndex::Bytes(bytes)),
+            (Field::Absent, Field::Given(url), Field::Given(sha256)) => {
+                if !url.starts_with("https://") || url.len() > MAX_FONT_INDEX_URL_BYTES {
+                    return Err(format!("vectorcraft:fonts index {i}: `url` is an https URL of at most {MAX_FONT_INDEX_URL_BYTES} bytes"));
+                }
+                if sha256.len() != 64 || !sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                    return Err(format!("vectorcraft:fonts index {i}: `sha256` is 64 lowercase hexadecimal digits"));
+                }
+                Ok(FontIndex::Url { url, sha256 })
+            }
+            (Field::Wrong, ..) => {
+                Err(format!("vectorcraft:fonts index {i}: `bytes` is an ArrayBuffer or Uint8Array of at most {} MB", MAX_FONT_INDEX_BYTES >> 20))
+            }
+            _ => Err(format!("vectorcraft:fonts index {i} is `{{bytes}}` or `{{url, sha256}}`")),
+        })
+        .collect()
+}
+
+/// The families `set_font_indexes` answers (`{families: [names]}`), for `vectorcraft:fontsListed`:
+/// none when the answer lists none.
+pub fn listed_families(answer: &serde_json::Value) -> Vec<String> {
+    answer["families"].as_array().map(|names| names.iter().filter_map(|n| n.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1084,5 +1179,83 @@ mod tests {
             assert!(masks(Field::Absent, image).unwrap_err().contains("`image`"));
         }
         assert!(accepts("https://a.example", "https://a.example", true, Some("vectorcraft:masks")));
+    }
+
+    fn bytes_entry(bytes: &[u8]) -> FontIndexFields {
+        FontIndexFields { bytes: Field::Given(bytes.to_vec()), ..Default::default() }
+    }
+
+    fn url_entry(url: &str, sha256: &str) -> FontIndexFields {
+        FontIndexFields { url: Field::Given(url.into()), sha256: Field::Given(sha256.into()), ..Default::default() }
+    }
+
+    /// `vectorcraft:fonts` takes craft-web-host's `fonts` shape: indexes as bytes or as an https
+    /// URL with its SHA-256, both forms in one message.
+    #[test]
+    fn fonts_takes_indexes_as_bytes_or_urls() {
+        let sha = "ab".repeat(32);
+        let got = fonts(Some((2, vec![bytes_entry(b"{}"), url_entry("https://fonts.example/index.json", &sha)]))).unwrap();
+        assert_eq!(got, [FontIndex::Bytes(b"{}".to_vec()), FontIndex::Url { url: "https://fonts.example/index.json".into(), sha256: sha }]);
+        assert!(accepts(SITE, SITE, true, Some("vectorcraft:fonts")));
+        assert_eq!(fonts(Some((0, vec![]))), Ok(vec![]), "an empty list: no host fonts");
+    }
+
+    /// One wrong entry refuses the whole message, by craft-web-host's rules.
+    #[test]
+    fn fonts_refuses_a_list_with_a_wrong_entry() {
+        let sha = "ab".repeat(32);
+        let too_many: Vec<FontIndexFields> = (0..=MAX_FONT_INDEXES).map(|_| bytes_entry(b"{}")).collect();
+        let long = format!("https://fonts.example/{}", "a".repeat(MAX_FONT_INDEX_URL_BYTES));
+        for (why, indexes) in [
+            ("no list", None),
+            ("too many", Some((too_many.len(), too_many))),
+            ("http", Some((1, vec![url_entry("http://fonts.example/index.json", &sha)]))),
+            ("long URL", Some((1, vec![url_entry(&long, &sha)]))),
+            ("upper-case hex", Some((1, vec![url_entry("https://fonts.example/i.json", &"AB".repeat(32))]))),
+            ("short hash", Some((1, vec![url_entry("https://fonts.example/i.json", "ab")]))),
+            (
+                "both forms",
+                Some((
+                    1,
+                    vec![FontIndexFields {
+                        bytes: Field::Given(vec![1]),
+                        url: Field::Given("https://x.example/i".into()),
+                        sha256: Field::Given(sha.clone()),
+                        ..Default::default()
+                    }],
+                )),
+            ),
+            ("neither", Some((1, vec![FontIndexFields::default()]))),
+            ("bytes too large", Some((1, vec![FontIndexFields { bytes: Field::Wrong, ..Default::default() }]))),
+            ("a good one and a bad one", Some((2, vec![bytes_entry(b"{}"), url_entry("http://x.example/i", &sha)]))),
+        ] {
+            assert!(fonts(indexes).is_err(), "{why}");
+        }
+    }
+
+    /// The bridge keeps only the last `vectorcraft:fonts` heard: it replaces one still waiting.
+    #[test]
+    fn a_later_fonts_message_replaces_one_still_waiting() {
+        let mut inbox = FontsInbox::default();
+        assert!(!inbox.heard(vec![FontIndex::Bytes(b"first".to_vec())]), "nothing was waiting");
+        assert!(inbox.heard(vec![FontIndex::Bytes(b"second".to_vec())]), "the first is dropped, to be answered");
+        assert_eq!(inbox.take(), Some(vec![FontIndex::Bytes(b"second".to_vec())]));
+        assert_eq!(inbox.take(), None, "taken once");
+    }
+
+    /// An entry that is no object is refused for being none, not for its `bytes`.
+    #[test]
+    fn fonts_names_an_entry_that_is_no_object() {
+        let e = fonts(Some((1, vec![FontIndexFields { not_object: true, bytes: Field::Wrong, ..Default::default() }]))).unwrap_err();
+        assert!(e.contains("index 0 is no object"), "{e}");
+    }
+
+    /// `vectorcraft:fontsListed` names the families the app's answer lists, and none from an answer
+    /// that lists none.
+    #[test]
+    fn fonts_listed_names_the_answers_families() {
+        let answer = serde_json::json!({ "families": ["Source Serif 4", "Playfair Display"] });
+        assert_eq!(listed_families(&answer), ["Source Serif 4", "Playfair Display"]);
+        assert!(listed_families(&serde_json::json!({})).is_empty());
     }
 }
