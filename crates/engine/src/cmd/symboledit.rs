@@ -302,7 +302,7 @@ impl Return {
             return false;
         }
         let Some(entry) =
-            st.history.undo.pop_if(|entry| entry.swatch_edits.is_empty() && before.as_ref().is_some_and(|b| Arc::ptr_eq(b, &entry.doc)))
+            st.history.pop_undo_if(|entry| entry.swatch_edits.is_empty() && before.as_ref().is_some_and(|b| Arc::ptr_eq(b, &entry.doc)))
         else {
             return false;
         };
@@ -315,7 +315,7 @@ impl Return {
         }
         st.selection = Arc::unwrap_or_clone(entry.selection);
         st.selection.prune(&st.doc);
-        st.history.redo = Arc::unwrap_or_clone(redo);
+        st.history.set_redo(Arc::unwrap_or_clone(redo));
         st.revision += 1;
         st.rollbacks += 1;
         true

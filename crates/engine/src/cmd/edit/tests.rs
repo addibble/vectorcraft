@@ -456,3 +456,17 @@ fn clear_with_direct_anchors_removes_a_compound_path_emptied_through_an_emptied_
     assert!(d.node(outer).is_none(), "the outer compound path it leaves empty goes too");
     assert!(d.node(other).is_some(), "the path with anchors picked keeps its other sides");
 }
+
+/// Of the files given for one key, the one a link the patch left as it is names (the document
+/// holding only its preview) is kept first, whichever was given first; the others follow as given.
+#[test]
+fn the_file_an_untouched_preview_link_names_is_kept_first() {
+    let blob =
+        vectorcraft_doc::ImageBlob { mime: "image/png".into(), bytes: std::sync::Arc::new(vec![]), proxy: None, file_font: Default::default() };
+    let given = |key: &str, file: &str, len: u64| GivenPicture { key: key.into(), file: file.into(), len, unread: true, blob: blob.clone() };
+    let read = [given("k", "a", 10), given("k", "b", 11), given("j", "c", 12)];
+    let link = vectorcraft_doc::LinkInfo { hash: Some("b".into()), size: Some(11), ..Default::default() };
+    assert_eq!(store_order(&read, &[("k", &link)]), [1, 0, 2]);
+    assert_eq!(store_order(&read, &[("j", &link)]), [0, 1, 2], "a link names a file of its own key only");
+    assert_eq!(store_order(&read, &[]), [0, 1, 2]);
+}
