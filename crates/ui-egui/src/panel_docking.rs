@@ -108,10 +108,10 @@ fn is_rail(id: &str) -> bool {
     id == crate::toolbar::TOOLS || id.starts_with("toolbar:") || id.starts_with("strip:")
 }
 
-/// Does the app know panel `id`: the canvas, a Window-menu panel, a tool rail or a library panel?
-/// Rail and library keys are made at run time, so they are known by their form.
+/// Does the app know panel `id`: the canvas, a Window-menu panel, a tool rail, a library panel or a
+/// host page's panel? Rail, library and host keys are made at run time, so they are known by their form.
 pub(crate) fn registered(id: &str) -> bool {
-    id == CANVAS || is_rail(id) || crate::panels::library_panel::parse(id).is_some() || normalize(id) == Some(id)
+    id == CANVAS || is_rail(id) || crate::panels::library_panel::parse(id).is_some() || crate::host_panels::is_host(id) || normalize(id) == Some(id)
 }
 
 /// The registered id `raw` names: a Window-menu panel by its id or English name in any case, or a
@@ -444,13 +444,19 @@ fn place_panel(app: &mut VectorcraftApp, panel: &str) -> Result<Value, String> {
         return Ok(json!({"open": app.ui.open_panel}));
     }
     // A floating panel in front of its window hides again, as an icon panel's flyout does: its
-    // shortcut shows and hides it.
-    if was_visible && floating_window(layout, panel).is_some() {
+    // shortcut shows and hides it. A host page's panel only comes forward: the page shows it from a
+    // button, which a person presses again to see it, never to hide it.
+    if was_visible && floating_window(layout, panel).is_some() && !crate::host_panels::is_host(panel) {
         return shared_command(app, "window.panel.close", &json!({"panel": panel}));
     }
     let hidden = app.ui.dock_workspace.hidden().iter().any(|(p, _)| p == panel);
     if !layout.contains(&id) && !hidden && crate::panels::library_panel::parse(panel).is_some() {
         return crate::panels::library_panel::float(app, panel);
+    }
+    // A host page's panel floats the first time it shows, as a library panel does, tall enough for
+    // a form of a dozen controls (it scrolls past that).
+    if !layout.contains(&id) && !hidden && crate::host_panels::is_host(panel) {
+        return app.run("window.panel.float", json!({ "panel": panel, "height": HOST_PANEL_HEIGHT }));
     }
     let value = if hidden { restore_hidden_group(app, panel)? } else { shared_command(app, "window.panel.activate", &json!({"panel": panel}))? };
     Ok(match floating_window(layout_of(&app.ui), panel) {
@@ -458,6 +464,9 @@ fn place_panel(app: &mut VectorcraftApp, panel: &str) -> Result<Value, String> {
         None => value,
     })
 }
+
+/// A host page's panel's height the first time it floats, in points.
+pub const HOST_PANEL_HEIGHT: f64 = 560.0;
 
 /// Hides the group holding an active panel and records each tab's return location.
 pub(crate) fn hide_group(app: &mut VectorcraftApp, panel: &str) -> Result<Value, String> {
@@ -1147,7 +1156,7 @@ pub(crate) struct Specs {
     lang: &'static str,
     /// Each toolbar made with New Toolbar: its id and name.
     toolbars: Vec<(u32, String)>,
-    /// Each library panel of the layout: its id and tab text.
+    /// Each library panel and host page's panel of the layout: its id and tab text.
     libraries: Vec<(String, String)>,
     /// Each tool rail of the layout: its id and the grid its column steps in ([`crate::toolbar::dock_grid`]).
     #[plain_data(assume = "a dock grid is plain numbers")]
@@ -1160,7 +1169,10 @@ impl Specs {
         let libraries = layout_of(&app.ui)
             .panels()
             .into_iter()
-            .filter_map(|panel| crate::panels::library_panel::tab_label(app, panel).map(|label| (panel.clone(), label)))
+            .filter_map(|panel| {
+                let label = crate::panels::library_panel::tab_label(app, panel).or_else(|| crate::host_panels::docked(app, panel).map(|p| p.title));
+                label.map(|label| (panel.clone(), label))
+            })
             .collect();
         let grids = layout_of(&app.ui)
             .panels()
