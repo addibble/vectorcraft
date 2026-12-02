@@ -44,6 +44,11 @@
 //! - `vectorcraft:taskBar` (from the host, host-only): `{ actions: [{ id, label, icon?, when,
 //!   linked?, enabled? }] }`, the page's own buttons on the Contextual Task Bar for the selections
 //!   `when` names (`image`, `clipGroup`), replacing the last list whole (`protocol::task_bar`).
+//! - `vectorcraft:panel` (from the host, host-only): `{ id, title, anchor, content }`, a panel the
+//!   page fills (a popover from its task bar action, or a docked `host:<id>` panel), or `{ id,
+//!   close: true }` (`protocol::panel`, `vectorcraft_ui_egui::host_panels`).
+//! - `vectorcraft:panelEvent` (to the host): `{ panel, id, kind, selection | value }`, a click or a
+//!   change in one of the page's panels.
 //! - `vectorcraft:taskBarAction` (to the host): `{ id, selection }`, one of the page's actions
 //!   clicked, with the objects selected when it was.
 //! - `vectorcraft:selection` (to the host): `{ ids }` whenever the selected objects change.
@@ -143,6 +148,8 @@ mod bridge {
         offer: Cell<bool>,
         /// The last `vectorcraft:taskBar` heard, until the next frame applies it.
         task_bar: RefCell<Option<Vec<HostTaskBarAction>>>,
+        /// The `vectorcraft:panel` messages heard, until the next frame applies them in order.
+        panels: RefCell<Vec<protocol::PanelMessage>>,
         /// The document in front when the selection was last reported: the same ids in another
         /// document are another selection.
         selection_doc: Cell<Option<u64>>,
@@ -194,7 +201,7 @@ mod bridge {
             // VectorCraft's messages first: its read of `open` (the `title`) comes before the
             // contract's, which opens the file, since both hear the same event in this order.
             let bridge = self.clone();
-            self.channel().listen(&["open", "configure", "saved", "recoveryEntries", "taskBar"], move |kind, data| bridge.hear(kind, data));
+            self.channel().listen(&["open", "configure", "saved", "recoveryEntries", "taskBar", "panel"], move |kind, data| bridge.hear(kind, data));
             let bridge = self.clone();
             self.host().listen(move |message| match message {
                 Message::Open { name, data } => bridge.open(name.as_deref(), &data),
@@ -229,6 +236,7 @@ mod bridge {
                 "configure" => self.hear_configure(data),
                 "saved" => self.hear_saved(data),
                 "taskBar" => self.hear_task_bar(data),
+                "panel" => self.hear_panel(data),
                 _ => self.hear_recovery_entries(data),
             };
             match heard {
@@ -291,6 +299,14 @@ mod bridge {
 
         fn hear_task_bar(&self, data: &JsValue) -> Result<(), String> {
             *self.state.task_bar.borrow_mut() = Some(protocol::task_bar(actions(data))?);
+            Ok(())
+        }
+
+        fn hear_panel(&self, data: &JsValue) -> Result<(), String> {
+            // Its items nest: read as JSON, the rules in `protocol::panel`.
+            let json = js_sys::JSON::stringify(data).ok().and_then(|s| s.as_string()).and_then(|s| serde_json::from_str(&s).ok());
+            let message = json.ok_or_else(|| "vectorcraft:panel is a plain object".to_string()).and_then(|v| protocol::panel(&v))?;
+            self.state.panels.borrow_mut().push(message);
             Ok(())
         }
 
@@ -387,6 +403,18 @@ mod bridge {
             if let Some(actions) = self.state.task_bar.borrow_mut().take() {
                 app.ui.host_task_bar = actions;
             }
+            for message in std::mem::take(&mut *self.state.panels.borrow_mut()) {
+                match message {
+                    protocol::PanelMessage::Show(panel) => {
+                        let known = app.ui.host_panels.panels.iter().any(|p| p.id == panel.id);
+                        match protocol::room_for_panel(known, app.ui.host_panels.panels.len()) {
+                            Ok(()) => vectorcraft_ui_egui::host_panels::show_panel(app, panel),
+                            Err(error) => self.post_failed(&error),
+                        }
+                    }
+                    protocol::PanelMessage::Close(id) => vectorcraft_ui_egui::host_panels::close_panel(app, &id),
+                }
+            }
             let answers = std::mem::take(&mut *self.state.answers.borrow_mut());
             // The saves posted are heard before the answers to them, whichever pass of the frame
             // posted them: a hidden tab runs no UI pass, where they were heard before.
@@ -427,6 +455,42 @@ mod bridge {
                 }
                 if let Err(e) = self.channel().post("taskBarAction", &[("id", id.into()), ("selection", ids.into())], None) {
                     log::error!("vectorcraft-web: couldn't tell the host about a task bar action: {e}");
+                }
+            }
+        }
+
+        /// After each frame: tell the host what was done in its panels: each click, with the objects
+        /// selected when it was, and each change (`vectorcraft:panelEvent`).
+        pub(crate) fn report_panels(&self, app: &mut VectorcraftApp) {
+            use vectorcraft_ui_egui::host_panels::HostPanelEvent;
+            for event in std::mem::take(&mut app.ui.host_panels.events) {
+                let posted = match event {
+                    HostPanelEvent::Click { panel, id, selection } => {
+                        let ids = js_sys::Array::new();
+                        for node in selection {
+                            ids.push(&JsValue::from_f64(node.0 as f64));
+                        }
+                        self.channel().post(
+                            "panelEvent",
+                            &[("panel", panel.into()), ("id", id.into()), ("kind", "click".into()), ("selection", ids.into())],
+                            None,
+                        )
+                    }
+                    HostPanelEvent::Change { panel, id, value } => {
+                        let value = match value {
+                            serde_json::Value::Bool(b) => JsValue::from_bool(b),
+                            serde_json::Value::String(s) => JsValue::from_str(&s),
+                            _ => JsValue::NULL,
+                        };
+                        self.channel().post(
+                            "panelEvent",
+                            &[("panel", panel.into()), ("id", id.into()), ("kind", "change".into()), ("value", value)],
+                            None,
+                        )
+                    }
+                };
+                if let Err(e) = posted {
+                    log::error!("vectorcraft-web: couldn't tell the host about an event in its panel: {e}");
                 }
             }
         }
@@ -564,6 +628,7 @@ mod bridge {
                     when: field(&a, "when"),
                     linked: boolean(&a, "linked"),
                     enabled: boolean(&a, "enabled"),
+                    panel: field(&a, "panel"),
                 })
                 .collect(),
         )
