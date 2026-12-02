@@ -20,6 +20,7 @@ pub(crate) fn normalize_panel(input: &str) -> Option<&str> {
         .find(|(id, label)| name.eq_ignore_ascii_case(id) || name.eq_ignore_ascii_case(label))
         .map(|(id, _)| id)
         .or_else(|| crate::panels::library_panel::parse(input).map(|_| input))
+        .or_else(|| crate::host_panels::is_host(input).then_some(input))
 }
 
 /// The dock panel of the `toolbar` param: a toolbar made with New Toolbar, or the Tools panel.
