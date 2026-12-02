@@ -168,6 +168,18 @@ fn a_docked_panels_checkbox_tells_the_page() {
 /// A text area keeps what the user types: the page hears each change, the limit holds, and the page
 /// sending the panel again doesn't undo the typing while the field has the keyboard.
 #[test]
+fn a_panel_sent_again_drops_the_values_of_the_text_areas_it_no_longer_has() {
+    let mut app = picture_with_action(None);
+    let area = |id: &str| HostItem::TextArea { id: id.into(), label: id.into(), value: id.into(), placeholder: String::new(), max_chars: 100 };
+    let panel = |content| HostPanel { id: "ask".into(), title: "Ask".into(), anchor: HostPanelAnchor::Dock, content };
+    show_panel(&mut app, panel(vec![area("a"), area("b")]));
+    assert_eq!(app.ui.host_panels.texts.len(), 2);
+    show_panel(&mut app, panel(vec![area("b")]));
+    assert_eq!(app.ui.host_panels.texts.len(), 1, "{:?}", app.ui.host_panels.texts);
+    assert!(app.ui.host_panels.texts.values().all(|v| v == "b"));
+}
+
+#[test]
 fn a_text_area_keeps_what_is_typed() {
     let mut app = picture_with_action(None);
     let panel = |value: &str| HostPanel {

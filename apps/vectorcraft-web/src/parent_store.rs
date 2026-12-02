@@ -8,9 +8,10 @@
 //! The parent may give entries several times (each deck a page opens, say): they join those held,
 //! and Data Recovery offers the copies among them that a crash left behind. An entry the parent
 //! gives that this app also wrote is replaced by the parent's, which is the same unless another
-//! app changed it since.
+//! app changed it since, except one this app wrote or removed since it started: the parent's copy
+//! may be a snapshot older than that change, so the app's own stays.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use vectorcraft_engine::cmd::recovery::RecoveryStore;
@@ -32,18 +33,24 @@ pub type Clock = Box<dyn Fn() -> Option<i64> + Send + Sync>;
 
 pub struct ParentStore {
     entries: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// The names this app wrote or removed since it started: what the parent gives never replaces
+    /// them ([`Self::give`]).
+    changed: Mutex<BTreeSet<String>>,
     post: Post,
     clock: Clock,
 }
 
 impl ParentStore {
     pub fn new(post: Post, clock: Clock) -> Self {
-        Self { entries: Mutex::default(), post, clock }
+        Self { entries: Mutex::default(), changed: Mutex::default(), post, clock }
     }
 
-    /// Entries the parent gives (`vectorcraft:recoveryEntries`), joining those held.
+    /// Entries the parent gives (`vectorcraft:recoveryEntries`), joining those held. One this app
+    /// wrote or removed since it started is left as the app has it: the parent may be giving a
+    /// snapshot from before.
     pub fn give(&self, entries: impl IntoIterator<Item = (String, Vec<u8>)>) {
-        self.entries.lock().unwrap_or_else(|e| e.into_inner()).extend(entries);
+        let changed = self.changed.lock().unwrap_or_else(|e| e.into_inner());
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).extend(entries.into_iter().filter(|(name, _)| !changed.contains(name)));
     }
 }
 
@@ -57,6 +64,7 @@ impl RecoveryStore for ParentStore {
     /// Kept only once the parent has it: a write it never heard of would be missing after a crash.
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         (self.post)(Change::Write { name, bytes }).map_err(|e| format!("couldn't hand {name} to the page: {e}"))?;
+        self.changed.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string());
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), bytes.to_vec());
         Ok(())
     }
@@ -70,6 +78,7 @@ impl RecoveryStore for ParentStore {
         match posted {
             Ok(()) => {
                 entries.remove(name);
+                self.changed.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string());
                 Ok(())
             }
             Err(e) if held => Err(format!("couldn't tell the page to remove {name}: {e}")),
@@ -143,6 +152,26 @@ mod tests {
             .filter(|c| c["open"] == false && c["running"] == false)
             .map(|c| c["title"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[test]
+    fn the_parents_stale_snapshot_never_replaces_what_this_app_wrote_or_removed() {
+        let page = Arc::new(Page::default());
+        let store = store(&page, 1_000_000);
+        store.write("1-1/new.json", b"new").unwrap();
+        store.write("1-1/gone.json", b"x").unwrap();
+        store.remove("1-1/gone.json").unwrap();
+        store.give([
+            ("1-1/new.json".to_string(), b"stale".to_vec()),
+            ("1-1/gone.json".to_string(), b"stale".to_vec()),
+            ("2-1/other.json".to_string(), b"theirs".to_vec()),
+        ]);
+        assert_eq!(store.read("1-1/new.json").unwrap(), b"new");
+        assert!(store.read("1-1/gone.json").is_err());
+        assert_eq!(store.read("2-1/other.json").unwrap(), b"theirs");
+        // An entry this app never touched is the parent's to replace.
+        store.give([("2-1/other.json".to_string(), b"later".to_vec())]);
+        assert_eq!(store.read("2-1/other.json").unwrap(), b"later");
     }
 
     #[test]
