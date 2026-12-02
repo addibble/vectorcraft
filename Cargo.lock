@@ -8890,6 +8890,7 @@ dependencies = [
  "md-5 0.10.6",
  "proptest",
  "rayon",
+ "roxmltree 0.21.2",
  "rustix 1.1.6",
  "ruzstd",
  "same-file",
