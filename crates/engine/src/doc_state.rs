@@ -1051,10 +1051,10 @@ impl DocState {
         e.subject = subject.filter(|_| e.effect.is_none());
         e.gradient_marks = gradient_marks;
         e.transform_again = TransformAgain::at(self);
-        self.history.undo.push(e);
+        self.history.push_undo(e);
         let group_redo = self.undo_group.as_mut().map(|group| {
-            group.earlier_redo.extend(group.redo.drain(..).filter(|e| !e.group_redo));
-            &mut group.redo
+            group.earlier_redo.extend(group.saved_redo.drain(..).filter(|e| !e.group_redo));
+            &mut group.saved_redo
         });
         self.history.clear_redo(group_redo);
         if let Some(last) = &mut self.last_selection_cmd

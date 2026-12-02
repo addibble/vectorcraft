@@ -196,6 +196,7 @@ fn batch_impl(s: &mut Session, p: &Value, keep_shape_selection: bool, hook: impl
         super::super::edit::settle_interaction(s)?;
         s.plugin_events_batch_settled(open);
     }
+    let steps = super::super::edit::history_steps(s);
     let saved = (
         s.paint.clone(),
         s.fill_active,
@@ -351,7 +352,9 @@ fn batch_impl(s: &mut Session, p: &Value, keep_shape_selection: bool, hook: impl
         s.note_shape_drawn("command.batch", &entry);
         s.journal.push(("command.batch".into(), entry));
     }
-    Ok(json!({ "results": results }))
+    let mut answer = json!({ "results": results });
+    super::super::edit::answer_history_step(s, &steps, &mut answer);
+    Ok(answer)
 }
 
 /// `discard: true`: the commands run directly in a panel's preview that a cancel or the next preview

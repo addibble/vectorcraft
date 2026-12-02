@@ -31,8 +31,8 @@ fn play_back_selections(mut selection: Selection, moves: &[MovedState], history:
         let next = from.pop().unwrap_or_else(|| m.selection.clone());
         to.push(std::mem::replace(&mut selection, next));
     }
-    for (kept, steps) in [(undo, &mut history.undo), (redo, &mut history.redo)] {
-        for (kept, step) in kept.into_iter().rev().zip(steps.iter_mut().rev().filter(|e| !e.group_redo)) {
+    for (kept, steps) in [(undo, history.undo.iter_mut()), (redo, history.redo.iter_mut())] {
+        for (kept, step) in kept.into_iter().rev().zip(steps.rev().filter(|e| !e.group_redo)) {
             step.selection = Arc::new(kept);
         }
     }
@@ -63,7 +63,7 @@ impl Session {
             st.undo_group = Some(UndoGroup {
                 id: Arc::new(()),
                 first: None,
-                redo: vec![],
+                saved_redo: vec![],
                 earlier_redo: vec![],
                 undone_target: None,
                 reselect_changed: false,
@@ -99,7 +99,7 @@ impl Session {
                 st.undo_group = Some(UndoGroup {
                     id: Arc::new(()),
                     first: None,
-                    redo: vec![],
+                    saved_redo: vec![],
                     earlier_redo: vec![],
                     undone_target: None,
                     reselect_changed: false,
@@ -218,7 +218,7 @@ impl Session {
             let Some(mut g) = st.undo_group.take() else { continue };
             let group_step = g.has_undo_step(&st.history);
             // The journal drops the canceled group's entries.
-            let dropped = cancel && (group_step || st.history.redo.iter().chain(&g.redo).any(|e| e.group_redo));
+            let dropped = cancel && (group_step || st.history.redo.iter().chain(&g.saved_redo).any(|e| e.group_redo));
             if cancel {
                 if dropped {
                     if held == Some(st.uid) {
@@ -227,18 +227,15 @@ impl Session {
                     journal.extend(g.journal);
                     steps.extend(g.steps);
                 }
-                st.history.redo.retain(|e| !e.group_redo);
-                g.earlier_redo.extend(g.redo.into_iter().filter(|e| !e.group_redo));
+                st.history.remove_group_redo();
+                g.earlier_redo.extend(g.saved_redo.into_iter().filter(|e| !e.group_redo));
                 if !g.earlier_redo.is_empty() {
                     let mut seen: HashSet<_> = st.history.redo.iter().map(HistoryEntry::serial).collect();
                     g.earlier_redo.retain(|e| seen.insert(e.serial()));
-                    g.earlier_redo.append(&mut st.history.redo);
-                    st.history.redo = g.earlier_redo;
+                    st.history.prepend_redo(g.earlier_redo);
                 }
             } else {
-                for step in &mut st.history.redo {
-                    step.group_redo = false;
-                }
+                st.history.finish_group_redo();
             }
             // Redo of a group that changed document color mode restores the new-art colors the
             // whole group left, not the ones right after the conversion.
@@ -254,7 +251,7 @@ impl Session {
             // Only while the group's step is still the newest one.
             if cancel
                 && group_step
-                && let Some(e) = st.history.undo.pop()
+                && let Some(e) = st.history.pop_undo()
             {
                 if active == Some(st.uid)
                     && e.appearance_item_changed
@@ -685,9 +682,9 @@ impl Session {
         match &first {
             // The scope's first edit recorded the group's step.
             None => {
-                let step = st.history.undo.pop();
+                let step = st.history.pop_undo();
                 // The scope restores its own redo stack. The outer group can still restore earlier steps.
-                st.history.redo = std::mem::take(&mut g.redo);
+                st.history.set_redo(std::mem::take(&mut g.saved_redo));
                 g.first = None;
                 // The journal keeps an Undo or Redo of an older step, so go back to where it led.
                 if scope.transform_again.moved_by(&g.transform_again)

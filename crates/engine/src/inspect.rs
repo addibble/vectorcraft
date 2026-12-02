@@ -327,6 +327,9 @@ fn document_base(s: &Session) -> Value {
         "redo": st.history.redo.iter().rev().map(|h| h.label.clone()).collect::<Vec<_>>(),
         "historyNames": st.history.undo.iter().map(crate::HistoryEntry::described).collect::<Vec<_>>(),
         "redoNames": st.history.redo.iter().rev().map(crate::HistoryEntry::described).collect::<Vec<_>>(),
+        // How many changes of the undo stack the document has seen ([`crate::History::moves`]): it
+        // grows whatever old steps go, and only a history put back as it was takes it down.
+        "historyStep": st.history.moves(),
         "objects": d.node_count(),
         "tool": s.tool_id(),
         "paint": {"fill": s.paint.fill.label(), "stroke": s.paint.stroke.label(), "strokeWidth": s.paint.stroke_width, "fillActive": s.fill_active, "appearanceItem": s.appearance_item()},

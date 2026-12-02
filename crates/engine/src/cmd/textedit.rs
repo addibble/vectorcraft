@@ -2313,7 +2313,7 @@ fn discard_empty(s: &mut Session, p: &Value) -> Result<Value> {
             let previous_next_id = st.doc.peek_next_id();
             st.doc = created.doc.clone();
             st.take_freed_svg_source_targets(previous_next_id);
-            st.history.undo.truncate(k);
+            st.history.truncate_undo(k);
             st.history.clear_redo(None);
             st.selection.prune(&st.doc);
             super::globaledit::follow_history(st);

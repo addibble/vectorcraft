@@ -401,7 +401,7 @@ fn expand(s: &mut Session, p: &Value) -> Result<Value> {
                 let h = &mut st.history;
                 (h.limit, h.byte_budget) = (limit, byte_budget);
                 if result.is_err() {
-                    h.redo = redo;
+                    h.set_redo(redo);
                 } else {
                     h.trim();
                 }
