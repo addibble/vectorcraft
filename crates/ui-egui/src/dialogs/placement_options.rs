@@ -1,10 +1,13 @@
 //! Links panel → Placement Options: how a file read again (Relink, Update Link) takes the place of
 //! the selected images: what it preserves, where it aligns in the old bounds, and whether it is
-//! clipped to them.
+//! clipped to them. OK also applies them at once to the linked images, from the file each already
+//! shows: Fit or Fill puts a distorted image back in proportion, File Dimensions at its 100% size.
 //!
-//! Fields: `preserve` (transforms|bounds|fileDimensions|fit|fill), `align` (0-8, row by row from
-//! the top left) and `clip`. OK runs `links.placementOptions` with them and the `ids` the dialog
-//! opened on (by default the images selected then): one undo step.
+//! Fields: `preserve` (transforms|bounds|fileDimensions|fit|fill|subject), `align` (0-8, row by
+//! row from the top left) and `clip`. Those the images don't share (the command's `mixed`) show
+//! blank and are left as each image has them unless chosen. OK runs `links.placementOptions` with
+//! the fields it holds and the `ids` the dialog opened on (by default the images selected then): one
+//! undo step.
 
 // PLAN: assumed craft_ui paths for ParamDialog, ParamKind, Param, DialogFields, FieldValue, HostedParamDialog and Label.
 use craft::ui::contract::Bind;
@@ -19,26 +22,33 @@ const KEY: &str = "placementOptions";
 const OPENING: &str = "__opening";
 const CMD: &str = "links.placementOptions";
 /// (value, label) of each Preserve choice.
-const PRESERVE: [(&str, &str); 5] = [
+const PRESERVE: [(&str, &str); 6] = [
     ("transforms", "Transforms"),
     ("bounds", "Bounds"),
     ("fileDimensions", "File Dimensions"),
     ("fit", "Bounds (Fit Proportionally)"),
     ("fill", "Bounds (Fill Proportionally)"),
+    // The file's main subject (its IPTC image region) in the old one's place; on OK, in the frame
+    // clipping it, or like the key object's when one is set (as the Align panel takes it).
+    ("subject", "Subject"),
 ];
 /// The alignment points, row by row from the top left (the reference point widget's order).
 pub(crate) const ALIGN: [&str; 9] = ["topLeft", "top", "topRight", "left", "center", "right", "bottomLeft", "bottom", "bottomRight"];
 /// The centre, for a name `ALIGN` does not list.
 const CENTRE: usize = 4;
-/// Bounds stretches the art into the old bounds: with it there is nothing to align or clip.
-const FREE: [&str; 4] = ["transforms", "fileDimensions", "fit", "fill"];
+/// A hidden field holding `bounds`, which `preserve` is compared with: Bounds stretches the art into
+/// the old bounds, so with it there is nothing to align or clip. A Preserve the images don't share
+/// (blank) leaves Alignment and Clip to be chosen.
+const BOUNDS: &str = "__bounds";
+/// The fields a choice sets on every image ([`DialogFields::set_mixed`] marks those they don't share).
+const CHOSEN: [&str; 3] = ["preserve", "align", "clip"];
 
 fn params() -> Vec<Param> {
     let options = PRESERVE.iter().map(|(value, label)| ((*value).to_owned(), Label::from(tl!(label).to_owned()))).collect();
     vec![
         Param::new("preserve", tl!("Preserve:"), ParamKind::choice(options, Some("transforms".into()))),
-        exact_reference_param("align", tl!("Alignment:")).enabled_when_in("preserve", FREE),
-        Param::new("clip", tl!("Clip to Bounding Box"), ParamKind::bool(false)).enabled_when_in("preserve", FREE),
+        exact_reference_param("align", tl!("Alignment:")).enabled_when_differs("preserve", BOUNDS),
+        Param::new("clip", tl!("Clip to Bounding Box"), ParamKind::bool(false)).enabled_when_differs("preserve", BOUNDS),
     ]
 }
 
@@ -57,12 +67,16 @@ pub fn open(app: &mut VectorcraftApp, p: &Value) -> Result<Value, String> {
         ("align", FieldValue::Int(align as i64)),
         ("clip", FieldValue::Bool(placement["clip"].as_bool().unwrap_or(false))),
     ]);
+    for k in r["mixed"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        fields.set_mixed(k);
+    }
+    fields.set(BOUNDS, FieldValue::Text("bounds".into()));
     fields.set(OPENING, FieldValue::Json(json!({"uid": source.0, "reverts": source.1, "historyRestores": source.2, "ids": ids})));
     let ctx = app.ui_ctx.clone().ok_or("no window")?;
     let dialog = HostedParamDialog::new(&ctx, KEY, fields, |fields| {
         ParamDialog::new(KEY, tl!("Placement Options"), params())
             .values(Bind::bound(fields))
-            .footer_note(tl!("Applies when the linked file is relinked or updated."))
+            .footer_note(tl!("Applies to linked files now, and when they are relinked or updated."))
     })
     .held_ok();
     crate::dialogs::host::open_held(app, dialog, |app, result: &ParamResult| {
@@ -79,12 +93,20 @@ pub fn open(app: &mut VectorcraftApp, p: &Value) -> Result<Value, String> {
         }
         let align = f.int("align").and_then(|i| usize::try_from(i).ok()).and_then(|i| ALIGN.get(i).copied());
         // Bounds has nothing to align: with it, OK leaves out an alignment that is not an index.
-        if align.is_none() && f.text("preserve").is_none_or(|preserve| FREE.contains(&preserve)) {
+        if !f.is_mixed("align") && align.is_none() && f.text("preserve") != Some("bounds") {
             return Err(tl!("Pick an alignment point.").to_owned());
         }
-        let mut params = json!({ "ids": opening["ids"], "preserve": f.text("preserve"), "clip": f.bool("clip").unwrap_or(false) });
-        if let Some(align) = align {
-            params["align"] = json!(align);
+        // The fields the answer holds: a mixed one left blank is left as each image has it.
+        let mut params = json!({ "ids": opening["ids"] });
+        for k in CHOSEN {
+            let value = match k {
+                "align" => align.map(|point| json!(point)),
+                "clip" => f.bool(k).map(Value::Bool),
+                _ => f.text(k).map(|v| json!(v)),
+            };
+            if let Some(v) = value {
+                params[k] = v;
+            }
         }
         app.run(CMD, params).map(|_| ())
     })

@@ -143,6 +143,10 @@ pub struct NodeExtras {
     /// path's effects draw (a path keeps it in its kind). Read and set with
     /// [`Node::is_clipping_path`] and [`Node::set_clipping_path`]. Files don't write it.
     pub clipping: bool,
+    /// Links › Placement Options › Clip to Bounding Box made this clip group: it holds just an
+    /// image or placed document, clipped to the bounds the options place it in (a clip group the
+    /// user made never has it).
+    pub placement_clip: bool,
 }
 
 /// No extras: what [`Node::extras`] gives for a node without any.
@@ -189,6 +193,7 @@ pub(super) static NO_EXTRAS: NodeExtras = NodeExtras {
     embedded_profile: false,
     generated: None,
     clipping: false,
+    placement_clip: false,
 };
 
 /// A node's [`NodeExtras`], if it has any ([`Node::extras`]). Extras that are all unset equal

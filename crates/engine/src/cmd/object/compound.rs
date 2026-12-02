@@ -291,6 +291,10 @@ fn as_clipping_group(g: &mut Node) -> Result<()> {
 pub(in super::super) fn release_clip(d: &mut Document, id: NodeId) {
     let Some(n) = d.node_mut(id).filter(|n| n.clips()) else { return };
     n.set_clips(false);
+    // A clip group Clip to Bounding Box made is the user's once released (and clipping again).
+    if n.extras().placement_clip {
+        n.extras_mut().placement_clip = false;
+    }
     let children = n.children_mut().into_iter().flatten();
     for child in children.filter(|child| child.is_clipping_path() || child.extras().clip_intersect) {
         let child = Arc::make_mut(child);

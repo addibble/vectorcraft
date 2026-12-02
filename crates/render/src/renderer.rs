@@ -1,6 +1,6 @@
 use super::blobs::{
-    blob_key, blob_key_with, blob_pixmap, blob_pixmap_with, image_mip, lookup, mask_value, mip_level, plain_image, shape_masked_image,
-    white_shape_mask,
+    adjusted_pixmap, blob_key, blob_key_with, blob_pixmap, blob_pixmap_with, image_mip, lookup, mask_value, mip_level, plain_image,
+    shape_masked_image, white_shape_mask,
 };
 use super::clock::now;
 use super::frame::{
@@ -26,6 +26,7 @@ pub(crate) use paint::{CONTROL_BOXES_MEASURED, SLICES_MADE, STROKES_OUTLINED, an
 
 mod images;
 pub(crate) use images::image_tint;
+pub(crate) use images::source_blob;
 mod nodes;
 mod paint;
 mod text;

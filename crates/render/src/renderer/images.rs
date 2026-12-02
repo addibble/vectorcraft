@@ -1,11 +1,40 @@
 use super::{
-    Affine, Arc, BezPath, Document, FillRule, Frame, HashMap, Ink, Node, NodeKind, Pixmap, Rect, RenderContext, Renderer, Shape, blob_key,
+    Affine, Arc, BezPath, Document, FillRule, Frame, Ink, Node, NodeKind, Pixmap, Rect, RenderContext, Renderer, Shape, adjusted_pixmap, blob_key,
     blob_key_with, blob_pixmap_with, fill_rule, image_mip, ink, lookup, mip_level, peniko, proof, vello_cpu,
 };
 use craft_geom::Point;
+use std::borrow::Cow;
 use vello_cpu::peniko::{BlendMode, Compose, Mix};
 
-use crate::images;
+use crate::{images, link_pixels};
+
+/// The pixels image `key` (or `own`, the pixels it holds itself) is drawn from: a linked image
+/// showing its preview takes the pixels a host supplied for its file ([`link_pixels`]) in the
+/// preview's place when there are any finer than it, and with `supplied` false the preview. `touch`
+/// marks supplied pixels drawn.
+pub(crate) fn source_blob<'a>(
+    doc: &'a Document,
+    key: &str,
+    own: Option<&'a vectorcraft_doc::ImageBlob>,
+    supplied: bool,
+    touch: bool,
+) -> Option<Cow<'a, vectorcraft_doc::ImageBlob>> {
+    let blob = own.or_else(|| doc.images.get(key))?;
+    if supplied
+        && blob.is_proxy()
+        && let Some(pixels) = if touch { link_pixels::get(key) } else { link_pixels::peek(key) }
+        && pixels.size.0.max(pixels.size.1) > preview_side(blob)
+    {
+        return Some(Cow::Owned(pixels.blob.clone()));
+    }
+    Some(Cow::Borrowed(blob))
+}
+
+/// The longer side of a linked image's preview, in pixels: its decoded size, else the most a
+/// preview has.
+fn preview_side(blob: &vectorcraft_doc::ImageBlob) -> u32 {
+    images::blob_id(blob).size.map_or(vectorcraft_doc::links::PROXY_SIZE, |(w, h)| u32::from(w.max(h)))
+}
 
 /// The color image node `n` of `doc` is colorized with ([`vectorcraft_doc::NodeExtras::colorize`]),
 /// if it is and its pixels take it ([`vectorcraft_doc::ImageBlob::takes_colorize`]), as `ink`
@@ -166,6 +195,9 @@ impl Renderer {
         // With `kept_images_only`, an image still to be decoded: it draws as a light box, not as
         // an undecoded image.
         let mut pending = false;
+        if !outline {
+            self.note_linked(f, im, unit);
+        }
         let shown = if let Some(pm) = stacked {
             Some(pm)
         } else if outline && !self.shows_outline_images(f) {
@@ -213,7 +245,8 @@ impl Renderer {
                 let source = (pm.width(), pm.height());
                 let (key, pm) = if mips { image_mip(key, pm, unit) } else { (key, pm) };
                 let level = ImageLevel::new(source, key.mip);
-                let blob = f.doc.image_blob(im);
+                let source_blob = source_blob(f.doc, &im.key, im.pixels.as_deref(), true, false);
+                let blob = source_blob.as_deref();
                 // Zoomed in on it, only the tiles in view.
                 if let Some(window) = in_view(f, im, &key, level, outline, tint.clone()) {
                     return Some(window_pixmap(f, &key, &pm, window, outline, tint.clone(), blob));
@@ -413,7 +446,7 @@ impl Renderer {
             let embedded = n.extras().embedded_profile;
             let mut key = match keys.as_ref().and_then(|k| k.own.get(i)) {
                 Some((k, _)) => Some(k.clone()),
-                None => self.image_key(f.doc, &shown.key, shown.pixels.as_deref(), embedded, false).map(|(k, _)| k),
+                None => self.image_key(f.doc, &shown.key, shown.pixels.as_deref(), embedded, false, true).map(|(k, _)| k),
             };
             if let Some(k) = &mut key {
                 k.tint = n.colorize_opaque().then_some(images::Tint::OPAQUE);
@@ -479,7 +512,7 @@ impl Renderer {
         {
             self.stack_member_keys += 1;
         }
-        self.image_key(doc, &shown.key, shown.pixels.as_deref(), n.extras().embedded_profile, false)
+        self.image_key(doc, &shown.key, shown.pixels.as_deref(), n.extras().embedded_profile, false, true)
     }
 
     /// Spend `work` (pixels read) of the frame's budget for making stacks' pixels
@@ -491,6 +524,32 @@ impl Renderer {
         }
         self.stack_work = self.stack_work.saturating_add(work);
         true
+    }
+
+    /// Note linked image `im` as wanting its file's pixels ([`link_pixels::note_drawn`]) when it
+    /// shows its preview drawn magnified past the preview's pixels; `unit` maps the image's unit
+    /// square to the device. Adjusted art's image is its source image's, however deep.
+    fn note_linked(&self, f: &Frame, im: &vectorcraft_doc::ImageObject, unit: Affine) {
+        if im.link.is_none() {
+            return;
+        }
+        let (mut key, mut own) = (im.key.as_str(), im.pixels.as_deref());
+        // Adjusted art's images name their sources; a cycle is no image's.
+        for _ in 0..64 {
+            if let Some(blob) = own.or_else(|| f.doc.images.get(key)) {
+                if blob.is_proxy() {
+                    // Device pixels along the image's longer stretch, against the preview's longer side.
+                    let [a, b, c, d, _, _] = unit.as_coeffs();
+                    let device = a.hypot(b).max(c.hypot(d));
+                    if device.is_finite() && device > f64::from(preview_side(blob)) {
+                        link_pixels::note_drawn(key);
+                    }
+                }
+                return;
+            }
+            let Some((src, ..)) = self.adjusts.get(key) else { return };
+            (key, own) = (src.as_str(), None);
+        }
     }
 
     /// Name image `key` recoloured by `map` (its hash `hash`) as `derived` (the key the adjusted
@@ -522,30 +581,12 @@ impl Renderer {
         grey: bool,
         touch: bool,
     ) -> Option<(images::ImageKey, Arc<Pixmap>)> {
-        let (key, colour) = match own.or_else(|| doc.images.get(key)) {
-            Some(blob) => blob_pixmap_with(blob, embedded, touch, self.threads)?,
+        let (key, colour) = match source_blob(doc, key, own, true, touch) {
+            Some(blob) => blob_pixmap_with(&blob, embedded, touch, self.threads)?,
             None => {
                 let (src, hash, map) = self.adjusts.get(key)?.clone();
                 let (src_key, src) = self.image_pixmap(doc, &src, None, embedded, false, touch)?;
-                let key = images::ImageKey { adjust: Some(hash), ..src_key };
-                match lookup(&key, touch) {
-                    Some(pm) => (key, pm),
-                    None => {
-                        let mut pm = (*src).clone();
-                        let mut memo: HashMap<[u8; 4], [u8; 3]> = HashMap::new();
-                        for px in pm.data_mut().iter_mut().filter(|p| p.a > 0) {
-                            let a = px.a as u32;
-                            let [r, g, b] = *memo.entry([px.r, px.g, px.b, px.a]).or_insert_with(|| {
-                                // Premultiplied to straight, adjusted, then premultiplied again.
-                                let straight = [px.r, px.g, px.b].map(|v| ((v as u32 * 255 + a / 2) / a).min(255) as u8);
-                                map.apply_rgb8(straight).map(|v| ((v as u32 * a + 127) / 255) as u8)
-                            });
-                            (px.r, px.g, px.b) = (r, g, b);
-                        }
-                        let pm = images::store().insert(key.clone(), Arc::new(pm));
-                        (key, pm)
-                    }
-                }
+                adjusted_pixmap(src_key, &src, hash, &map, touch)
             }
         };
         if !grey {
@@ -574,15 +615,16 @@ impl Renderer {
         own: Option<&vectorcraft_doc::ImageBlob>,
         embedded: bool,
         grey: bool,
+        supplied: bool,
     ) -> Option<(images::ImageKey, (u16, u16))> {
-        let (key, size) = match own.or_else(|| doc.images.get(key)) {
+        let (key, size) = match source_blob(doc, key, own, supplied, false) {
             Some(blob) => {
-                let (key, _, size) = blob_key_with(blob, embedded);
+                let (key, _, size) = blob_key_with(&blob, embedded);
                 (key, size?)
             }
             None => {
                 let (src, hash, _) = self.adjusts.get(key)?;
-                let (src_key, size) = self.image_key(doc, src, None, embedded, false)?;
+                let (src_key, size) = self.image_key(doc, src, None, embedded, false, supplied)?;
                 (images::ImageKey { adjust: Some(*hash), ..src_key }, size)
             }
         };
@@ -602,7 +644,7 @@ impl Renderer {
         tint: Option<images::Tint>,
         m: Affine,
     ) -> Option<Shown> {
-        let (key, (w, h)) = self.image_key(f.doc, &im.key, im.pixels.as_deref(), embedded, grey)?;
+        let (key, (w, h)) = self.image_key(f.doc, &im.key, im.pixels.as_deref(), embedded, grey, true)?;
         let key = shown_key(f, key, grey, tint);
         let level = mip_level(m, w, h);
         if level == 0 {
@@ -625,19 +667,22 @@ impl Renderer {
         tint: Option<images::Tint>,
         m: Affine,
     ) -> Option<Shown> {
-        let (key, (w, h)) = self.image_key(f.doc, &im.key, im.pixels.as_deref(), embedded, grey)?;
-        let key = shown_key(f, key, grey, tint);
-        let level = mip_level(m, w, h);
-        let at = |l: u8| kept_level(f, im, &key, (w, h), l, false);
-        (0..=level).rev().find_map(at).or_else(|| (level + 1..=16).find_map(at))
+        // Fall back to the preview while the finer pixels are still being decoded.
+        [true, false].into_iter().find_map(|supplied| {
+            let (key, (w, h)) = self.image_key(f.doc, &im.key, im.pixels.as_deref(), embedded, grey, supplied)?;
+            let key = shown_key(f, key, grey, tint.clone());
+            let level = mip_level(m, w, h);
+            let at = |l: u8| kept_level(f, im, &key, (w, h), l, false);
+            (0..=level).rev().find_map(at).or_else(|| (level + 1..=16).find_map(at))
+        })
     }
 
     /// Whether the shared store notes image `key` (or `own`), or the image an adjusted image is
     /// made from, as one whose pixels can't be decoded. Nothing is decoded.
     fn noted_undecodable(&self, doc: &Document, key: &str, own: Option<&vectorcraft_doc::ImageBlob>) -> bool {
-        match own.or_else(|| doc.images.get(key)) {
+        match source_blob(doc, key, own, true, false) {
             Some(blob) => {
-                let content = blob_key(blob).0.content;
+                let content = blob_key(&blob).0.content;
                 images::store().is_undecodable(&content)
             }
             None => self.adjusts.get(key).is_some_and(|(src, ..)| self.noted_undecodable(doc, src, None)),
@@ -883,7 +928,8 @@ type DecodedTint = (images::ImageKey, Arc<Pixmap>);
 /// A large opaque image must convert source samples while the decoder still has them.
 /// `None` leaves ordinary decoding in charge; an inner failure is never retried as grayscale.
 fn reduced_opaque(doc: &Document, im: &vectorcraft_doc::ImageObject, embedded: bool, tint: &images::Tint) -> Option<Option<DecodedTint>> {
-    let blob = doc.image_blob(im)?;
+    let source = source_blob(doc, &im.key, im.pixels.as_deref(), true, false)?;
+    let blob = source.as_ref();
     if tint.paper.is_none() || crate::paint::reduced_size(&blob.bytes).is_none() {
         return None;
     }

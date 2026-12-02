@@ -1192,6 +1192,9 @@ pub fn export_pdf_with_report(
     doc: &Document,
     opts: &vectorcraft_pdf::PdfOptions,
 ) -> std::result::Result<vectorcraft_pdf::ExportReport, vectorcraft_pdf::PdfError> {
+    // Linked images a host supplied the pixels of (link sources) export them, not their previews.
+    let sourced = crate::link_sources::for_output(doc);
+    let doc = sourced.as_ref();
     let mut report = FlattenReport::new(Which::All, doc);
     // The PDF writer decodes these temporary PNGs before compressing the PDF image streams.
     report.png_compression = PngCompression::Fast;

@@ -81,6 +81,10 @@ impl Default for Options {
     }
 }
 
+/// (document uid, revision, link sources' generation, show, sort, Show DCS Transparency
+/// Interactions): a link a host now supplies, or whose source failed, shows so at once.
+type CacheKey = (u64, u64, u64, &'static str, Option<&'static str>, bool);
+
 /// The rows outside the layer tree picked in the panel, with the canvas selection
 /// ([`canvas_selection`]) they were picked with.
 type NestedPicks = Option<((u64, Vec<u64>), Vec<u64>)>;
@@ -103,8 +107,8 @@ pub(crate) struct LinksModel {
 /// `links.list` and the first selected image's `links.info`, with what they were fetched for.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Cache {
-    /// (document uid, revision, show, sort, Show DCS Transparency Interactions).
-    key: Option<(u64, u64, &'static str, Option<&'static str>, bool)>,
+    /// What the rows were fetched for ([`CacheKey`]).
+    key: Option<CacheKey>,
     at: f64,
     list: Value,
     info: Option<(u64, Value)>,
@@ -168,7 +172,7 @@ pub(crate) fn show_selected_image(app: &mut VectorcraftApp, _ctx: &egui::Context
 fn cached(app: &mut VectorcraftApp, ctx: &egui::Context) -> Option<Arc<Cache>> {
     let o = app.ui.links.options.clone();
     let st = app.session.active()?;
-    let key = Some((st.uid, st.revision, o.show, o.sort, o.dcs));
+    let key = Some((st.uid, st.revision, vectorcraft_engine::link_sources::generation(), o.show, o.sort, o.dcs));
     let first = selected_links(app).first().copied();
     let now = ctx.input(|i| i.time);
     let mut c = Arc::clone(&app.ui.links.cache);
