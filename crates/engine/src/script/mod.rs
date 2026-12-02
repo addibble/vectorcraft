@@ -619,8 +619,7 @@ impl World {
     fn working(s: &Session) -> Self {
         let mut docs = s.docs.clone();
         for st in &mut docs {
-            st.history.undo.clear();
-            st.history.redo.clear();
+            st.history.empty_for_script();
         }
         Self {
             docs,

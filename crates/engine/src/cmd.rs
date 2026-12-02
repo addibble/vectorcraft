@@ -29,7 +29,7 @@ mod docinfo;
 mod docmenu;
 pub(crate) mod docsetup;
 mod draw2;
-mod edit;
+pub(crate) mod edit;
 mod effectcmd;
 pub mod expand;
 pub(crate) mod fileinfo;

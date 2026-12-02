@@ -221,13 +221,12 @@ pub(crate) fn run_raw(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
 
 /// Merge the undo entries pushed since the history had `from` entries into one labelled step.
 pub(crate) fn squash(s: &mut Session, from: usize, label: &str) {
-    if let Some(st) = s.active_mut() {
-        let h = &mut st.history.undo;
-        if h.len() > from {
-            h.truncate(from + 1);
-            h[from].label = label.to_string();
-            st.history.recost_last(&st.doc);
-        }
+    if let Some(st) = s.active_mut()
+        && st.history.undo.len() > from
+    {
+        st.history.truncate_undo(from + 1);
+        st.history.undo[from].label = label.to_string();
+        st.history.recost_last(&st.doc);
     }
 }
 

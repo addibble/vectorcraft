@@ -240,7 +240,9 @@ impl Session {
         // be recorded twice and replay differently).
         if self.depth == 0 {
             self.journal_note.clear();
+            self.journal_drop.clear();
             self.note_depth = 1;
+            self.journal_owned = true;
             self.journal_query = false;
             self.defaults_only_ran = None;
             self.batch_stash = None;
@@ -367,6 +369,21 @@ impl Session {
         }
     }
 
+    /// Whether the running command's journal entry is its own (the top-level command, or a step of
+    /// a top-level command.batch, which journals its steps as they note them): not a step of an
+    /// action, which is journaled as the action, its params whole.
+    pub(crate) fn journals_own_params(&self) -> bool {
+        self.journal_owned && self.depth == self.note_depth
+    }
+
+    /// Leave `key` out of the running top-level command's journal entry (or its step's in a batch):
+    /// a parameter the entry records otherwise (document.patch's pictures, by their keys).
+    pub(crate) fn journal_without(&mut self, key: &'static str) {
+        if self.depth == self.note_depth {
+            self.journal_drop.push(key);
+        }
+    }
+
     /// Journal the running query command when it is the top-level command: it changed the
     /// selection (`document.find {select: true}`), so an action recorded around it repeats that.
     pub(crate) fn journal_query(&mut self) {
@@ -379,11 +396,14 @@ impl Session {
     /// → the step's result and its params with what it noted ([`Session::note_journal`]), for the
     /// step in the running command's journal entry.
     pub(crate) fn execute_step(&mut self, id: &str, params: &Value) -> Result<(Value, Value)> {
-        let outer = (std::mem::take(&mut self.journal_note), self.note_depth);
+        let outer = (std::mem::take(&mut self.journal_note), std::mem::take(&mut self.journal_drop), self.note_depth, self.journal_owned);
+        // A batch whose own journal entry is not its steps' (one an action runs, journaled as the
+        // action) gives its steps none either ([`Session::journals_own_params`]).
+        self.journal_owned &= self.depth == self.note_depth;
         self.note_depth = self.depth + 1;
         let r = self.execute(id, params);
         let noted = self.noted(params);
-        (self.journal_note, self.note_depth) = outer;
+        (self.journal_note, self.journal_drop, self.note_depth, self.journal_owned) = outer;
         Ok((r?, noted))
     }
 
@@ -487,14 +507,16 @@ impl Session {
     /// `params` with the noted values added (see [`Session::note_journal`]).
     pub(super) fn noted(&mut self, params: &Value) -> Value {
         let mut note = std::mem::take(&mut self.journal_note);
+        let drop = std::mem::take(&mut self.journal_drop);
         match params {
             // The params' own values win, except a null: it reads as a key left out, so the
             // noted value is the one the command resolved. A noted `defaultsOnly` wins too: the
             // Live Paint Bucket kept the command to the defaults although the params gave `false`.
             // An object noted for an object the params give (`effect.apply`'s `params`) is merged
-            // by the same rule, so the keys the command filled in stay.
-            Value::Object(m) if !note.is_empty() => {
-                for (k, v) in m {
+            // by the same rule, so the keys the command filled in stay. A key left out of the entry
+            // ([`Self::journal_without`]) is never copied.
+            Value::Object(m) if !note.is_empty() || !drop.is_empty() => {
+                for (k, v) in m.iter().filter(|(k, _)| !drop.contains(&k.as_str())) {
                     if let (Some(Value::Object(resolved)), Value::Object(given)) = (note.get_mut(k), v) {
                         for (gk, gv) in given {
                             if !gv.is_null() || !resolved.contains_key(gk) {
@@ -538,6 +560,8 @@ impl Session {
             Err(msg) => {
                 self.depth = 0;
                 self.journal_note.clear();
+                self.journal_drop.clear();
+                self.journal_owned = true;
                 for (uid, doc, selection, interaction, history) in snapshot {
                     // A document the command closed stays closed.
                     let Some(st) = self.docs.iter_mut().find(|d| d.uid == uid) else { continue };

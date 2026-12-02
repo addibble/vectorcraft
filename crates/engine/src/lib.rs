@@ -314,9 +314,15 @@ pub struct Session {
     /// Parameters the running top-level command resolved from the preferences or the clock, added
     /// to its journal entry so a replay does the same ([`Session::note_journal`]).
     journal_note: serde_json::Map<String, Value>,
+    /// Parameters the running top-level command leaves out of its journal entry
+    /// ([`Session::journal_without`]): what the document now holds, too large to journal.
+    journal_drop: Vec<&'static str>,
     /// The depth of the command whose values [`Session::note_journal`] keeps: 1 (the top-level
     /// command), or a step's while a batch runs it ([`Session::execute_step`]).
     note_depth: u32,
+    /// Whether the batch steps running now are journaled as their batch notes them: false inside
+    /// a batch whose own entry is not its steps' (one an action runs) ([`Session::journals_own_params`]).
+    journal_owned: bool,
     /// The running top-level query command changed the selection and is journaled like any other
     /// command ([`Session::journal_query`]).
     journal_query: bool,

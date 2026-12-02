@@ -3198,6 +3198,118 @@ fn a_transform_panel_edit_while_typing_keeps_the_typing_and_the_transform() {
     assert_eq!(labels[n - 2], "Typing", "{labels:?}");
 }
 
+/// A `document.patch` during a drag ends the drag first, as `command.batch` does: the drag is its
+/// own undo step and the patch the next, made from the moved art.
+#[test]
+fn a_document_patch_during_a_drag_ends_it_first() {
+    let mut s = session();
+    let id = text(&mut s, "Hello");
+    let steps = undo_labels(&s).len();
+    s.begin_interaction("Move").unwrap();
+    s.preview("object.move", &json!({"ids": [id.0], "dx": 10, "dy": 0})).unwrap();
+    let moved = s.doc().unwrap().doc.bounds_of(&[id], false).unwrap();
+    s.execute("document.patch", &json!({"patch": [{"op": "replace", "path": "/artboards/0/name", "value": "x"}]})).unwrap();
+    assert!(!s.in_interaction());
+    assert_eq!(undo_labels(&s)[steps..], ["Move", "Patch"]);
+    assert_eq!(s.doc().unwrap().doc.bounds_of(&[id], false).unwrap(), moved);
+    assert_eq!(s.doc().unwrap().doc.artboards[0].name, "x");
+}
+
+/// A `document.patch` refused during a drag still ends it, as a failed `command.batch` does: the
+/// drag stays its own undo step, and the document is otherwise as it was.
+#[test]
+fn a_refused_document_patch_keeps_the_drag_it_ended_as_its_step() {
+    let mut s = session();
+    let id = text(&mut s, "Hello");
+    let steps = undo_labels(&s).len();
+    s.begin_interaction("Move").unwrap();
+    s.preview("object.move", &json!({"ids": [id.0], "dx": 10, "dy": 0})).unwrap();
+    let moved = s.doc().unwrap().doc.clone();
+    let refused = json!({"patch": [{"op": "test", "path": "/artboards/0/name", "value": "nope"}]});
+    assert!(s.execute("document.patch", &refused).is_err());
+    assert!(!s.in_interaction());
+    assert_eq!(undo_labels(&s)[steps..], ["Move"]);
+    assert_eq!(*s.doc().unwrap().doc, *moved);
+}
+
+/// A `document.patch` that can never be taken, whatever the document (pictures not base64, too
+/// many of them, `imageKeys` given with them or not a list of keys), is refused before it ends a
+/// drag in progress: the drag goes on, and no step is made.
+#[test]
+fn a_document_patch_refused_on_its_params_alone_leaves_the_drag_in_progress() {
+    let mut s = session();
+    let id = text(&mut s, "Hello");
+    let steps = undo_labels(&s).len();
+    s.begin_interaction("Move").unwrap();
+    s.preview("object.move", &json!({"ids": [id.0], "dx": 10, "dy": 0})).unwrap();
+    let rename = json!([{"op": "replace", "path": "/artboards/0/name", "value": "x"}]);
+    let too_many = vec![json!(""); crate::cmd::edit::MAX_PATCH_IMAGES + 1];
+    let ops = vec![json!({"op": "test", "path": "/version", "value": 0}); crate::patch::MAX_OPS + 1];
+    for p in [
+        json!({"patch": [{"op": "frobnicate", "path": "/artboards/0/name", "value": "x"}]}),
+        json!({"patch": [{"op": "remove", "path": "artboards/0/name"}]}),
+        json!({"patch": ops}),
+        json!({"patch": rename, "images": ["!!!"]}),
+        json!({"patch": rename, "images": too_many}),
+        json!({"patch": rename, "images": [], "imageKeys": ["img0000000000000000"]}),
+        json!({"patch": rename, "imageKeys": "img0000000000000000"}),
+    ] {
+        assert!(s.execute("document.patch", &p).is_err(), "{p}");
+        assert!(s.in_interaction(), "{p}: the drag goes on");
+        assert_eq!(undo_labels(&s).len(), steps, "{p}: no step");
+    }
+}
+
+/// `document.patch` and `command.batch` answer `historyStep`, `document.inspect`'s after them,
+/// and `madeStep`: whether they made an undo step of their own, not counting the one a drag in
+/// progress becomes when they end it first.
+#[test]
+fn document_patch_and_command_batch_say_whether_they_made_a_step() {
+    let mut s = session();
+    let id = text(&mut s, "Hello");
+    let inspected = |s: &mut Session| s.execute("document.inspect", &json!({"limit": 0})).unwrap()["historyStep"].as_u64().unwrap();
+    let rename = |name: &str| json!({"patch": [{"op": "replace", "path": "/artboards/0/name", "value": name}]});
+    let step = inspected(&mut s);
+    let r = s.execute("document.patch", &rename("a")).unwrap();
+    assert_eq!((r["madeStep"].as_bool(), r["historyStep"].as_u64()), (Some(true), Some(step + 1)), "{r}");
+    assert_eq!(inspected(&mut s), step + 1);
+    // A batch whose steps change nothing makes none.
+    let r = s.execute("command.batch", &json!({"commands": [{"command": "object.move", "params": {"ids": [id.0], "dx": 0, "dy": 0}}]})).unwrap();
+    assert_eq!((r["madeStep"].as_bool(), r["historyStep"].as_u64()), (Some(false), Some(step + 1)), "{r}");
+    let r = s.execute("command.batch", &json!({"commands": [{"command": "document.patch", "params": rename("b")}]})).unwrap();
+    assert_eq!((r["madeStep"].as_bool(), r["historyStep"].as_u64()), (Some(true), Some(step + 2)), "{r}");
+    assert_eq!(r["results"][0]["madeStep"], json!(false), "a batch's step makes none of its own: {r}");
+    // A patch that changes nothing makes a step all the same, alone or as a batch's step; inside an
+    // open undo group it joins the group's step (review round 15).
+    let unchanged = json!({"patch": [{"op": "test", "path": "/artboards/0/name", "value": "b"}]});
+    let step = inspected(&mut s);
+    let r = s.execute("document.patch", &unchanged).unwrap();
+    assert_eq!((r["madeStep"].as_bool(), r["historyStep"].as_u64()), (Some(true), Some(step + 1)), "{r}");
+    let r = s.execute("command.batch", &json!({"commands": [{"command": "document.patch", "params": unchanged}]})).unwrap();
+    assert_eq!((r["madeStep"].as_bool(), r["historyStep"].as_u64()), (Some(true), Some(step + 2)), "{r}");
+    s.execute("edit.undoGroup.begin", &json!({"label": "Both"})).unwrap();
+    s.execute("object.move", &json!({"ids": [id.0], "dx": 1, "dy": 0})).unwrap();
+    let r = s.execute("document.patch", &rename("b2")).unwrap();
+    s.execute("edit.undoGroup.end", &json!({})).unwrap();
+    assert_eq!((r["madeStep"].as_bool(), r["historyStep"].as_u64()), (Some(false), Some(step + 3)), "{r}");
+    s.execute("document.patch", &rename("b")).unwrap();
+    // A patch or a batch that ends a drag: the drag's step is its own, theirs counted apart (a
+    // patch taken makes one, even one that changes nothing; a batch whose steps change nothing,
+    // none).
+    let still = json!({"commands": [{"command": "object.move", "params": {"ids": [id.0], "dx": 0, "dy": 0}}]});
+    let tested = json!({"patch": [{"op": "test", "path": "/artboards/0/name", "value": "b"}]});
+    for (command, params, made) in [("command.batch", still, false), ("document.patch", tested, true), ("document.patch", rename("c"), true)] {
+        let step = inspected(&mut s);
+        s.begin_interaction("Move").unwrap();
+        s.preview("object.move", &json!({"ids": [id.0], "dx": 10, "dy": 0})).unwrap();
+        let r = s.execute(command, &params).unwrap();
+        assert!(!s.in_interaction());
+        let now = step + 1 + u64::from(made);
+        assert_eq!((r["madeStep"].as_bool(), r["historyStep"].as_u64()), (Some(made), Some(now)), "{command} {params}: {r}");
+        assert_eq!(inspected(&mut s), now, "{command} {params}");
+    }
+}
+
 /// #1881: a dialog previewing a transformation while the type is being typed (Object › Transform
 /// with Preview) starts from the typed text, and keeps it when it commits.
 #[test]

@@ -537,6 +537,54 @@ fn commands_that_do_not_wait_for_a_tool_edit_change_no_document() {
     assert!(failures.is_empty(), "{} commands change a document without waiting for a tool edit:\n{}", failures.len(), failures.join("\n"));
 }
 
+/// `document.patch` params that add an image showing the picture file `bytes` at `w`×`h` pixels
+/// (its key, the hash of the bytes as such a file is kept) and give that file, so a patch the
+/// document takes reads it.
+fn patch_showing(bytes: &[u8], w: u32, h: u32) -> Value {
+    let key = vectorcraft_doc::links::hash_bytes(bytes);
+    let image = json!({"kind": {"type": "image", "key": key, "width": w, "height": h, "xf": [1, 0, 0, 1, 0, 0]}});
+    json!({"patch": [{"op": "add", "path": "/layers/0/kind/children/-", "value": image}], "images": [vectorcraft_format::base64_encode(bytes)]})
+}
+
+/// [`patch_showing`]'s patch with a picture whose text is not base64.
+fn patch_not_base64() -> Value {
+    json!({"patch": patch_showing(b"", 4, 4)["patch"], "images": ["!!!"]})
+}
+
+/// The text that is not base64 among `structured_junk`'s pictures is refused for that, in every
+/// fixture: it reaches the decoder, not a reader after it.
+#[test]
+fn document_patch_refuses_a_picture_not_base64() {
+    for fx in Fixture::ALL {
+        let err = fx.session().execute("document.patch", &patch_not_base64()).unwrap_err().to_string();
+        assert!(err.contains("images[0] is not base64"), "{fx:?}: {err}");
+    }
+}
+
+/// A 4×4 PNG cut short in its pixel data.
+fn cut_png() -> Vec<u8> {
+    let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255])));
+    let mut out = std::io::Cursor::new(vec![]);
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    let mut bytes = out.into_inner();
+    let idat = bytes.windows(4).position(|w| w == b"IDAT").unwrap();
+    bytes.truncate(idat + 6);
+    bytes
+}
+
+/// A PNG's signature and header (IHDR) naming a `w`×`h` RGBA picture, with nothing after.
+fn png_header(w: u32, h: u32) -> Vec<u8> {
+    let mut ihdr = b"IHDR".to_vec();
+    ihdr.extend(w.to_be_bytes());
+    ihdr.extend(h.to_be_bytes());
+    ihdr.extend([8, 6, 0, 0, 0]);
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(13u32.to_be_bytes());
+    bytes.extend(&ihdr);
+    bytes.extend(crc32fast::hash(&ihdr).to_be_bytes());
+    bytes
+}
+
 /// Junk inside the obvious structured params: ids arrays, anchors, matrices, colours, stops.
 #[test]
 fn structured_junk() {
@@ -913,6 +961,16 @@ fn structured_junk() {
         ("document.open", json!({"name": "x.svg", "dataBase64": "PHN2Zz4="})),
         ("document.open", json!({"name": "x.pdf", "dataBase64": "JVBERi0xLjQK"})),
         ("document.open", json!({"name": "x.vectorcraft", "dataBase64": "e30="})),
+        // document.patch's pictures, each shown by an image the patch adds at the size its header
+        // names, so its bytes reach the readers: not base64, a PNG cut short in its pixels, a PNG
+        // header naming a picture past every allowance, and keys given with images.
+        ("document.patch", patch_not_base64()),
+        ("document.patch", patch_showing(&cut_png(), 4, 4)),
+        ("document.patch", patch_showing(&png_header(50_000, 50_000), 50_000, 50_000)),
+        (
+            "document.patch",
+            json!({"patch": [{"op": "replace", "path": "/artboards/0/name", "value": "x"}], "images": [], "imageKeys": ["img0000000000000000", 5]}),
+        ),
         ("document.activate", json!({"index": 99})),
         ("document.move", json!({"from": 99, "to": 0})),
         ("document.move", json!({"from": 0, "to": u64::MAX})),

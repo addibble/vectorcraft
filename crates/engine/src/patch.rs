@@ -67,14 +67,21 @@ impl Applied {
     }
 }
 
-/// The patch in `p` (`{patch}`) applied to the document's JSON `value`, operation by operation; an error names the
-/// operation that failed and why, and nothing is kept.
-pub fn apply(p: &Value, mut value: Value) -> Result<Applied, String> {
-    // The whole patch is checked first, so a malformed operation late in it is refused up front.
+/// The patch in `p` (`{patch}`) checked whatever the document it is applied to: each operation
+/// one RFC 6902 knows, with well-formed pointers, and at most [`MAX_OPS`] of them → how many.
+pub fn check(p: &Value) -> Result<usize, String> {
     let ops = Patch::from_params(p)?.len();
     if ops > MAX_OPS {
         return Err(format!("the patch has {ops} operations; at most {MAX_OPS} are applied at once"));
     }
+    Ok(ops)
+}
+
+/// The patch in `p` (`{patch}`) applied to the document's JSON `value`, operation by operation; an error names the
+/// operation that failed and why, and nothing is kept.
+pub fn apply(p: &Value, mut value: Value) -> Result<Applied, String> {
+    // The whole patch is checked first, so a malformed operation late in it is refused up front.
+    let ops = check(p)?;
     let raw = p.get("patch").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut values = count(&value, usize::MAX);
     if values > MAX_VALUES || nesting(&value) > MAX_NESTING {

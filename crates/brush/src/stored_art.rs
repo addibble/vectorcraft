@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use vectorcraft_doc::{Document, Node, NodeKind};
+use vectorcraft_doc::{Document, Node, NodeId, NodeKind};
 
 use crate::{Brush, BrushKind, DOC_KEY};
 
@@ -105,6 +105,47 @@ impl StoredArt {
             art.mount(doc);
             art.write_entries(doc);
         }
+    }
+
+    /// Sets the art of every brush on `doc` to number it as [`Self::mount`] does (so the ids each
+    /// object gets are unique among all the stored art and the document), then leaves set only the
+    /// art of the brushes whose art (opacity masks included) holds an image showing one of `keys` →
+    /// those brushes, which [`Self::write_back`] writes back, and the ids their art was given that
+    /// it was not stored with.
+    pub fn mount_showing(self, doc: &mut Document, keys: &[String]) -> (Self, Vec<NodeId>) {
+        let shows = |art: &[(Arc<Node>, Value)]| {
+            let mut found = false;
+            for (n, _) in art {
+                vectorcraft_doc::swatches::walk_with_masks(n, &mut |c| found |= matches!(&c.kind, NodeKind::Image(im) if keys.contains(&im.key)));
+            }
+            found
+        };
+        self.mount(doc);
+        let mut mounted = std::mem::take(&mut doc.mounted_art).into_iter();
+        let (mut entries, mut art, mut fresh) = (vec![], vec![], vec![]);
+        for e in self.entries {
+            let now: Vec<(Arc<Node>, Value)> = mounted.by_ref().take(e.art.len()).collect();
+            if !shows(&e.art) {
+                continue;
+            }
+            let mut stored = std::collections::HashSet::new();
+            for (n, _) in &e.art {
+                vectorcraft_doc::swatches::walk_with_masks(n, &mut |c| {
+                    stored.insert(c.id);
+                });
+            }
+            for (n, _) in &now {
+                vectorcraft_doc::swatches::walk_with_masks(n, &mut |c| {
+                    if !stored.contains(&c.id) {
+                        fresh.push(c.id);
+                    }
+                });
+            }
+            art.extend(now);
+            entries.push(e);
+        }
+        doc.mounted_art = art;
+        (Self { entries, read_entries: self.read_entries }, fresh)
     }
 
     /// No stored brush's art holds an image or a placed document.

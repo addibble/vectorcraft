@@ -458,6 +458,31 @@ pub(crate) fn with_brush_art(d: &Document) -> Cow<'_, Document> {
     Cow::Owned(d)
 }
 
+/// The color masks in the art of `d`'s stored brushes that shows a picture of `keys`, and only
+/// there, made again for the pixels they show now (`document.patch` gives a picture its images
+/// show), written back into the library: the other brushes are left as they are. That art is
+/// numbered with every brush's art beside it, so its ids are the document's own → the ids it was
+/// given that it wasn't stored with (none when the art was already set on `d`).
+pub(crate) fn refresh_brush_art_masks(d: &mut Document, keys: &[String]) -> Vec<NodeId> {
+    let mut fresh = vec![];
+    let art = d.mounted_art.is_empty().then(|| {
+        let (art, given) = StoredArt::read(d).mount_showing(d, keys);
+        fresh = given;
+        art
+    });
+    if art.as_ref().is_some_and(StoredArt::is_empty) {
+        return fresh;
+    }
+    // The rest of the art as it is, so the refresh looks at the brushes' art alone.
+    let mut outside = d.clone();
+    outside.mounted_art.clear();
+    super::refresh_color_masks(Some(&outside), d);
+    if let Some(a) = art {
+        a.write_back(d);
+    }
+    fresh
+}
+
 /// `f` run on `d` with the art of its stored brushes set on it as [`with_brush_art`] sets it; the
 /// brushes whose art `f` changed are then written back into the library, the color masks of its
 /// images made for their pixels first. The ids it gives that art are the ones [`with_brush_art`]

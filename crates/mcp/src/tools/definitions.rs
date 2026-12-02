@@ -550,7 +550,7 @@ fn document_tools() -> Vec<Value> {
         root: vectorcraft_engine::schema::ROOT.into(),
         type_examples: ["Artboard", "Node", "Appearance"].map(String::from).to_vec(),
         pointer_example: "/layers/0/kind/children/2/opacity".into(),
-        patch_note: "It is one journal entry, and an object added without an id, or a copy, gets a fresh id (the original keeps its own): the answer's newIds. A key no field has is refused; the pictures (`/images`) are not patchable; test compares numbers by value.".into(),
+        patch_note: format!("It is one journal entry, and an object added without an id, or a copy, gets a fresh id (the original keeps its own): the answer's newIds. A key no field has is refused; the pictures (`/images`) are not patchable as JSON; test compares numbers by value. A picture's bytes are not in the JSON: to change what an image shows, give its picture as run_command document.patch {{patch, images}}, whose request is one line of at most {} MiB (against a running app, its control channel's shorter line limit).", crate::server::MAX_LINE_BYTES >> 20),
     };
     craft_jsonquery::tools::all(&text, vectorcraft_engine::query::MAX_BYTES)
         .into_iter()

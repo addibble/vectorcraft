@@ -1252,6 +1252,454 @@ fn brush_image_id(s: &Session, name: &str) -> u64 {
     found.unwrap()
 }
 
+/// `document.patch {images}` takes a picture the document lacks that only a stored brush's art
+/// shows, found there as Relink finds it, and the Color Mask of that art's image is made again
+/// for the new pixels.
+#[test]
+fn document_patch_takes_a_picture_only_brush_art_shows_and_remakes_its_color_mask() {
+    use vectorcraft_format::base64_encode;
+    let dir = Folder::new("brush-patch");
+    let path = dir.file("logo.png");
+    write(&path, &png(12, 10, RED));
+    let mut s = session();
+    let id = place(&mut s, &path);
+    s.execute("links.embed", &json!({"ids": [id.0]})).unwrap();
+    s.execute("select.set", &json!({"ids": [id.0]})).unwrap();
+    let hide_white = json!({"background": "colors", "colors": "#ffffff", "contiguous": false, "tolerance": 0, "softness": 0});
+    s.execute("addon.image.colorMask", &hide_white).unwrap();
+    s.execute("brush.new", &json!({"type": "scatter", "name": "Masked", "ids": [id.0]})).unwrap();
+    s.execute("edit.clear", &json!({"ids": [id.0]})).unwrap();
+    let old = brush_image(&s, "Masked").key;
+    let blue = png(14, 10, BLUE);
+    let key = crate::cmd::fileio::raster_image(&blue).unwrap().key;
+    assert!(!s.doc().unwrap().doc.images.contains_key(&key), "the document lacks the picture");
+    let q = s.execute("document.query", &json!({"path": format!("$.unknown..[?@.key == '{old}' && @.width]")})).unwrap();
+    let at = q["matches"][0]["pointer"].as_str().unwrap_or_else(|| panic!("{q}")).to_string();
+    let patch = json!([
+        {"op": "replace", "path": format!("{at}/key"), "value": key},
+        {"op": "replace", "path": format!("{at}/width"), "value": 14},
+    ]);
+    let r = s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]})).unwrap();
+    assert_eq!(r["keys"], json!([key.clone()]), "{r}");
+    let masks = |s: &Session| {
+        let doc = &s.doc().unwrap().doc;
+        let brush = vectorcraft_brush::find(doc, "Masked").unwrap();
+        let mut masks = vec![];
+        brush.art()[0].walk(&mut |n| {
+            if let (NodeKind::Image(im), Some(m)) = (&n.kind, Document::color_mask_of(n)) {
+                masks.push((im.key.clone(), m.made_for(im), doc.images.contains_key(&m.key)));
+            }
+        });
+        masks
+    };
+    assert!(s.doc().unwrap().doc.images.contains_key(&key));
+    assert_eq!(masks(&s), [(key.clone(), true, true)], "the mask is made for the new pixels");
+
+    // The journal entry, replayed where the document holds the picture (placed again after an undo),
+    // makes the mask again as the first run did: it records the picture's key in place of its bytes.
+    let (cmd, p) = s.journal.last().unwrap().clone();
+    assert_eq!(p["imageKeys"], json!([key.clone()]), "{p}");
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("file.place", &json!({"name": "blue.png", "dataBase64": base64_encode(&blue), "at": [0, 0]})).unwrap();
+    s.execute(&cmd, &p).unwrap();
+    assert_eq!(masks(&s), [(key, true, true)], "the replay makes the mask for the new pixels too");
+}
+
+/// A patch that gives no picture leaves the stored brushes as it writes them, even pointing an
+/// image of a brush's art at a picture the document already holds: their art isn't read again
+/// (which would give its objects ids the answer doesn't report) nor its masks made again.
+#[test]
+fn document_patch_giving_no_picture_leaves_the_stored_brushes_as_written() {
+    use vectorcraft_format::base64_encode;
+    let dir = Folder::new("brush-patch-held");
+    let path = dir.file("logo.png");
+    write(&path, &png(12, 10, RED));
+    let mut s = session();
+    let id = place(&mut s, &path);
+    s.execute("links.embed", &json!({"ids": [id.0]})).unwrap();
+    s.execute("select.set", &json!({"ids": [id.0]})).unwrap();
+    let hide_white = json!({"background": "colors", "colors": "#ffffff", "contiguous": false, "tolerance": 0, "softness": 0});
+    s.execute("addon.image.colorMask", &hide_white).unwrap();
+    s.execute("brush.new", &json!({"type": "scatter", "name": "Masked", "ids": [id.0]})).unwrap();
+    s.execute("edit.clear", &json!({"ids": [id.0]})).unwrap();
+    let old = brush_image(&s, "Masked").key;
+    let blue = png(14, 10, BLUE);
+    s.execute("file.place", &json!({"name": "blue.png", "dataBase64": base64_encode(&blue), "at": [0, 0]})).unwrap();
+    let key = crate::cmd::fileio::raster_image(&blue).unwrap().key;
+    assert!(s.doc().unwrap().doc.images.contains_key(&key), "the document holds the picture");
+    let q = s.execute("document.query", &json!({"path": format!("$.unknown..[?@.key == '{old}' && @.width]")})).unwrap();
+    let at = q["matches"][0]["pointer"].as_str().unwrap_or_else(|| panic!("{q}")).to_string();
+    let patch = json!([
+        {"op": "replace", "path": format!("{at}/key"), "value": key},
+        {"op": "replace", "path": format!("{at}/width"), "value": 14},
+    ]);
+    let mut written = serde_json::to_value(&s.doc().unwrap().doc.unknown).unwrap();
+    let within = at.strip_prefix("/unknown").unwrap();
+    *written.pointer_mut(&format!("{within}/key")).unwrap() = json!(key);
+    *written.pointer_mut(&format!("{within}/width")).unwrap() = json!(14);
+    s.execute("document.patch", &json!({"patch": patch})).unwrap();
+    assert_eq!(serde_json::to_value(&s.doc().unwrap().doc.unknown).unwrap(), written, "the brushes as the patch wrote them");
+    // A picture given for another brush's art remakes the masks of that brush alone: this one, its
+    // mask made for the pixels it showed before, is left as it is.
+    let green_path = dir.file("green.png");
+    write(&green_path, &png(12, 10, [0, 200, 0]));
+    let other = place(&mut s, &green_path);
+    s.execute("links.embed", &json!({"ids": [other.0]})).unwrap();
+    s.execute("select.set", &json!({"ids": [other.0]})).unwrap();
+    s.execute("addon.image.colorMask", &hide_white).unwrap();
+    s.execute("brush.new", &json!({"type": "scatter", "name": "Other", "ids": [other.0]})).unwrap();
+    s.execute("edit.clear", &json!({"ids": [other.0]})).unwrap();
+    let green_key = brush_image(&s, "Other").key;
+    let masked = vectorcraft_brush::find(&s.doc().unwrap().doc, "Masked").unwrap();
+    let gray = png(16, 10, [90, 90, 90]);
+    let gray_key = crate::cmd::fileio::raster_image(&gray).unwrap().key;
+    let q = s.execute("document.query", &json!({"path": format!("$.unknown..[?@.key == '{green_key}' && @.width]")})).unwrap();
+    let at = q["matches"][0]["pointer"].as_str().unwrap_or_else(|| panic!("{q}")).to_string();
+    let patch = json!([
+        {"op": "replace", "path": format!("{at}/key"), "value": gray_key},
+        {"op": "replace", "path": format!("{at}/width"), "value": 16},
+    ]);
+    s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&gray)]})).unwrap();
+    assert_eq!(vectorcraft_brush::find(&s.doc().unwrap().doc, "Masked").unwrap(), masked, "the other brush as it was");
+    assert_eq!(brush_image(&s, "Other").key, gray_key);
+}
+
+/// A picture given for a stored brush's art numbers that art with every brush's beside it, so its
+/// objects' ids are the document's own; one it renumbers (here the art brush's image, which the
+/// patch gives the id of the layers' copy of it) is answered among the new ids.
+#[test]
+fn document_patch_answers_the_ids_it_gives_a_brush_art() {
+    use vectorcraft_format::base64_encode;
+    let dir = Folder::new("brush-patch-ids");
+    let (mut s, kept) = brush_links(&dir);
+    let path = dir.file("band2.png");
+    let bytes = png(20, 10, [200, 30, 30]);
+    write(&path, &bytes);
+    let key = crate::cmd::fileio::raster_image(&bytes).unwrap().key;
+    let old = brush_image(&s, "Band").key;
+    let q = s.execute("document.query", &json!({"path": format!("$.unknown..[?@.key == '{old}' && @.width]")})).unwrap();
+    let at = q["matches"][0]["pointer"].as_str().unwrap_or_else(|| panic!("{q}")).to_string();
+    let node = at.strip_suffix("/kind").unwrap_or_else(|| panic!("{at}"));
+    let patch = json!([
+        {"op": "replace", "path": format!("{node}/id"), "value": kept.0},
+        {"op": "replace", "path": format!("{at}/key"), "value": key},
+        {"op": "replace", "path": format!("{at}/link"), "value": given_link(&path, &bytes)},
+    ]);
+    let r = s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&bytes)]})).unwrap();
+    let band = brush_image_id(&s, "Band");
+    assert_ne!(band, kept.0, "the brush art's own id");
+    assert!(r["newIds"].as_array().unwrap().contains(&json!(band)), "{r}");
+    assert_eq!(r["freshIds"], json!(r["newIds"].as_array().unwrap().len()));
+}
+
+/// A replayed patch whose picture a linked image shows gives that picture the preview the first
+/// run kept, even where the document holds it from an embedded image (with none).
+#[test]
+fn document_patch_replayed_gives_a_linked_images_picture_its_preview() {
+    use vectorcraft_format::base64_encode;
+    let dir = Folder::new("patch-link-replay");
+    let path = dir.file("red.png");
+    write(&path, &png(4, 4, RED));
+    let mut s = session();
+    let id = place(&mut s, &path);
+    let side = vectorcraft_doc::links::PROXY_SIZE + 44;
+    let blue_path = dir.file("blue.png");
+    let blue = png(side, 10, BLUE);
+    write(&blue_path, &blue);
+    let key = crate::cmd::fileio::raster_image(&blue).unwrap().key;
+    let q = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {}].kind", id.0)})).unwrap();
+    let at = q["matches"][0]["pointer"].as_str().unwrap().to_string();
+    let link = given_link(&blue_path, &blue);
+    let patch = json!([
+        {"op": "replace", "path": format!("{at}/key"), "value": key},
+        {"op": "replace", "path": format!("{at}/width"), "value": side},
+        {"op": "replace", "path": format!("{at}/height"), "value": 10},
+        {"op": "replace", "path": format!("{at}/link"), "value": link},
+    ]);
+    s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]})).unwrap();
+    assert!(s.doc().unwrap().doc.images[&key].proxy.is_some(), "the first run keeps a preview");
+    let (cmd, p) = s.journal.last().unwrap().clone();
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("file.place", &json!({"name": "blue.png", "dataBase64": base64_encode(&blue), "at": [0, 0]})).unwrap();
+    assert!(s.doc().unwrap().doc.images[&key].proxy.is_none(), "an embedded picture has no preview");
+    s.execute(&cmd, &p).unwrap();
+    assert!(s.doc().unwrap().doc.images[&key].proxy.is_some(), "the replay gives it the preview");
+}
+
+/// The link a patch writes for the file `bytes` at `path` it gives: what Relink records, without
+/// the modified times only reading the file gives.
+fn given_link(path: &str, bytes: &[u8]) -> Value {
+    let link = vectorcraft_doc::LinkInfo { modified: None, sidecar: None, ..crate::cmd::links::link_info(path, bytes) };
+    serde_json::to_value(link).unwrap()
+}
+
+/// A linked image showing a picture the patch gives describes that file as Links finds one: its
+/// size is the file's, and it records no modified time or sidecar (Links trusts an unchanged size
+/// and time without reading the file, so the old file's would bring the old picture back on
+/// reopening). Its subject is the patch's to write: the old one kept (as a whole-picture region
+/// is the same for every file), a new one or none.
+#[test]
+fn document_patch_holds_a_changed_link_to_the_file_given() {
+    use vectorcraft_format::base64_encode;
+    let dir = Folder::new("patch-link-fields");
+    let path = dir.file("red.png");
+    write(&path, &png(4, 4, RED));
+    let mut s = session();
+    let id = place(&mut s, &path);
+    let blue_path = dir.file("blue.png");
+    let blue = png(30, 15, BLUE);
+    write(&blue_path, &blue);
+    let key = crate::cmd::fileio::raster_image(&blue).unwrap().key;
+    let q = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {}].kind", id.0)})).unwrap();
+    let at = q["matches"][0]["pointer"].as_str().unwrap().to_string();
+    // The placed link has a subject, as one read beside an XMP sidecar would (no picture given).
+    let region = json!({"left": 0.1, "top": 0.1, "right": 0.5, "bottom": 0.5});
+    s.execute("document.patch", &json!({"patch": [{"op": "add", "path": format!("{at}/link/subject"), "value": region}]})).unwrap();
+    let old = image(&s, id).link.unwrap();
+    assert!(old.modified.is_some() && old.sidecar.is_some(), "a placed link records its times: {old:?}");
+    let run = |s: &mut Session, link: Value| {
+        let patch = json!([
+            {"op": "replace", "path": format!("{at}/key"), "value": key},
+            {"op": "replace", "path": format!("{at}/width"), "value": 30},
+            {"op": "replace", "path": format!("{at}/height"), "value": 15},
+            {"op": "replace", "path": format!("{at}/link"), "value": link},
+        ]);
+        s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]}))
+    };
+    let hash = vectorcraft_doc::links::hash_bytes(&blue);
+    let with = |changes: Value| {
+        let mut link = serde_json::to_value(&old).unwrap();
+        for (k, v) in changes.as_object().unwrap() {
+            link[k] = v.clone();
+        }
+        link.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        link
+    };
+    let before = s.doc().unwrap().doc.clone();
+    let len = blue.len();
+    for (changes, says) in [
+        // The old file's size and time with the new hash: what reopening would trust.
+        (json!({"hash": hash}), "size of"),
+        (json!({"hash": hash, "size": len}), "modified time"),
+        (json!({"hash": hash, "size": len, "modified": null}), "modified time"),
+        (json!({"hash": hash, "size": len + 1, "modified": null, "sidecar": null, "subject": null}), "size of"),
+    ] {
+        let err = run(&mut s, with(changes.clone())).unwrap_err().to_string();
+        assert!(err.contains(says) && err.contains(&format!("linked image {}", id.0)), "{changes}: {err}");
+        assert_eq!(s.doc().unwrap().doc, before, "nothing changed");
+    }
+    // The old subject, a new one, or none.
+    for subject in [region, json!({"left": 0.2, "top": 0.2, "right": 0.6, "bottom": 0.6}), Value::Null] {
+        run(&mut s, with(json!({"hash": hash, "size": len, "modified": null, "sidecar": null, "subject": subject}))).unwrap();
+        s.execute("edit.undo", &json!({})).unwrap();
+    }
+}
+
+/// A linked image the patch leaves as it is isn't held to the picture given for its key: a placed
+/// one, whose link records the file's modified time, shows the picture an embedded image is
+/// pointed at.
+#[test]
+fn document_patch_leaves_an_untouched_linked_image_unchecked() {
+    use vectorcraft_format::base64_encode;
+    let dir = Folder::new("patch-untouched-link");
+    let blue_path = dir.file("blue.png");
+    let blue = png(30, 15, BLUE);
+    write(&blue_path, &blue);
+    let mut s = session();
+    let linked = place(&mut s, &blue_path);
+    assert!(image(&s, linked).link.is_some_and(|l| l.modified.is_some()), "a placed link records its time");
+    let key = image(&s, linked).key;
+    let red = png(4, 4, RED);
+    let placed = s.execute("file.place", &json!({"name": "red.png", "dataBase64": base64_encode(&red), "at": [0, 0]})).unwrap();
+    let embedded = placed["ids"][0].as_u64().unwrap();
+    let q = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {embedded}].kind")})).unwrap();
+    let at = q["matches"][0]["pointer"].as_str().unwrap().to_string();
+    let patch = json!([
+        {"op": "replace", "path": format!("{at}/key"), "value": key},
+        {"op": "replace", "path": format!("{at}/width"), "value": 30},
+        {"op": "replace", "path": format!("{at}/height"), "value": 15},
+    ]);
+    s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]})).unwrap();
+}
+
+/// A linked image the patch leaves as it is outside the layers (here in a pattern swatch's art,
+/// which a patch reads back as new objects) isn't held to the picture given for its key either.
+#[test]
+fn document_patch_leaves_an_untouched_linked_image_in_a_pattern_unchecked() {
+    use vectorcraft_format::base64_encode;
+    let dir = Folder::new("patch-untouched-pattern-link");
+    let blue_path = dir.file("blue.png");
+    let blue = png(30, 15, BLUE);
+    write(&blue_path, &blue);
+    let mut s = session();
+    let linked = place(&mut s, &blue_path);
+    let key = image(&s, linked).key;
+    s.execute("object.pattern.make", &json!({"ids": [linked.0], "name": "Tiles", "edit": false})).unwrap();
+    s.execute("edit.clear", &json!({"ids": [linked.0]})).unwrap();
+    let q = s.execute("document.query", &json!({"path": format!("$.patterns..[?@.key == '{key}'].link.modified")})).unwrap();
+    assert_eq!(q["total"], 1, "the pattern's art holds the link with its time: {q}");
+    let red = png(4, 4, RED);
+    let placed = s.execute("file.place", &json!({"name": "red.png", "dataBase64": base64_encode(&red), "at": [0, 0]})).unwrap();
+    let embedded = placed["ids"][0].as_u64().unwrap();
+    let q = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {embedded}].kind")})).unwrap();
+    let at = q["matches"][0]["pointer"].as_str().unwrap().to_string();
+    let patch = json!([
+        {"op": "replace", "path": format!("{at}/key"), "value": key},
+        {"op": "replace", "path": format!("{at}/width"), "value": 30},
+        {"op": "replace", "path": format!("{at}/height"), "value": 15},
+    ]);
+    s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]})).unwrap();
+}
+
+/// A link whose subject alone the patch changes still names the file it named: it isn't held to
+/// the picture given for its key, though it records the file's modified time.
+#[test]
+fn document_patch_leaves_a_link_whose_subject_alone_changed_unchecked() {
+    use vectorcraft_format::base64_encode;
+    let dir = Folder::new("patch-subject-only");
+    let blue_path = dir.file("blue.png");
+    let blue = png(30, 15, BLUE);
+    write(&blue_path, &blue);
+    let mut s = session();
+    let linked = place(&mut s, &blue_path);
+    assert!(image(&s, linked).link.is_some_and(|l| l.modified.is_some()), "a placed link records its time");
+    let key = image(&s, linked).key;
+    let placed = s.execute("file.place", &json!({"name": "red.png", "dataBase64": base64_encode(&png(4, 4, RED)), "at": [0, 0]})).unwrap();
+    let embedded = placed["ids"][0].as_u64().unwrap();
+    let at = |s: &mut Session, id: u64| {
+        let q = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {id}].kind")})).unwrap();
+        q["matches"][0]["pointer"].as_str().unwrap().to_string()
+    };
+    let (link_at, image_at) = (at(&mut s, linked.0), at(&mut s, embedded));
+    let region = json!({"left": 0.1, "top": 0.1, "right": 0.5, "bottom": 0.5});
+    let patch = json!([
+        {"op": "add", "path": format!("{link_at}/link/subject"), "value": region},
+        {"op": "replace", "path": format!("{image_at}/key"), "value": key},
+        {"op": "replace", "path": format!("{image_at}/width"), "value": 30},
+        {"op": "replace", "path": format!("{image_at}/height"), "value": 15},
+    ]);
+    s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]})).unwrap();
+    assert!(image(&s, linked).link.is_some_and(|l| l.subject.is_some()));
+}
+
+/// A linked image the patch leaves as it is, where the document holds only its preview, is held
+/// to its link's file all the same: the picture given becomes that file's pixels, and another file
+/// with the same key (two BMPs of the same pixels, one with a byte after them) is refused.
+#[test]
+fn document_patch_holds_an_untouched_link_shown_by_its_preview_to_its_file() {
+    use vectorcraft_format::base64_encode;
+    let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(600, 300, image::Rgb([20, 40, 200])));
+    let mut out = std::io::Cursor::new(vec![]);
+    img.write_to(&mut out, image::ImageFormat::Bmp).unwrap();
+    let bmp = out.into_inner();
+    let padded = [bmp.as_slice(), &[0]].concat();
+    let dir = Folder::new("patch-untouched-preview");
+    let path = dir.file("a.bmp");
+    write(&path, &bmp);
+    let mut s = session();
+    let id = place(&mut s, &path);
+    let key = image(&s, id).key;
+    let saved = vectorcraft_format::save(&s.doc().unwrap().doc, false);
+    std::fs::remove_file(&path).unwrap();
+    s.execute("document.open", &json!({"name": "poster.vectorcraft", "dataBase64": base64_encode(&saved)})).unwrap();
+    assert!(s.doc().unwrap().doc.images[&key].is_proxy(), "only the preview is held");
+    let patch = json!([{"op": "test", "path": "/version", "value": s.doc().unwrap().doc.version}]);
+    let err = s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&padded)]})).unwrap_err().to_string();
+    assert!(err.contains(&format!("linked image {}", id.0)) && err.contains("names another file") && err.contains("give the file it names"), "{err}");
+    s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&bmp)]})).unwrap();
+    assert!(!s.doc().unwrap().doc.images[&key].is_proxy(), "the file's pixels");
+}
+
+/// Two linked images showing one picture from two files (two BMPs of the same pixels, one with a
+/// byte after them, which are stored re-encoded under one key) are each held to their own file:
+/// given both, the patch is taken; given one, the other's link names a file not given.
+#[test]
+fn document_patch_holds_each_link_to_its_own_file() {
+    use vectorcraft_format::base64_encode;
+    let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(6, 5, image::Rgb([20, 40, 200])));
+    let mut out = std::io::Cursor::new(vec![]);
+    img.write_to(&mut out, image::ImageFormat::Bmp).unwrap();
+    let bmp = out.into_inner();
+    let padded = [bmp.as_slice(), &[0]].concat();
+    let key = crate::cmd::fileio::raster_image(&bmp).unwrap().key;
+    assert_eq!(crate::cmd::fileio::raster_image(&padded).unwrap().key, key, "one key for the two files");
+    let dir = Folder::new("patch-two-files");
+    let path = dir.file("red.png");
+    write(&path, &png(4, 4, RED));
+    let (a, b) = (dir.file("a.bmp"), dir.file("b.bmp"));
+    write(&a, &bmp);
+    write(&b, &padded);
+    let mut s = session();
+    let ids = [place(&mut s, &path), place(&mut s, &path)];
+    let mut patch = vec![];
+    for (id, (file, bytes)) in ids.iter().zip([(&a, &bmp), (&b, &padded)]) {
+        let q = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {}].kind", id.0)})).unwrap();
+        let at = q["matches"][0]["pointer"].as_str().unwrap().to_string();
+        patch.extend([
+            json!({"op": "replace", "path": format!("{at}/key"), "value": key}),
+            json!({"op": "replace", "path": format!("{at}/width"), "value": 6}),
+            json!({"op": "replace", "path": format!("{at}/height"), "value": 5}),
+            json!({"op": "replace", "path": format!("{at}/link"), "value": given_link(file, bytes)}),
+        ]);
+    }
+    let err = s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&bmp)]})).unwrap_err().to_string();
+    assert!(err.contains(&format!("linked image {}", ids[1].0)) && err.contains("names another file"), "{err}");
+    // A link with no hash takes any file decoding to its key whose size it records, the second
+    // given as well as the first.
+    let mut hashless = patch.clone();
+    let last = hashless.last_mut().unwrap();
+    last["value"].as_object_mut().unwrap().remove("hash");
+    assert_eq!(last["value"]["size"], json!(padded.len()));
+    s.execute("document.patch", &json!({"patch": hashless, "images": [base64_encode(&bmp), base64_encode(&padded)]})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    // A size no file given for its key has names them all, not the first as its file.
+    let mut sized = hashless.clone();
+    sized.last_mut().unwrap()["value"]["size"] = json!(padded.len() + 5);
+    let err = s.execute("document.patch", &json!({"patch": sized, "images": [base64_encode(&bmp), base64_encode(&padded)]})).unwrap_err().to_string();
+    let sizes = format!("the files given for it are {} and {} bytes", bmp.len(), padded.len());
+    assert!(err.contains(&sizes) && !err.contains("its file is"), "{err}");
+    // Each size once, however many files given have it.
+    let given = [&bmp, &padded, &bmp].map(|b| base64_encode(b));
+    let err = s.execute("document.patch", &json!({"patch": sized, "images": given})).unwrap_err().to_string();
+    assert!(err.contains(&format!("{sizes};")), "{err}");
+    s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&bmp), base64_encode(&padded)]})).unwrap();
+    assert!(ids.iter().all(|&id| image(&s, id).key == key));
+}
+
+/// A picture given for a linked image must be the file its link names: a patch that changes the
+/// image's key and leaves its link is refused, and one that writes the link with the file's hash
+/// is taken (Links then finds the file as it is).
+#[test]
+fn document_patch_takes_a_linked_images_picture_only_as_the_file_its_link_names() {
+    use vectorcraft_format::base64_encode;
+    let dir = Folder::new("patch-link");
+    let path = dir.file("red.png");
+    write(&path, &png(4, 4, RED));
+    let mut s = session();
+    let id = place(&mut s, &path);
+    let blue_path = dir.file("blue.png");
+    let blue = png(30, 15, BLUE);
+    write(&blue_path, &blue);
+    let key = crate::cmd::fileio::raster_image(&blue).unwrap().key;
+    let q = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {}].kind", id.0)})).unwrap();
+    let at = q["matches"][0]["pointer"].as_str().unwrap().to_string();
+    let mut patch = vec![
+        json!({"op": "replace", "path": format!("{at}/key"), "value": key}),
+        json!({"op": "replace", "path": format!("{at}/width"), "value": 30}),
+        json!({"op": "replace", "path": format!("{at}/height"), "value": 15}),
+    ];
+    let before = s.doc().unwrap().doc.clone();
+    let err = s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]})).unwrap_err().to_string();
+    assert!(err.contains("names another file") && err.contains("red.png"), "{err}");
+    assert_eq!(s.doc().unwrap().doc, before, "nothing changed");
+    let link = given_link(&blue_path, &blue);
+    patch.push(json!({"op": "replace", "path": format!("{at}/link"), "value": link}));
+    s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]})).unwrap();
+    assert_eq!(image(&s, id).key, key);
+    let check = s.execute("links.list", &json!({})).unwrap();
+    assert_eq!(check["links"][0]["status"], "ok", "{check}");
+}
+
 /// Images in the art of stored brushes are listed after the others, one row per image in each brush tile,
 /// each with an id no other object has (the layer tree keeps its own), the brush named as what holds it; Check
 /// Links and the missing filter count them, and the ids stay the same from one list to the next.

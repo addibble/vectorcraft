@@ -56,7 +56,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             doc_set_saved
         ),
-        cmd!(query "document.inspect", "Inspect Document", [], None, "{depth?, childLimit?, ids?: [id…] (list just these nodes, of any level, in this order, under `nodes` in place of `layers`; an unknown id is an error; at most 10000), kind?: panel label such as Layer; Group; Path; Type or Image (exact, ignoring case; list every such node under `nodes`, each with `path`, its ancestor ids with the layer first, searching the subtrees of `ids` when given), limit?: at most this many entries of the list, offset?: entries skipped first (default 0; with `ids`, `kind`, `limit` or `offset` the reply adds `total`, the entries before paging)} → path (the document's file; null when automation read roots are in force and the file is outside them), layer tree (each node: id, name, kind, visible, locked, bounds, opacity (0–1) and opacityPct (0–100 %, the scale object.setProps takes) when below 1, blend when not Normal, fill, stroke and strokeWidth of objects and compound paths; a compound path's members have compoundMember: true instead of paint, which is the compound's), artboards, selection, history (a sliced tree reports childCount); without the scope options the reply is the whole layer tree", has_doc, doc_inspect),
+        cmd!(query "document.inspect", "Inspect Document", [], None, "{depth?, childLimit?, ids?: [id…] (list just these nodes, of any level, in this order, under `nodes` in place of `layers`; an unknown id is an error; at most 10000), kind?: panel label such as Layer; Group; Path; Type or Image (exact, ignoring case; list every such node under `nodes`, each with `path`, its ancestor ids with the layer first, searching the subtrees of `ids` when given), limit?: at most this many entries of the list, offset?: entries skipped first (default 0; with `ids`, `kind`, `limit` or `offset` the reply adds `total`, the entries before paging)} → path (the document's file; null when automation read roots are in force and the file is outside them), layer tree (each node: id, name, kind, visible, locked, bounds, opacity (0–1) and opacityPct (0–100 %, the scale object.setProps takes) when below 1, blend when not Normal, fill, stroke and strokeWidth of objects and compound paths; a compound path's members have compoundMember: true instead of paint, which is the compound's), artboards, selection, history (the undo steps' labels, oldest first) and redo (the next first), historyStep (how many changes of the undo stack the document has seen: each step made, undone or redone, and each one a cancel drops, Clear History or a revert; it grows while the document is open, whatever old steps the history lets go, except that a failed script's rollback puts back its value from before; two readings tell how many changes came between them) (a sliced tree reports childCount); without the scope options the reply is the whole layer tree", has_doc, doc_inspect),
         cmd!(query "document.node", "Inspect Object", [], None, "{id, summary?: compact summary, depth?: child levels in the summary (default all), childLimit?: children shown per node (default all; a level that shows fewer reports childCount)} → one object", has_doc, doc_node),
         cmd!(query "document.find", "Find Objects", [], None, "{name?: substring of the Layers panel name, kind?: panel label such as Group; Path; Type or Image (exact), text?: substring of type content, within?: [x, y, width, height] (an object's geometric bounds inside this rectangle, edges included; document points as document.inspect's bounds; layers never match this or the size filters), intersects?: [x, y, width, height] (bounds touching or overlapping it), minWidth?, maxWidth?, minHeight?, maxHeight?: pt (the bounds' size), minThickness?, maxThickness?: pt (the smaller of the bounds' width and height), minArea?, maxArea?: pt² (the bounds' width × height), minAnchors?, maxAnchors?: anchor points of a path (a compound path's members together; other objects never match), select?: bool (also select the matches, leaving out hidden and locked ones, those inside another match, and a compound path's members unless the compound path is isolated; Select > Reselect repeats it), limit?: max matches listed (default 100, 0 counts only)} → {matches: [{id, name, kind, path}], total, selected (with select: the count selected)}; at least one filter, all of them matching", has_doc, doc_find),
         cmd!(
@@ -79,7 +79,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Patch Document",
             [],
             None,
-            "{patch: a JSON Patch (RFC 6902); an array of operations (add; remove; replace; move; copy; test) with JSON Pointer paths (RFC 6901) into the document model's JSON as document.query points at it (each match's `pointer`; a field the model leaves out at its default is set with add; replace and test need it present); applied in order; all or none; the result must be a document a file can hold (values in range; at most 126 levels deep; keys the model has; at least one artboard; ruler guides directly in layers, kept above their art); at most 65536 operations; test compares numbers by value; the pictures (`/images`) are not patchable; an object or artboard added without an `id` (or a copy whose id another one has; the original keeps its own) gets a fresh one; refused in an editing mode (opacity mask, symbol or Puppet Warp) and while automation read roots are in force (use the document's commands there), label?: the undo step's name (default Patch)} → {applied: operations, freshIds: how many objects were given an id, newIds: their ids, newArtboardIds: the artboards', notes?: what reading the document as its file would changed first (a document that does not read back as it is)}; one undo step and one journal entry, so the patch is undone and replayed like any edit",
+            "{patch: a JSON Patch (RFC 6902); an array of operations (add; remove; replace; move; copy; test) with JSON Pointer paths (RFC 6901) into the document model's JSON as document.query points at it (each match's `pointer`; a field the model leaves out at its default is set with add; replace and test need it present); applied in order; all or none; the result must be a document a file can hold (values in range; at most 126 levels deep; keys the model has; at least one artboard; ruler guides directly in layers, kept above their art); at most 65536 operations; test compares numbers by value; the pictures (`/images`) are not patchable as JSON; `images` gives them; an object or artboard added without an `id` (or a copy whose id another one has; the original keeps its own) gets a fresh one; refused in an editing mode (opacity mask, symbol or Puppet Warp) and while automation read roots are in force (use the document's commands there); a top-level patch ends what is in progress (typing; a drag; a dialog's preview) first as command.batch does: kept as its own undo step whether or not the patch is then taken (inside an open undo group it joins the group's step; a preview Real-time Drawing off left unapplied that no longer applies is canceled); the Type tool's edit ends too (point type left empty is discarded; not while it has lent a selection tool to a Cmd press, which stays lent until the release), images?: [the bytes of a picture file as base64 (a raster file as file.place reads it); at most 64 and 256 MiB in all]: the pictures the patched document's images show (a picture's bytes are not in the JSON); each is kept under its key (`keys` in the answer): `img` and the 16 hex digits of the 64-bit FNV-1a hash of the bytes kept; a PNG or JPEG or GIF or WebP (or a CMYK TIFF storing its inks together) that no EXIF orientation turns is kept as it is (so its key is its own bytes'); any other file is stored re-encoded (read its key from file.place first); a linked image's is kept with its preview as Relink keeps it (a save keeps only the preview; so the document reopens with the picture only where its link's file or a link source holds it); each linked image the patch adds or changes that shows a given picture must describe one of the files given for its key as Links finds one: its link's `hash` (when it has one) is that file's (the hash of the file's own bytes: the text of its key only for a file kept as it is; without one: any file decoding to its key); its `size` (when it has one) is that file's; it records no `modified` or `sidecar` (only reading the file gives them); its `subject` is the patch's to write for the file; refused when no image of the patched document or of a stored brush's art shows it or when one that does has another pixel size (write an image's width and height with its key); the file's resolution and clipping path are not applied (the image's own fields place it); the color mask of an image whose key the patch changes is made again for the given pixels (in a stored brush's art too) and a picture given under a key an image already shows leaves its mask as it is; taken by a top-level command.batch's steps; not taken in a preview or in a command another command runs (such as action.batch's steps: the caller's journal keeps them whole); the journal keeps the patch with `imageKeys` (the pictures' keys) in place of images, imageKeys?: [picture keys; at most 64] (what the journal records in place of images; never given with them): a patch so recorded plays wherever the document holds each of these pictures in full (in an action played by action.batch too) and is refused elsewhere (place or relink the pictures first; a document read from a file holds a linked image's picture as its preview only until Links or a link source reads its file); their images' color masks in a stored brush's art and a linked image's preview are made as when they were given, label?: the undo step's name (default Patch)} → {applied: operations, freshIds: how many objects were given an id, newIds: their ids, newArtboardIds: the artboards', keys?: each given picture's content key, in order (with images), warnings?: what file.place says of a given picture past what a decode may take (shown at reduced size, or too large to draw), notes?: what reading the document as its file would changed first (a document that does not read back as it is), madeStep: whether the patch made an undo step of its own (every patch taken makes one, even one that changes nothing, except as a command.batch step or inside an open undo group, whose step it joins; a drag or typing it ended first is a step of its own, not counted), historyStep: document.inspect's historyStep after it}; one undo step and one journal entry, so the patch is undone and replayed like any edit",
             has_doc,
             doc_patch
         ),
@@ -641,8 +641,110 @@ fn doc_patch(s: &mut Session, p: &Value) -> Result<Value> {
         ));
     }
     let label = str_param(p, "label").filter(|l| !l.is_empty()).unwrap_or("Patch").to_string();
-    let st = s.doc()?;
-    let before = Arc::clone(&st.doc);
+    let pictures = p.get("images").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    // A preview keeps its params to commit, so its pictures would be journaled whole.
+    if s.previewing && pictures {
+        return Err(bad(C, "images aren't taken in a preview; run the patch as a command"));
+    }
+    // Nor in a command another command runs inside its own (action.batch's steps), whose journal
+    // entry is the caller's and keeps them whole. A script's commands and a panel's are top-level.
+    if !s.journals_own_params() && pictures {
+        return Err(bad(
+            C,
+            "images aren't taken in a command another command runs (such as action.batch's steps): its journal entry is the caller's and would keep them whole; run the patch as a command of its own",
+        ));
+    }
+    // What can be checked without the document as the patch will find it, checked before anything
+    // in progress ends, so a patch that can never be taken leaves it in progress.
+    let inputs = patch_inputs(s, p)?;
+    // A top-level patch ends what is in progress first, as command.batch does: kept as its own
+    // undo step whether or not the patch is then taken (an edit inside it would be no step of its
+    // own, and the interaction's next preview would start again from before it). A batch's steps
+    // run once the batch has ended it, and a preview's inside the interaction they preview.
+    if !s.previewing && s.batch_stash.is_none() {
+        if s.in_interaction() {
+            settle_interaction(s)?;
+        }
+        // The patch clears the selection, so the Type tool's edit ends with it: ended here, before
+        // the history is read, its step (point type placed and left empty, discarded) comes before
+        // the patch's, not after the answer has counted it. Only the Type tool's own: a selection
+        // tool lent by a Cmd press stays lent until the release (ending the edit would give the
+        // tool back mid-gesture, the lender's or the Pen's, which then sees a release it never
+        // saw pressed), and the edit of a Type tool that lent it ends when it is given back.
+        if s.tool_wants_text() {
+            s.end_text_edit();
+        }
+    }
+    let steps = history_steps(s);
+    let Patched { doc, mut answer, keys, gave } = patched(s, p, &inputs)?;
+    s.edit(&label, |d, sel| {
+        *d = doc;
+        // What was selected may be gone or changed beyond recognition.
+        sel.clear();
+        Ok(())
+    })?;
+    // The journal keeps the patch with the pictures' keys in place of their bytes, which the
+    // document now holds: a replay runs only where it holds each in full.
+    if gave {
+        s.note_journal("imageKeys", json!(keys));
+        s.journal_without("images");
+    }
+    if p.get("images").is_some_and(|v| !v.is_null()) {
+        answer["keys"] = json!(keys);
+    }
+    answer_history_step(s, &steps, &mut answer);
+    Ok(answer)
+}
+
+/// Each open document's count of undo-stack changes ([`crate::History::moves`]), by its uid: read
+/// by `document.patch` and `command.batch` once they have ended what was in progress.
+pub(crate) fn history_steps(s: &Session) -> Vec<(u64, u64)> {
+    s.docs.iter().map(|st| (st.uid, st.history.moves())).collect()
+}
+
+/// Adds to a command's `answer` the active document's `historyStep` ([`crate::History::moves`],
+/// as `document.inspect` gives it) and `madeStep`: whether the command changed its undo stack
+/// since `steps` were read ([`history_steps`]), so not by ending a drag or typing in progress
+/// first, whose step is its own. A document the command opened made one if its history changed
+/// at all. Nothing is added without an active document.
+pub(crate) fn answer_history_step(s: &Session, steps: &[(u64, u64)], answer: &mut Value) {
+    let Some(st) = s.active() else { return };
+    let now = st.history.moves();
+    let then = steps.iter().find(|(uid, _)| *uid == st.uid).map_or(0, |(_, m)| *m);
+    if let Some(o) = answer.as_object_mut() {
+        o.insert("madeStep".into(), json!(now != then));
+        o.insert("historyStep".into(), json!(now));
+    }
+}
+
+/// `document.patch`'s document, ready to take its place: the patched active document of `s`,
+/// checked and with its pictures kept, and the answer.
+struct Patched {
+    doc: Document,
+    answer: Value,
+    /// The keys of the pictures given, in order: none on a replay (the keys it holds are the
+    /// journal's own `imageKeys`).
+    keys: Vec<String>,
+    /// Whether pictures were given (journaled by their keys).
+    gave: bool,
+}
+
+/// What `document.patch` checks before it ends anything in progress, which ending a drag or typing
+/// cannot change: its operations ([`crate::patch::check`]), the document's editing mode, and the
+/// pictures given (their number, size in all and base64) and `imageKeys` as given. Holds what the
+/// patch needs of them: the pictures decoded and the keys.
+struct PatchInputs {
+    /// The pictures given, each its file's bytes.
+    given: Vec<Vec<u8>>,
+    /// `imageKeys`, when given.
+    held: Option<Vec<String>>,
+}
+
+/// [`PatchInputs`] of `p` on the active document of `s`.
+fn patch_inputs(s: &Session, p: &Value) -> Result<PatchInputs> {
+    const C: &str = "document.patch";
+    crate::patch::check(p).map_err(|e| bad(C, e))?;
+    let before = &s.doc()?.doc;
     // An editing mode keeps what it edits outside the saved form (the art of the symbol or mask
     // on its editing layer, the pins), so the JSON a patch changes is not all of the document.
     if before.mask_edit.is_some() || before.symbol_edit.is_some() || before.puppet.is_some() {
@@ -651,6 +753,20 @@ fn doc_patch(s: &mut Session, p: &Value) -> Result<Value> {
             "the document is in opacity-mask, symbol or Puppet Warp editing; leave it first (its JSON does not hold what that mode edits)",
         ));
     }
+    let given = patch_images(p)?
+        .iter()
+        .enumerate()
+        .map(|(i, data)| vectorcraft_format::base64_decode(data).ok_or_else(|| bad(C, format!("images[{i}] is not base64"))))
+        .collect::<Result<Vec<_>>>()?;
+    let images_given = p.get("images").is_some_and(|v| !v.is_null());
+    Ok(PatchInputs { given, held: image_keys(p, images_given)? })
+}
+
+/// [`doc_patch`]'s work on the active document of `s` as it is, changing nothing of `s`, with
+/// `inputs` checked first ([`patch_inputs`]).
+fn patched(s: &Session, p: &Value, inputs: &PatchInputs) -> Result<Patched> {
+    const C: &str = "document.patch";
+    let before = Arc::clone(&s.doc()?.doc);
     let json = |e: serde_json::Error| bad(C, e.to_string());
     // The pictures' bytes are not in the JSON and a patch never changes them (below), so one that
     // writes under `/images` would be answered and then dropped: refused instead.
@@ -663,7 +779,7 @@ fn doc_patch(s: &mut Session, p: &Value) -> Result<Value> {
     }) {
         return Err(bad(
             C,
-            "the document's pictures (`/images`) are not patchable: their bytes are not in its JSON; place or relink a picture with its commands",
+            "the document's pictures (`/images`) are not patchable: their bytes are not in its JSON; give a picture as `images` beside the patch, or place or relink it with its commands",
         ));
     }
     // An open document that is not itself as its saved file would read (one imported, or made
@@ -690,8 +806,8 @@ fn doc_patch(s: &mut Session, p: &Value) -> Result<Value> {
     if doc.artboards.is_empty() && !base.artboards.is_empty() {
         return Err(bad(C, "a document needs at least one artboard"));
     }
-    // Picture bytes are not in the JSON; a patch never changes them. Nor is what the document
-    // keeps without saving it.
+    // Picture bytes are not in the JSON: the patched document keeps the ones it had (the pictures
+    // the patch gives are added below). Nor is what the document keeps without saving it.
     doc.images = before.images.clone();
     doc.retired_artboard_id = before.retired_artboard_id.clone();
     doc.opened_artboard = before.opened_artboard;
@@ -703,7 +819,7 @@ fn doc_patch(s: &mut Session, p: &Value) -> Result<Value> {
     // copy's, never the original's. The counter never goes down, whatever the patch wrote in it.
     let artboard_ids = fresh_artboard_ids(&mut doc, base, |i| applied.added(&format!("/artboards/{i}")));
     doc.raise_next_id(before.peek_next_id());
-    let fresh = doc.give_fresh_ids(|pointer| applied.added(pointer)).ok_or_else(|| bad(C, "the document has no object ids left to give"))?;
+    let mut fresh = doc.give_fresh_ids(|pointer| applied.added(pointer)).ok_or_else(|| bad(C, "the document has no object ids left to give"))?;
     doc.fix_next_id();
     // A deleted object leaves a saved selection naming it, as Delete does.
     doc.tidy_saved_selections();
@@ -714,35 +830,334 @@ fn doc_patch(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, "a ruler guide goes directly in a layer or sublayer, not in a group, another object, a symbol or a pattern"));
     }
     doc.version = doc.version.max(vectorcraft_doc::FORMAT_VERSION);
-    // What reading a file does to its document must leave this one as it is: else a value is
-    // out of range or the art cannot be held, and the saved file would read back otherwise.
-    let mut read_back = doc.clone();
-    let read_notes = vectorcraft_format::fix_read(&mut read_back).map_err(|e| bad(C, format!("the patched document does not load: {e}")))?;
-    if read_back != doc {
-        let at = match (saved_form(&doc), saved_form(&read_back)) {
-            (Ok(a), Ok(b)) => first_difference(&a, &b, String::new()).unwrap_or_default(),
-            _ => String::new(),
-        };
-        let why = if read_notes.is_empty() { String::new() } else { format!(" ({})", read_notes.join("; ")) };
-        return Err(bad(
-            C,
-            format!("the patched document is not one a file can hold: reading it back would change `{at}`{why}; keep values in their ranges"),
-        ));
-    }
+    reads_back(&doc, "keep values in their ranges")?;
     // What the patch left as it was stays shared with the undo history.
     share_unchanged(&mut doc, &before);
+    // The pictures the patch gives, each kept under its key as Relink keeps a linked one: read only
+    // now, once the patched document has passed every other check. On a replay, the keys the
+    // journal recorded in their place, held by the document.
+    let given = &inputs.given;
+    let images_given = p.get("images").is_some_and(|v| !v.is_null());
+    let shown = if images_given || inputs.held.is_some() { shown_keys(&doc, &before) } else { BTreeMap::new() };
+    let held = held_image_keys(&mut doc, inputs.held.as_deref().unwrap_or_default(), &shown)?;
+    let keys = keep_patch_images(&mut doc, given, &shown)?;
+    // When a stored brush's art shows one of the patch's pictures, the Color Masks out of date in
+    // the stored brushes' art are made again for its pixels (the edit's own refresh doesn't reach
+    // that art; Relink does it in links::editing_brush_art), as much on a replay as when the
+    // pictures were given, and the document is checked again as a file would read it, the library
+    // rewritten. A patch giving none leaves that art as it wrote it.
+    let pictures = if images_given { &keys } else { &held };
+    let in_brush_art: Vec<String> = pictures.iter().filter(|k| shown.get(*k).is_some_and(|on| on.in_brush_art)).cloned().collect();
+    if !in_brush_art.is_empty() {
+        // The art of the brushes written back may be numbered afresh: those ids are new too.
+        fresh.extend(super::links::refresh_brush_art_masks(&mut doc, &in_brush_art));
+        reads_back(&doc, "remaking the color masks of the images in a stored brush's art made it so")?;
+    }
     Session::refresh_text_bounds(&mut doc);
-    s.edit(&label, |d, sel| {
-        *d = doc;
-        // What was selected may be gone or changed beyond recognition.
-        sel.clear();
-        Ok(())
-    })?;
     let mut answer = json!({"applied": applied.ops, "freshIds": fresh.len(), "newIds": fresh, "newArtboardIds": artboard_ids});
     if !notes.is_empty() {
         answer["notes"] = json!(notes);
     }
-    Ok(answer)
+    // A picture past what a decode may take is shown at reduced size, or not drawn: said as Place
+    // says it.
+    let mut warnings: Vec<String> = vec![];
+    for note in keys.iter().filter_map(|k| doc.images.get(k)).filter_map(|b| super::fileio::size_note(&b.bytes)) {
+        if !warnings.contains(&note) {
+            warnings.push(note);
+        }
+    }
+    if !warnings.is_empty() {
+        answer["warnings"] = json!(warnings);
+    }
+    Ok(Patched { doc, answer, keys, gave: !given.is_empty() })
+}
+
+/// What reading a file does to `doc` leaves it as it is: else a value is out of range or the art
+/// cannot be held, and the saved file would read back otherwise (refused, naming the first value
+/// reading changes, then `why`).
+fn reads_back(doc: &Document, why_changed: &str) -> Result<()> {
+    const C: &str = "document.patch";
+    let mut read_back = doc.clone();
+    let read_notes = vectorcraft_format::fix_read(&mut read_back).map_err(|e| bad(C, format!("the patched document does not load: {e}")))?;
+    if read_back == *doc {
+        return Ok(());
+    }
+    let at = match (saved_form(doc), saved_form(&read_back)) {
+        (Ok(a), Ok(b)) => first_difference(&a, &b, String::new()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let why = if read_notes.is_empty() { String::new() } else { format!(" ({})", read_notes.join("; ")) };
+    Err(bad(C, format!("the patched document is not one a file can hold: reading it back would change `{at}`{why}; {why_changed}")))
+}
+
+/// `document.patch`'s `imageKeys`, what its journal entry records in place of `images` (never
+/// given with them): a list of at most [`MAX_PATCH_IMAGES`] picture keys (`None` when not given).
+fn image_keys(p: &Value, images_given: bool) -> Result<Option<Vec<String>>> {
+    const C: &str = "document.patch";
+    let Some(held) = p.get("imageKeys").filter(|v| !v.is_null()) else { return Ok(None) };
+    if images_given {
+        return Err(bad(C, "imageKeys is what the journal records in place of images; give one or the other"));
+    }
+    let held = held
+        .as_array()
+        .filter(|a| a.len() <= MAX_PATCH_IMAGES)
+        .ok_or_else(|| bad(C, format!("imageKeys is a list of at most {MAX_PATCH_IMAGES} picture keys")))?;
+    let keys = held.iter().enumerate().map(|(i, k)| k.as_str().map(String::from).ok_or_else(|| bad(C, format!("imageKeys[{i}] is a picture's key"))));
+    keys.collect::<Result<_>>().map(Some)
+}
+
+/// `document.patch`'s `imageKeys` (`held`, [`image_keys`]) on the patched `doc`: each must be a
+/// picture `doc` holds in full (not a linked image's preview), so a replay runs only where the
+/// pictures are; refused, naming the first that isn't. One a linked image of `doc` shows
+/// (`shown`) gets the preview the run that gave it kept, when it has none (the picture came from
+/// an embedded one) → the keys.
+fn held_image_keys(doc: &mut Document, held: &[String], shown: &BTreeMap<String, Shown>) -> Result<Vec<String>> {
+    const C: &str = "document.patch";
+    for (i, k) in held.iter().enumerate() {
+        if !doc.images.get(k).is_some_and(|b| !b.is_proxy()) {
+            return Err(bad(
+                C,
+                format!(
+                    "the document doesn't hold picture {k} (imageKeys[{i}]) in full, so this recorded patch can't play here; place or relink its picture first (or give its file in images)"
+                ),
+            ));
+        }
+    }
+    let keys = held.to_vec();
+    for k in &keys {
+        if shown.get(k).is_some_and(|on| !on.linked.is_empty())
+            && let Some(blob) = doc.images.get(k).filter(|b| b.proxy.is_none()).cloned()
+        {
+            super::links::store_image(doc, k, blob.with_proxy(), true);
+        }
+    }
+    Ok(keys)
+}
+
+/// The most pictures one `document.patch` takes.
+pub(crate) const MAX_PATCH_IMAGES: usize = 64;
+
+/// `document.patch`'s `images`, each a picture file's bytes as base64, checked before any is
+/// decoded: at most [`MAX_PATCH_IMAGES`], and as many bytes in all as link sources are bounded to.
+fn patch_images(p: &Value) -> Result<Vec<&str>> {
+    patch_images_within(p, crate::link_sources::MAX_SUPPLIED)
+}
+
+/// [`patch_images`] with at most `max` bytes of pictures in all, counted from their base64.
+pub(crate) fn patch_images_within(p: &Value, max: usize) -> Result<Vec<&str>> {
+    const C: &str = "document.patch";
+    let Some(given) = p.get("images").filter(|v| !v.is_null()) else { return Ok(vec![]) };
+    let given = given.as_array().ok_or_else(|| bad(C, "images is a list of pictures, each its file's bytes as base64"))?;
+    if given.len() > MAX_PATCH_IMAGES {
+        return Err(bad(C, format!("at most {MAX_PATCH_IMAGES} images a patch")));
+    }
+    let given: Vec<&str> = given
+        .iter()
+        .enumerate()
+        .map(|(i, v)| v.as_str().ok_or_else(|| bad(C, format!("images[{i}] is a picture file's bytes as base64"))))
+        .collect::<Result<_>>()?;
+    if given.iter().map(|d| d.len() / 4 * 3).sum::<usize>() > max {
+        return Err(bad(C, format!("images are larger than {} MiB in all", max >> 20)));
+    }
+    Ok(given)
+}
+
+/// A linked image showing a key: its id and its link, and whether the patch left the link as it
+/// was (the document before it showed the key with that link).
+struct LinkedShow {
+    id: NodeId,
+    link: vectorcraft_doc::LinkInfo,
+    untouched: bool,
+}
+
+/// What the images showing one key ask of its picture.
+#[derive(Default)]
+struct Shown {
+    /// The pixel sizes they show it at.
+    sizes: BTreeSet<(u32, u32)>,
+    /// The linked ones.
+    linked: Vec<LinkedShow>,
+    /// Whether one is in a stored brush's art.
+    in_brush_art: bool,
+}
+
+/// The keys the images of the patched `doc` show, those in its stored brushes' art too (as Relink
+/// reaches them, [`super::links::with_brush_art`]). Keeping a picture changes no image, so it
+/// holds once the pictures are kept. A linked image showing a key with a link that an image of
+/// `before`, the document before the patch, showed it with (its subject aside, [`same_file`]) (in the layers, masks, definitions or
+/// a stored brush's art) is one whose link the patch left as it was, wherever the patch put it.
+fn shown_keys(doc: &Document, before: &Document) -> BTreeMap<String, Shown> {
+    let mut was: HashMap<String, Vec<vectorcraft_doc::LinkInfo>> = HashMap::new();
+    super::links::with_brush_art(before).visit_stored(|n, _| {
+        if let NodeKind::Image(im) = &n.kind
+            && let Some(link) = &im.link
+        {
+            was.entry(im.key.clone()).or_default().push(link.clone());
+        }
+    });
+    let mut keys: BTreeMap<String, Shown> = BTreeMap::new();
+    super::links::with_brush_art(doc).visit_stored(|n, place| {
+        let NodeKind::Image(im) = &n.kind else { return };
+        let shown = keys.entry(im.key.clone()).or_default();
+        shown.sizes.insert((im.width, im.height));
+        shown.in_brush_art |= matches!(place.root, vectorcraft_doc::StoredRoot::Mounted(_));
+        if let Some(link) = &im.link {
+            // The subject is the patch's to write for the file: a link that changed only that
+            // still names the file it named.
+            let untouched = was.get(&im.key).is_some_and(|links| links.iter().any(|l| same_file(l, link)));
+            shown.linked.push(LinkedShow { id: n.id, link: link.clone(), untouched });
+        }
+    });
+    keys
+}
+
+/// Whether links `a` and `b` describe one file as they record it: equal but for their subjects.
+fn same_file(a: &vectorcraft_doc::LinkInfo, b: &vectorcraft_doc::LinkInfo) -> bool {
+    vectorcraft_doc::LinkInfo { subject: None, ..a.clone() } == vectorcraft_doc::LinkInfo { subject: None, ..b.clone() }
+}
+
+/// A picture `document.patch` was given, read as `file.place` reads it (a file kept as it is as far
+/// as its header; one stored re-encoded, such as a TIFF or PSD, decoded): its key, its file's hash
+/// and length, and what reading it made.
+struct GivenPicture {
+    key: String,
+    file: String,
+    len: u64,
+    unread: bool,
+    blob: vectorcraft_doc::ImageBlob,
+}
+
+/// The pictures `given` kept in the patched `doc`, a linked image's with its preview as Relink
+/// keeps it → their keys, in order. `shown` is [`shown_keys`] of `doc`. Each picture is read in turn
+/// as [`GivenPicture`] says (a file kept as it is only as far as its header), and it is refused when
+/// no image shows it or one that does has another pixel size.
+/// Then each linked image the patch added or changed that shows a given picture must describe one
+/// of the files given for its key, as Links finds a file: its link's `hash`, when it has one, is that file's (without one, any
+/// file decoding to its key); its `size`, when it has one, is that file's length; and it records no
+/// `modified` time or `sidecar` (only reading the file gives them, and Links trusts an unchanged
+/// size and time without reading it). A linked image the patch left as it is is held to its link's
+/// `hash` and `size` alone, and only where the document holds its key's preview and no more (its
+/// picture is then the one given, which must be its file: keys are 64-bit hashes, which two files
+/// can share). Last, each picture's pixels are decoded once to check that they can be read, and it
+/// is kept.
+fn keep_patch_images(doc: &mut Document, given: &[Vec<u8>], shown: &BTreeMap<String, Shown>) -> Result<Vec<String>> {
+    const C: &str = "document.patch";
+    if given.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut read = Vec::with_capacity(given.len());
+    for (i, bytes) in given.iter().enumerate() {
+        let unread = super::links::kept_unread(bytes);
+        let r = super::fileio::raster_image(bytes).map_err(|e| bad(C, format!("images[{i}]: {e}")))?;
+        let Some(on) = shown.get(&r.key) else {
+            return Err(bad(C, format!("images[{i}] is shown by no image of the patched document (its key is {})", r.key)));
+        };
+        let (w, h) = (r.width, r.height);
+        if let Some((iw, ih)) = on.sizes.iter().find(|&&size| size != (w, h)) {
+            return Err(bad(
+                C,
+                format!("images[{i}] is {w} × {h} pixels, but an image showing it is {iw} × {ih}; write the image's width and height with its key"),
+            ));
+        }
+        let file = vectorcraft_doc::links::hash_bytes(bytes);
+        read.push(GivenPicture { key: r.key, file, len: bytes.len() as u64, unread, blob: r.blob });
+    }
+    let mut named = vec![];
+    for (key, on) in shown.iter().filter(|(k, _)| read.iter().any(|g| &g.key == *k)) {
+        // A link the patch left as it is still names its file: where the document holds only its
+        // preview, the picture given becomes that file's pixels, so it must be the file the link
+        // names (a key is a 64-bit hash of what is kept, which two files can share).
+        let held = doc.images.get(key).is_some_and(|b| !b.is_proxy());
+        for l in on.linked.iter().filter(|l| !l.untouched || !held) {
+            check_given_link(l, key, &read)?;
+            if l.untouched {
+                named.push((key.as_str(), &l.link));
+            }
+        }
+    }
+    let keys: Vec<String> = read.iter().map(|g| g.key.clone()).collect();
+    let order = store_order(&read, &named);
+    let mut read: Vec<Option<GivenPicture>> = read.into_iter().map(Some).collect();
+    for i in order {
+        let Some(g) = read.get_mut(i).and_then(Option::take) else { continue };
+        let linked = shown.get(&g.key).is_some_and(|on| !on.linked.is_empty());
+        let blob = super::links::readable(g.blob, g.unread, linked).map_err(|e| bad(C, format!("images[{i}]: {e}")))?;
+        super::links::store_image(doc, &g.key, blob, linked);
+    }
+    Ok(keys)
+}
+
+/// The order to keep the pictures `read` in (indexes into it): the first kept under a key is the
+/// one the document holds ([`super::links::store_image`] keeps it), so for each key of `named`
+/// (the keys of links the patch left as they are, the document holding only a preview, with the
+/// link) the file its link names comes first; the others follow as given.
+fn store_order(read: &[GivenPicture], named: &[(&str, &vectorcraft_doc::LinkInfo)]) -> Vec<usize> {
+    let mut order: Vec<usize> = vec![];
+    for &(key, link) in named {
+        let Some(i) = read.iter().position(|g| g.key == key && names_file(link, g)) else { continue };
+        if !order.iter().any(|&j| read.get(j).is_some_and(|g| g.key == key)) {
+            order.push(i);
+        }
+    }
+    let first = order.clone();
+    order.extend((0..read.len()).filter(|i| !first.contains(i)));
+    order
+}
+
+/// Whether `link` names the file of picture `g` by what it records: its hash (when it has one)
+/// and its size (when it has one).
+fn names_file(link: &vectorcraft_doc::LinkInfo, g: &GivenPicture) -> bool {
+    link.hash.as_ref().is_none_or(|h| *h == g.file) && link.size.is_none_or(|s| s == g.len)
+}
+
+/// Linked image `l`, which shows `key`, describes the file of one of the pictures given (`read`)
+/// as [`keep_patch_images`] asks: one the patch left as it is ([`LinkedShow::untouched`]) only by
+/// its `hash` and `size`, which it keeps from reading its file with its time and sidecar.
+fn check_given_link(l: &LinkedShow, key: &str, read: &[GivenPicture]) -> Result<()> {
+    const C: &str = "document.patch";
+    let (id, link) = (l.id.0, &l.link);
+    let files: Vec<&GivenPicture> = read.iter().filter(|g| g.key == key).collect();
+    let named: Vec<&GivenPicture> = files.iter().copied().filter(|g| link.hash.as_ref().is_none_or(|h| *h == g.file)).collect();
+    if named.is_empty() {
+        let given = match files.first() {
+            _ if l.untouched => "; give the file it names".to_string(),
+            Some(g) => format!("; write the link with the file's hash {} and size {}", g.file, g.len),
+            None => String::new(),
+        };
+        return Err(bad(C, format!("linked image {id} shows {key}, but its link ({}) names another file than any given for it{given}", link.path)));
+    }
+    if let Some(size) = link.size.filter(|&s| !named.iter().any(|g| g.len == s)) {
+        // A link without a hash takes any of the files given for its key: name each one's size.
+        // Each size once, in the order given.
+        let mut sizes: Vec<u64> = vec![];
+        for g in &named {
+            if !sizes.contains(&g.len) {
+                sizes.push(g.len);
+            }
+        }
+        let files = match (named.as_slice(), sizes.as_slice()) {
+            ([one], _) => format!("its file is {} bytes", one.len),
+            (_, [each]) => format!("the files given for it are {each} bytes each"),
+            (_, sizes) => {
+                let sizes: Vec<String> = sizes.iter().map(u64::to_string).collect();
+                let (last, rest) = sizes.split_last().map_or((String::new(), &[][..]), |(l, r)| (l.clone(), r));
+                format!("the files given for it are {} and {last} bytes", rest.join(", "))
+            }
+        };
+        let fix = if l.untouched { "give the file it names" } else { "write its size or leave it out" };
+        return Err(bad(C, format!("linked image {id}'s link ({}) records a size of {size} bytes, but {files}; {fix}", link.path)));
+    }
+    // A link the patch left as it is keeps what reading its file recorded.
+    if !l.untouched && (link.modified.is_some() || link.sidecar.is_some()) {
+        return Err(bad(
+            C,
+            format!(
+                "linked image {id}'s link ({}) records a modified time or a sidecar's, which only reading its file gives; leave modified and sidecar out",
+                link.path
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// `before` as reading its saved file would make it, with what reading noted, when that differs
@@ -1139,7 +1554,7 @@ fn undo(s: &mut Session, _: &Value) -> Result<Value> {
     let marks = s.gradient_marks();
     let paint = s.paint.clone();
     let st = s.doc_mut()?;
-    let e = st.history.undo.pop().ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
+    let e = st.history.pop_undo().ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
     let (uid, restored) = (st.uid, e.gradient_marks);
     let marks = if let Some((_, after)) = &e.color_mode_paints { marks.matching_defaults(&paint, after) } else { marks };
     let label = e.label.clone();
@@ -1158,7 +1573,7 @@ fn undo(s: &mut Session, _: &Value) -> Result<Value> {
     turned.color_mode_paints = e.color_mode_paints;
     turned.gradient_marks = restored.map(|step| marks.undoing(step));
     turned.recost_paints();
-    st.history.redo.push(turned);
+    st.history.push_redo(turned);
     st.history.trim();
     st.history_restores += 1;
     st.revision += 1;
@@ -1188,7 +1603,7 @@ fn redo(s: &mut Session, _: &Value) -> Result<Value> {
     let marks = s.gradient_marks();
     let paint = s.paint.clone();
     let st = s.doc_mut()?;
-    let e = st.history.redo.pop().ok_or_else(|| EngineError::Other("nothing to redo".into()))?;
+    let e = st.history.pop_redo().ok_or_else(|| EngineError::Other("nothing to redo".into()))?;
     let (uid, restored) = (st.uid, e.gradient_marks);
     let marks = if let Some((before, _)) = &e.color_mode_paints { marks.matching_defaults(&paint, before) } else { marks };
     let label = e.label.clone();
@@ -1207,7 +1622,7 @@ fn redo(s: &mut Session, _: &Value) -> Result<Value> {
     turned.color_mode_paints = e.color_mode_paints;
     turned.gradient_marks = restored.map(|step| step.redoing(marks));
     turned.recost_paints();
-    st.history.undo.push(turned);
+    st.history.push_undo(turned);
     st.history.trim();
     st.history_restores += 1;
     st.revision += 1;
@@ -1237,8 +1652,7 @@ fn clear_history(s: &mut Session, _: &Value) -> Result<Value> {
     settle_interaction(s)?;
     let st = s.doc_mut()?;
     let cleared = st.history.undo.len() + st.history.redo.len();
-    st.history.undo.clear();
-    st.history.redo.clear();
+    st.history.clear();
     st.revision += 1;
     Ok(json!({ "cleared": cleared }))
 }

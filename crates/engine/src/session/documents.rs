@@ -136,7 +136,9 @@ impl Session {
             trace_preset_changes: Default::default(),
             ui_language: None,
             journal_note: Default::default(),
+            journal_drop: vec![],
             note_depth: 1,
+            journal_owned: true,
             journal_query: false,
             defaults_only_ran: None,
             explicit_undo_group: None,
@@ -549,6 +551,8 @@ impl Session {
         let old = &self.docs[index];
         let mut st = DocState::new(doc, old.path.clone());
         st.history.limit = old.history.limit;
+        // Its history's count of changes goes on, the revert one more (History::moves).
+        st.history.moves = old.history.moves + 1;
         // Same open document (caches keyed by uid stay valid); a new revision redraws it.
         st.uid = old.uid;
         st.activated = old.activated;

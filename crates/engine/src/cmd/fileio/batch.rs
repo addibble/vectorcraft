@@ -36,6 +36,7 @@ pub(super) fn batch(s: &mut Session, p: &Value) -> Result<Value> {
         super::super::edit::settle_interaction(s)?;
         s.plugin_events_batch_settled(open);
     }
+    let steps = super::super::edit::history_steps(s);
     let saved = (s.paint.clone(), s.fill_active, s.draw_mode, s.draw_inside, s.clipboard.clone(), s.untitled_counter, s.explicit_undo_group.clone());
     let (clipboard_copied, copies) = (s.clipboard_copied, s.copies);
     let gradient_marks = s.gradient_marks();
@@ -107,7 +108,9 @@ pub(super) fn batch(s: &mut Session, p: &Value) -> Result<Value> {
         s.note_shape_drawn("command.batch", &entry);
         s.journal.push(("command.batch".into(), entry));
     }
-    Ok(json!({ "results": results }))
+    let mut answer = json!({ "results": results });
+    super::super::edit::answer_history_step(s, &steps, &mut answer);
+    Ok(answer)
 }
 
 /// Run the steps → their results. Each runs inside an interaction of the document active when it

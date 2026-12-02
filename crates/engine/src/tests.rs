@@ -3126,7 +3126,7 @@ fn document_patch_edits_the_model_at_query_pointers_as_one_undo_step() {
         )
         .unwrap();
     let copy_id = s.doc().unwrap().doc.layers[0].children().unwrap()[1].id.0;
-    assert_eq!(r, json!({"applied": 3, "freshIds": 1, "newIds": [copy_id], "newArtboardIds": []}));
+    assert_eq!(r, json!({"applied": 3, "freshIds": 1, "newIds": [copy_id], "newArtboardIds": [], "madeStep": true, "historyStep": 2}));
     let d = s.doc().unwrap().doc.clone();
     assert_eq!(d.node(NodeId(a)).unwrap().opacity, 0.5);
     let copy = d.layers[0].children().unwrap()[1].clone();
@@ -3152,6 +3152,817 @@ fn document_patch_edits_the_model_at_query_pointers_as_one_undo_step() {
     assert_eq!(s.doc().unwrap().doc, before);
     assert!(s.execute("document.patch", &json!({"patch": []})).is_err());
     assert!(s.execute("document.patch", &json!({"patch": [{"op": "frobnicate", "path": "/x"}]})).is_err());
+}
+
+/// `document.patch` with `images` changes what a picture shows, which the JSON does not hold: the
+/// patch writes the image's new key and size, the picture's bytes come beside it, kept under that
+/// key (a linked image's with its preview, as Relink keeps it), in one undo step. A picture no
+/// image shows is refused, and nothing changes.
+#[test]
+fn document_patch_takes_the_pictures_its_images_show() {
+    use vectorcraft_format::base64_encode;
+    let mut s = session();
+    let red = links::png(4, 4, [255, 0, 0]);
+    let blue = links::png(300, 150, [0, 0, 255]);
+    let placed = s.execute("file.place", &json!({"name": "red.png", "dataBase64": base64_encode(&red), "at": [50, 50]})).unwrap();
+    let id = placed["ids"][0].as_u64().unwrap();
+
+    let old = match &s.doc().unwrap().doc.node(NodeId(id)).unwrap().kind {
+        NodeKind::Image(im) => Some(im.key.clone()),
+        _ => None,
+    }
+    .expect("the placed picture is an image");
+    let blue_key = crate::cmd::fileio::raster_image(&blue).unwrap().key;
+    let image = |s: &Session| {
+        match &s.doc().unwrap().doc.node(NodeId(id)).unwrap().kind {
+            NodeKind::Image(im) => Some(im.clone()),
+            _ => None,
+        }
+        .expect("the placed picture is an image")
+    };
+    let shown = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {id}].kind")})).unwrap()["matches"][0]["pointer"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let swap = |key: &str| {
+        json!([
+            {"op": "replace", "path": format!("{shown}/key"), "value": key},
+            {"op": "replace", "path": format!("{shown}/width"), "value": 300},
+            {"op": "replace", "path": format!("{shown}/height"), "value": 150},
+        ])
+    };
+    let before = s.doc().unwrap().doc.clone();
+    // A picture nothing shows: refused.
+    let err = s
+        .execute(
+            "document.patch",
+            &json!({"patch": [{"op": "replace", "path": "/artboards/0/name", "value": "x"}], "images": [base64_encode(&blue)]}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("shown by no image"), "{err}");
+    let err = s.execute("document.patch", &json!({"patch": swap(&blue_key), "images": ["not base64!"]})).unwrap_err().to_string();
+    assert!(err.contains("not base64"), "{err}");
+    assert_eq!(s.doc().unwrap().doc, before, "nothing changed");
+
+    let r = s.execute("document.patch", &json!({"label": "Show blue", "patch": swap(&blue_key), "images": [base64_encode(&blue)]})).unwrap();
+    assert_eq!(r["keys"], json!([blue_key.clone()]));
+    let im = image(&s);
+    assert_eq!((im.key.as_str(), im.width, im.height), (blue_key.as_str(), 300, 150));
+    let blob = s.doc().unwrap().doc.images.get(&blue_key).cloned().unwrap();
+    assert!(!blob.is_proxy() && blob.proxy.is_none(), "an embedded image's picture, whole");
+    assert_eq!(s.doc().unwrap().history.undo.last().unwrap().label, "Show blue");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(image(&s).key, old, "one undo step");
+
+    // A linked image's picture is kept with its preview, as Relink keeps one. Its link names the
+    // file given by its hash, or, recording none, takes a picture that decodes to its key, as Links
+    // finds a file for it.
+    let linked = |link: Value| {
+        let mut patch = swap(&blue_key);
+        patch.as_array_mut().unwrap().push(json!({"op": "add", "path": format!("{shown}/link"), "value": link}));
+        json!({"patch": patch, "images": [base64_encode(&blue)]})
+    };
+    let hash = vectorcraft_doc::links::hash_bytes(&blue);
+    for link in [json!({"path": "pictures/blue.png"}), json!({"path": "pictures/blue.png", "relative": "pictures/blue.png", "hash": hash})] {
+        s.execute("document.patch", &linked(link.clone())).unwrap_or_else(|e| panic!("{link}: {e}"));
+        assert!(image(&s).link.is_some());
+        let blob = s.doc().unwrap().doc.images.get(&blue_key).cloned().unwrap();
+        assert!(blob.proxy.is_some(), "a linked picture larger than a preview gets one");
+        s.execute("edit.undo", &json!({})).unwrap();
+    }
+}
+
+/// `document.patch {images}` is held to its description: a misspelled key is refused, not
+/// ignored (the description parses, so its keys are checked).
+#[test]
+fn document_patch_refuses_a_misspelled_images_key() {
+    let mut s = session();
+    let err = s.execute("document.patch", &json!({"patch": [], "imgaes": []})).unwrap_err().to_string();
+    assert!(err.contains("unknown parameter `imgaes`; did you mean `images`?"), "{err}");
+}
+
+/// A picture is refused when an image that shows it has another pixel size: it would draw
+/// stretched. The patch writes the image's size with its key.
+#[test]
+fn document_patch_refuses_a_picture_of_another_size() {
+    use vectorcraft_format::base64_encode;
+    let mut s = session();
+    let red = links::png(4, 4, [255, 0, 0]);
+    let blue = links::png(300, 150, [0, 0, 255]);
+    let placed = s.execute("file.place", &json!({"name": "red.png", "dataBase64": base64_encode(&red), "at": [50, 50]})).unwrap();
+    let id = placed["ids"][0].as_u64().unwrap();
+    let blue_key = crate::cmd::fileio::raster_image(&blue).unwrap().key;
+    let shown = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {id}].kind")})).unwrap()["matches"][0]["pointer"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let before = s.doc().unwrap().doc.clone();
+    let patch = json!([{"op": "replace", "path": format!("{shown}/key"), "value": blue_key}]);
+    let err = s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]})).unwrap_err().to_string();
+    assert!(err.contains("300 × 150") && err.contains("4 × 4"), "{err}");
+    assert_eq!(s.doc().unwrap().doc, before, "nothing changed");
+}
+
+/// The patch's operations are checked before any picture is read (its base64 alone is checked
+/// first): a patch that can't apply is refused for that, whatever its pictures hold.
+#[test]
+fn document_patch_checks_its_operations_before_its_pictures() {
+    let mut s = session();
+    let junk = vectorcraft_format::base64_encode(b"not a picture");
+    let err = s.execute("document.patch", &json!({"patch": [{"op": "remove", "path": "/no/such/field"}], "images": [junk]})).unwrap_err().to_string();
+    assert!(err.contains("/no/such/field") && !err.contains("images[0]"), "the operation is refused, not the picture: {err}");
+}
+
+/// `images` past the count `document.patch` takes, or holding anything but a string, or a string
+/// that does not decode as base64, is refused, and the document is left as it was.
+#[test]
+fn document_patch_refuses_too_many_pictures_and_one_not_a_string() {
+    use vectorcraft_format::base64_encode;
+    let mut s = session();
+    let red = base64_encode(&links::png(4, 4, [255, 0, 0]));
+    let rename = json!([{"op": "replace", "path": "/artboards/0/name", "value": "x"}]);
+    let before = s.doc().unwrap().doc.clone();
+    let many = vec![red.clone(); 65];
+    let err = s.execute("document.patch", &json!({"patch": rename, "images": many})).unwrap_err().to_string();
+    assert!(err.contains("at most 64 images"), "{err}");
+    let err = s.execute("document.patch", &json!({"patch": rename, "images": [red, 7]})).unwrap_err().to_string();
+    assert!(err.contains("images[1] is a picture file's bytes as base64"), "{err}");
+    let err = s.execute("document.patch", &json!({"patch": rename, "images": ["!!!"]})).unwrap_err().to_string();
+    assert!(err.contains("images[0] is not base64"), "{err}");
+    assert_eq!(s.doc().unwrap().doc, before, "nothing changed");
+}
+
+/// A picture past what a decode may take is taken and said to be shown at reduced size, as Place
+/// says it; one within the allowance is said nothing of.
+#[test]
+fn document_patch_says_a_picture_is_shown_at_reduced_size() {
+    use vectorcraft_format::base64_encode;
+    let mut s = session();
+    for (bytes, (w, h), said) in [
+        (linkspanel::png_header(40_000, 40_000), (40_000, 40_000), json!(["an image of 40000 × 40000 pixels is shown at reduced size"])),
+        (links::png(4, 4, [255, 0, 0]), (4, 4), Value::Null),
+    ] {
+        let key = vectorcraft_doc::links::hash_bytes(&bytes);
+        let image = json!({"kind": {"type": "image", "key": key, "width": w, "height": h, "xf": [1, 0, 0, 1, 0, 0]}});
+        let patch = json!([{"op": "add", "path": "/layers/0/kind/children/-", "value": image}]);
+        let r = s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&bytes)]})).unwrap();
+        assert_eq!(r["warnings"], said, "{r}");
+    }
+}
+
+/// `document.inspect`'s `historyStep` counts each step made, undone and redone, one each, and
+/// never goes down as old steps are let go: an undo group's or a batch's edits are one step, and a
+/// patch during a drag two (the drag's, then its own).
+#[test]
+fn history_step_counts_steps_made_undone_and_redone_whatever_steps_go() {
+    let mut s = session();
+    let step = |s: &mut Session| s.execute("document.inspect", &json!({"limit": 0})).unwrap()["historyStep"].as_u64().unwrap();
+    let start = step(&mut s);
+    let id = rect(&mut s, 0.0, 0.0, 10.0, 10.0).0;
+    assert_eq!(step(&mut s), start + 1, "a step");
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert_eq!(step(&mut s), start + 3, "undone and redone");
+    s.execute("edit.undoGroup.begin", &json!({"label": "Both"})).unwrap();
+    s.execute("object.move", &json!({"ids": [id], "dx": 5, "dy": 0})).unwrap();
+    s.execute("object.move", &json!({"ids": [id], "dx": 5, "dy": 0})).unwrap();
+    s.execute("edit.undoGroup.end", &json!({})).unwrap();
+    assert_eq!(step(&mut s), start + 4, "an undo group's edits are one step");
+    let moves = json!({"ids": [id], "dx": 1, "dy": 0});
+    s.execute("command.batch", &json!({"commands": [{"command": "object.move", "params": moves}, {"command": "object.move", "params": moves}]}))
+        .unwrap();
+    assert_eq!(step(&mut s), start + 5, "a batch is one step");
+    s.begin_interaction("Move").unwrap();
+    s.preview("object.move", &json!({"ids": [id], "dx": 10, "dy": 0})).unwrap();
+    s.execute("document.patch", &json!({"patch": [{"op": "replace", "path": "/artboards/0/name", "value": "x"}]})).unwrap();
+    assert_eq!(step(&mut s), start + 7, "the drag a patch ends, then the patch");
+    // Old steps let go: the count goes on.
+    s.doc_mut().unwrap().history.limit = 2;
+    for _ in 0..4 {
+        s.execute("object.move", &json!({"ids": [id], "dx": 1, "dy": 0})).unwrap();
+    }
+    assert_eq!(s.doc().unwrap().history.undo.len(), 2);
+    assert_eq!(step(&mut s), start + 11, "four more, two steps kept");
+    // A refused batch gives the history back as it was, its count too.
+    let refused = json!({"commands": [{"command": "object.move", "params": moves}, {"command": "object.move", "params": {"ids": [999_999], "dx": 1, "dy": 0}}]});
+    assert!(s.execute("command.batch", &refused).is_err());
+    assert_eq!(step(&mut s), start + 11, "nothing made");
+    // A history given back as it was (a failed script's) counts as it did then.
+    let mark = s.doc_mut().unwrap().history.mark();
+    rect(&mut s, 0.0, 0.0, 5.0, 5.0);
+    assert_eq!(step(&mut s), start + 12);
+    assert!(s.doc_mut().unwrap().history.put_back(mark));
+    assert_eq!(step(&mut s), start + 11, "given back");
+    // Not when a step under the newest one was removed since: the count is what it is.
+    let at_mark = s.doc().unwrap().history.moves();
+    let mark = s.doc_mut().unwrap().history.mark();
+    rect(&mut s, 0.0, 0.0, 5.0, 5.0);
+    let after_rect = s.doc().unwrap().history.moves();
+    assert!(after_rect > at_mark);
+    s.doc_mut().unwrap().history.undo.remove(0);
+    assert!(!s.doc_mut().unwrap().history.put_back(mark));
+    assert_eq!(s.doc().unwrap().history.moves(), after_rect, "a history not given back as it was keeps its own count");
+}
+
+/// Every change of the undo stack moves `historyStep`, whatever made it: an undo group canceled,
+/// an undo scope canceled, an empty text's step taken back, the steps a perspective drawing folds
+/// into one, Clear History, and a revert (which carries the count on, one more).
+#[test]
+fn history_step_moves_with_every_change_of_the_undo_stack() {
+    let step = |s: &mut Session| s.execute("document.inspect", &json!({"limit": 0})).unwrap()["historyStep"].as_u64().unwrap();
+    let mut s = session();
+    rect(&mut s, 0.0, 0.0, 10.0, 10.0);
+    let rect_step = json!({"x": 20, "y": 20, "width": 10, "height": 10});
+    // An undo group canceled takes its step back.
+    let at = step(&mut s);
+    s.execute("edit.undoGroup.begin", &json!({})).unwrap();
+    s.execute("shape.rectangle", &rect_step).unwrap();
+    s.execute("edit.undoGroup.end", &json!({"cancel": true})).unwrap();
+    assert_eq!(step(&mut s), at + 2, "the group's step made, then taken back");
+    // So does an undo scope canceled.
+    let at = step(&mut s);
+    let scope = s.begin_undo_scope().unwrap();
+    s.execute("shape.rectangle", &rect_step).unwrap();
+    s.end_undo_scope(scope, true);
+    assert_eq!(step(&mut s), at + 2, "the scope's step made, then taken back");
+    // An empty text discarded takes back the step that made it.
+    let e = s.execute("text.create", &json!({"x": 10, "y": 80, "text": ""})).unwrap();
+    let at = step(&mut s);
+    assert_eq!(s.execute("text.discardEmpty", &json!({"id": e["id"]})).unwrap(), json!({"removed": true}));
+    assert_eq!(step(&mut s), at + 1, "the empty text's step taken back");
+    // Clear History.
+    let at = step(&mut s);
+    s.execute("edit.clearHistory", &json!({})).unwrap();
+    assert_eq!(step(&mut s), at + 1, "cleared");
+    // Clear History with only redo steps left (review round 15).
+    rect(&mut s, 0.0, 0.0, 5.0, 5.0);
+    s.execute("edit.undo", &json!({})).unwrap();
+    let at = step(&mut s);
+    assert_eq!(s.execute("edit.clearHistory", &json!({})).unwrap()["cleared"], json!(1));
+    assert_eq!(step(&mut s), at + 1, "the redo steps cleared");
+    // A script reads the document's own count: its working copy's history starts empty without
+    // counting (review round 15). After the run the script's changes are one step.
+    rect(&mut s, 0.0, 0.0, 5.0, 5.0);
+    let at = step(&mut s);
+    let read = "vc.log(vc.run('document.inspect', {limit: 0}).historyStep); vc.run('shape.rectangle', {x: 0, y: 0, width: 5, height: 5}); vc.log(vc.run('document.inspect', {limit: 0}).historyStep);";
+    let r = s.execute("script.run", &json!({"source": read, "name": "step.js"})).unwrap();
+    assert_eq!(r["log"], json!([at, at + 1]), "{r}");
+    assert_eq!(step(&mut s), at + 1, "the run's one step");
+    // A perspective drawing: its steps folded into one.
+    let (mut p, _) = persp_select::persp_session();
+    p.execute("perspective.grid.show", &json!({"visible": true})).unwrap();
+    p.execute("perspective.plane.set", &json!({"plane": "left"})).unwrap();
+    let at = step(&mut p);
+    let undo = p.doc().unwrap().history.undo.len();
+    p.execute("perspective.draw", &json!({"command": "shape.flare", "params": {"cx": 300, "cy": 380, "diameter": 40}})).unwrap();
+    assert_eq!(p.doc().unwrap().history.undo.len(), undo + 1, "one step");
+    assert_eq!(step(&mut p), at + 3, "two steps made, then folded into one");
+    // A revert carries the count on, one more.
+    let dir = links::Folder::new("history-step-revert");
+    s.execute("file.saveAs", &json!({"path": dir.file("revert.vectorcraft")})).unwrap();
+    s.execute("shape.rectangle", &rect_step).unwrap();
+    let at = step(&mut s);
+    s.execute("file.revert", &json!({})).unwrap();
+    assert_eq!(step(&mut s), at + 1, "reverted");
+}
+
+/// Every change of the undo and redo stacks goes through `History`'s methods, which count it
+/// ([`History::moves`], document.inspect's `historyStep`): no code outside history.rs calls a
+/// method that changes a stack, assigns one, or borrows a whole stack mutably (to change it
+/// through a name of its own, or with `mem::take`, `mem::replace` or `mem::swap`). In this crate
+/// any `.undo` or `.redo` field counts, whatever the `History` is reached through (`h.undo`, a
+/// parameter of its own); in the rest of the workspace, which has undo stacks of its own (the
+/// Recolor Artwork dialog's), those reached as `history.undo` and `history.redo`.
+#[test]
+fn only_history_changes_the_undo_and_redo_stacks() {
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "target") {
+                    sources(&p, out);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let engine = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = engine.parent().and_then(std::path::Path::parent).unwrap();
+    let tests = |p: &std::path::Path| p.components().any(|c| c.as_os_str() == "tests") || p.to_string_lossy().ends_with("tests.rs");
+    let mut found = vec![];
+    for (dir, any_receiver) in [(engine.join("src"), true), (root.join("crates"), false), (root.join("apps"), false)] {
+        let mut files = vec![];
+        sources(&dir, &mut files);
+        for f in files.iter().filter(|f| !f.ends_with("history.rs") && !tests(f) && (any_receiver || !f.starts_with(engine))) {
+            let text = std::fs::read_to_string(f).unwrap();
+            for (line, why) in stack_changes(&text, any_receiver) {
+                found.push(format!("{}:{line}: {why}", f.display()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "change the stacks through History's methods: {found:#?}");
+}
+
+/// Each place in Rust source `text` that changes an undo or redo stack other than in place (a
+/// step's label, its figures): its line and what it does there. The stacks are each `.undo` and
+/// `.redo` field with `any_receiver`, else `history.undo` and `history.redo` alone.
+fn stack_changes(text: &str, any_receiver: bool) -> Vec<(usize, &'static str)> {
+    // Whatever changes a Vec's length or order.
+    const CHANGES: [&str; 44] = [
+        "push",
+        "push_within_capacity",
+        "pop",
+        "pop_if",
+        "truncate",
+        "clear",
+        "drain",
+        "retain",
+        "retain_mut",
+        "insert",
+        "remove",
+        "swap_remove",
+        "extend",
+        "extend_from_slice",
+        "extend_from_within",
+        "append",
+        "split_off",
+        "dedup",
+        "dedup_by",
+        "dedup_by_key",
+        "resize",
+        "resize_with",
+        "splice",
+        "reverse",
+        "rotate_left",
+        "rotate_right",
+        "swap",
+        "sort",
+        "sort_by",
+        "sort_by_key",
+        "sort_unstable",
+        "sort_unstable_by",
+        "sort_unstable_by_key",
+        "extract_if",
+        "clone_from",
+        "select_nth_unstable",
+        "select_nth_unstable_by",
+        "select_nth_unstable_by_key",
+        "fill",
+        "fill_with",
+        "clone_from_slice",
+        "copy_from_slice",
+        "swap_with_slice",
+        "set_len",
+    ];
+    // Whatever lends the whole stack, or part of it, mutably.
+    const LENDS: [&str; 9] =
+        ["as_mut_slice", "as_mut", "deref_mut", "borrow_mut", "as_mut_ptr", "split_at_mut", "split_first_mut", "split_last_mut", "chunks_mut"];
+    // The code without comments, each run of white space one space and none beside a `.` (a
+    // chain split over lines), each character with its line.
+    let mut spaced: Vec<(char, usize)> = vec![];
+    for (n, line) in text.lines().enumerate() {
+        for c in line.split("//").next().unwrap_or("").chars().chain([' ']) {
+            let c = if c.is_whitespace() { ' ' } else { c };
+            if !(c == ' ' && spaced.last().is_some_and(|(l, _)| *l == ' ')) {
+                spaced.push((c, n + 1));
+            }
+        }
+    }
+    let code: Vec<(char, usize)> = (0..spaced.len())
+        .filter(|&i| spaced[i].0 != ' ' || !(i > 0 && spaced[i - 1].0 == '.' || spaced.get(i + 1).is_some_and(|(c, _)| *c == '.')))
+        .map(|i| spaced[i])
+        .collect();
+    let flat: String = code.iter().map(|(c, _)| c).collect();
+    let chars: Vec<char> = flat.chars().collect();
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let path_char = |c: char| ident(c) || matches!(c, '.' | '(' | ')' | '?' | ':');
+    // Where the bracketed run opening at `chars[k]` (`(` or `[`) closes, just past it.
+    let close = |mut k: usize| {
+        let (open, shut) = if chars[k] == '(' { ('(', ')') } else { ('[', ']') };
+        let mut depth = 0;
+        while let Some(c) = chars.get(k) {
+            depth += i32::from(*c == open) - i32::from(*c == shut);
+            k += 1;
+            if depth == 0 {
+                break;
+            }
+        }
+        k
+    };
+    // The function whose call's parentheses hold `chars[i]`, if any (`swap` for
+    // `mem::swap(&mut a, b)`).
+    let enclosing = |mut i: usize| {
+        let mut depth = 0;
+        while i > 0 {
+            i -= 1;
+            match chars[i] {
+                ')' | ']' => depth += 1,
+                '(' | '[' if depth > 0 => depth -= 1,
+                '(' => {
+                    let name: String = chars[..i].iter().rev().take_while(|c| ident(**c)).collect();
+                    return name.chars().rev().collect::<String>();
+                }
+                ';' | '{' | '}' => break,
+                _ => {}
+            }
+        }
+        String::new()
+    };
+    // Whether what is at `k` is assigned to (`= v`, not `==` or `=>`).
+    let assigned_at = |k: usize| {
+        let mut k = k;
+        while chars.get(k) == Some(&' ') {
+            k += 1;
+        }
+        chars.get(k) == Some(&'=') && !matches!(chars.get(k + 1), Some('=' | '>'))
+    };
+    // A step itself, not a field of it, taken out or put in by `mem` (a step replaced, or two
+    // swapped): the call that holds the borrow.
+    // (`at` is where the stack's name is: the call is found from there, past the parentheses of
+    // the expression it is reached through.)
+    let replaced_by_mem = |path_start: usize, at: usize| {
+        let before: String = chars[..path_start].iter().collect();
+        before.trim_end_matches([' ', '*']).ends_with("&mut") && matches!(enclosing(at).as_str(), "swap" | "replace" | "take")
+    };
+    let mut out = vec![];
+    for stack in if any_receiver { [".undo", ".redo"] } else { ["history.undo", "history.redo"] } {
+        let mut from = 0;
+        while let Some(at) = flat[from..].find(stack).map(|i| from + i) {
+            from = at + stack.len();
+            let (start, end) = (flat[..at].chars().count(), flat[..from].chars().count());
+            // Another name (`undone`, `undo_group`, `self.undo_stack`), a method (`.undo()`), or,
+            // for `history.undo`, a longer name ending in `history` (`recolor_history.undo`).
+            if chars.get(end).is_some_and(|c| ident(*c))
+                || chars[end..].iter().find(|c| **c != ' ') == Some(&'(')
+                || (!any_receiver && start > 0 && path_char(chars[start - 1]) && chars[start - 1] != '.')
+            {
+                continue;
+            }
+            // An index: one step (`undo[i]`) is changed in place, whatever is done to it; a range
+            // (`undo[..]`, `undo[1..]`) is the stack's steps, as the stack itself.
+            let mut k = end;
+            while chars.get(k) == Some(&' ') {
+                k += 1;
+            }
+            // The expression the stack is reached through starts here.
+            let mut path_start = start;
+            while path_start > 0 && path_char(chars[path_start - 1]) {
+                path_start -= 1;
+            }
+            // A field of `self` outside history.rs is another type's (`symboledit::Return` keeps a
+            // copy of the redo steps as `self.redo`): History's own methods are all in history.rs.
+            if any_receiver && chars[path_start..start].iter().collect::<String>() == "self" {
+                continue;
+            }
+            let line = code[start].1;
+            if chars.get(k) == Some(&'[') {
+                let open = k;
+                k = close(k);
+                if !chars[open..k].iter().collect::<String>().contains("..") {
+                    // One step: changed in place, unless it is replaced whole (`undo[i] = e`, or
+                    // by `mem::replace`, `mem::take` or `mem::swap`).
+                    let field = chars.get(k) == Some(&'.') || chars.get(k) == Some(&'[');
+                    if !field && (assigned_at(k) || replaced_by_mem(path_start, start)) {
+                        out.push((line, "a step replaced"));
+                    }
+                    continue;
+                }
+            }
+            // One step reached by a method that lends it mutably (`last_mut`, `get_mut(i)`):
+            // changed in place through a field of it, but replaced when it is written whole
+            // (`*undo.last_mut().unwrap() = e`, `mem::replace(undo.last_mut().unwrap(), e)`).
+            // `get_mut` given a range lends the steps, as the stack itself.
+            if chars.get(k) == Some(&'.') {
+                let name: String = chars[k + 1..].iter().take_while(|c| ident(**c)).collect();
+                let call = k + 1 + name.chars().count();
+                if matches!(name.as_str(), "last_mut" | "first_mut" | "get_mut" | "get_unchecked_mut") && chars.get(call) == Some(&'(') {
+                    let shut = close(call);
+                    if chars[call..shut].iter().collect::<String>().contains("..") {
+                        out.push((line, "lent mutably"));
+                        continue;
+                    }
+                    // The step itself, past `.unwrap()`, `.expect(…)` or `?`.
+                    let mut e = shut;
+                    loop {
+                        if chars.get(e) == Some(&'?') {
+                            e += 1;
+                        } else if chars.get(e) == Some(&'.') {
+                            let next: String = chars[e + 1..].iter().take_while(|c| ident(**c)).collect();
+                            let after = e + 1 + next.chars().count();
+                            if matches!(next.as_str(), "unwrap" | "expect") && chars.get(after) == Some(&'(') {
+                                e = close(after);
+                            } else {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    let field = chars.get(e) == Some(&'.') || chars.get(e) == Some(&'[');
+                    let derefd = chars[..path_start].iter().rev().find(|c| **c != ' ') == Some(&'*');
+                    let in_mem = matches!(enclosing(start).as_str(), "swap" | "replace" | "take");
+                    if !field && ((derefd && assigned_at(e)) || in_mem) {
+                        out.push((line, "a step replaced"));
+                    }
+                    continue;
+                }
+            }
+            let rest: String = chars[k..].iter().take(40).collect();
+            let rest = rest.trim_start();
+            let method = rest.strip_prefix('.').map(|r| (r.chars().take_while(|c| ident(*c)).collect::<String>(), r));
+            let called = |names: &[&str]| {
+                method.as_ref().is_some_and(|(name, r)| names.contains(&name.as_str()) && r[name.len()..].trim_start().starts_with('('))
+            };
+            if called(&CHANGES) {
+                out.push((line, "a method that changes the stack"));
+            } else if called(&LENDS) {
+                out.push((line, "lent mutably"));
+            } else if rest.starts_with('=') && !rest.starts_with("==") {
+                out.push((line, "assigned"));
+            } else if !rest.starts_with('.') {
+                // What comes before the expression the stack is reached through (through a
+                // dereference too: `&mut *st.history.undo`).
+                let before: String = chars[..path_start].iter().collect();
+                if before.trim_end_matches([' ', '*']).ends_with("&mut") {
+                    out.push((line, "borrowed whole and mutably"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The guard above finds each way of changing a stack directly, and none of the reads and in-place
+/// changes that leave the stacks as they are.
+#[test]
+fn the_history_guard_finds_each_direct_change_of_a_stack() {
+    for any_receiver in [true, false] {
+        let finds = |code: &str| stack_changes(code, any_receiver).len();
+        for changed in [
+            "st.history.undo.push(e);",
+            "s.doc_mut()?.history.redo.pop();",
+            "st.history.undo\n    .truncate(3);",
+            "st.history.undo = vec![];",
+            "let h = &mut st.history.undo;\nh.truncate(1);",
+            "std::mem::take(&mut st.history.redo);",
+            "std::mem::replace(&mut st.history.undo, v);",
+            "std::mem::swap(&mut a.history.undo, &mut b);",
+            "f(&mut self.history.redo)",
+            "st.history.undo.rotate_right(1);",
+            "st.history.undo.sort_by_key(|e| e.serial);",
+            "st.history.redo.dedup_by_key(|e| e.serial);",
+            "st.history.undo.swap(0, 1);",
+            "st.history.undo. push(e);",
+            "st.history\n    .undo\n    .push(e);",
+            "st.history.undo.extract_if(.., |e| e.big).count();",
+            "st.history.redo.clone_from(&other);",
+            "st.history.undo.select_nth_unstable_by_key(0, |e| e.serial);",
+            "st.history.undo.as_mut_slice().reverse();",
+            "st.history.undo[..].reverse();",
+            "st.history.undo[1..].sort_by_key(|e| e.serial);",
+            "st.history.undo[i] = e;",
+            "st.history.undo[0] = st.history.undo[1].clone();",
+            "std::mem::swap(&mut st.history.undo[0], &mut e);",
+            "std::mem::replace(&mut st.history.redo[i], e);",
+            "*st.history.undo.last_mut().unwrap() = e;",
+            "*st.history.redo.get_mut(i)? = e;",
+            "std::mem::swap(st.history.undo.last_mut().expect(\"a step\"), &mut e);",
+            "st.history.undo.get_mut(1..).unwrap().reverse();",
+            "let h = &mut st.history.undo[..];\nh.reverse();",
+            "let h = &mut *st.history.undo;\nh.clear();",
+        ] {
+            assert_eq!(finds(changed), 1, "{changed}");
+        }
+        for kept in [
+            "let n = st.history.undo.len();",
+            "st.history.undo.last_mut().unwrap().label = l;",
+            "st.history.undo[i].label = l;",
+            "for e in st.history.undo.iter_mut() {}",
+            "if st.history.undo == other {}",
+            "let h = &st.history.undo;",
+            "// st.history.undo.push(e);",
+            "st.history.undone += 1;",
+            "st.history.truncate_undo(2);",
+            "st.history.undo.pushed();",
+            "s.undo();",
+            "st.history.undo_group.push(e);",
+            "let e = &mut st.history.undo[i];\ne.label = l;",
+            "st.history.undo.last_mut().unwrap().label = l;",
+            "std::mem::take(&mut st.history.undo[i].label);",
+            "std::mem::take(&mut st.history.undo.last_mut().unwrap().label);",
+            "if let Some(e) = st.history.undo.last_mut() { e.label = l; }",
+            "if st.history.undo[i] == e {}",
+            "for e in Arc::make_mut(&mut self.redo) { e.relayout = true; }",
+            "st.history.undo[i].label.clear();",
+            "st.history.undo[n - 1].figures.push(f);",
+        ] {
+            assert_eq!(finds(kept), 0, "{kept}");
+        }
+    }
+    // In this crate, whatever the `History` is reached through; elsewhere only as `history`, since
+    // other undo stacks (the Recolor Artwork dialog's) change on their own.
+    for aliased in
+        ["let h = &mut st.history;\nh.undo.push(e);", "fn f(past: &mut History) { past.redo.clear(); }", "self.recolor_history.undo.push(e);"]
+    {
+        assert_eq!(stack_changes(aliased, true).len(), 1, "{aliased}");
+        assert_eq!(stack_changes(aliased, false).len(), 0, "{aliased}");
+    }
+}
+
+/// A `document.patch` step of a `command.batch` ends no interaction: the batch ended the user's
+/// before its first step and runs each step in its own, so the batch stays one undo step.
+#[test]
+fn document_patch_in_a_batch_keeps_the_batch_one_step() {
+    let mut s = session();
+    let a = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    let x = |s: &Session| s.doc().unwrap().doc.bounds_of(&[a], false).unwrap().x0;
+    let x0 = x(&s);
+    let steps = s.doc().unwrap().history.undo.len();
+    let moved = json!({"command": "object.move", "params": {"ids": [a.0], "dx": 5, "dy": 0}});
+    let rename = json!({"command": "document.patch", "params": {"patch": [{"op": "replace", "path": "/artboards/0/name", "value": "x"}]}});
+    s.execute("command.batch", &json!({"commands": [moved, rename, moved]})).unwrap();
+    assert_eq!(s.doc().unwrap().history.undo.len(), steps + 1);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!((x(&s) - x0).abs() < 1e-9 && s.doc().unwrap().doc.artboards[0].name != "x", "one undo takes the whole batch back");
+}
+
+/// The journal keeps a patch with its pictures' keys in place of their bytes, so it never holds
+/// them: replayed where the document holds each picture in full, the entry does what the patch
+/// did, and where it lacks one it is refused, even when the patch touched no image.
+#[test]
+fn document_patch_is_journaled_with_its_pictures_keys() {
+    use vectorcraft_format::base64_encode;
+    let mut s = session();
+    let red = links::png(4, 4, [255, 0, 0]);
+    let blue = links::png(30, 15, [0, 0, 255]);
+    let placed = s.execute("file.place", &json!({"name": "red.png", "dataBase64": base64_encode(&red), "at": [50, 50]})).unwrap();
+    let id = placed["ids"][0].as_u64().unwrap();
+    let blue_key = crate::cmd::fileio::raster_image(&blue).unwrap().key;
+    let at = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {id}].kind")})).unwrap()["matches"][0]["pointer"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let patch = json!([
+        {"op": "replace", "path": format!("{at}/key"), "value": blue_key},
+        {"op": "replace", "path": format!("{at}/width"), "value": 30},
+        {"op": "replace", "path": format!("{at}/height"), "value": 15},
+    ]);
+    s.execute("document.patch", &json!({"patch": patch, "images": [base64_encode(&blue)]})).unwrap();
+    let (cmd, p) = s.journal.last().unwrap().clone();
+    assert_eq!((cmd.as_str(), p.get("images"), &p["imageKeys"]), ("document.patch", None, &json!([blue_key.clone()])), "{p}");
+    assert_eq!(p["patch"], patch);
+    // Replayed after an undo, which takes the picture away with the edit: refused.
+    s.execute("edit.undo", &json!({})).unwrap();
+    let before = s.doc().unwrap().doc.clone();
+    let err = s.execute(&cmd, &p).unwrap_err().to_string();
+    assert!(err.contains(&blue_key) && err.contains("imageKeys[0]") && err.contains("place or relink"), "{err}");
+    assert_eq!(s.doc().unwrap().doc, before, "nothing changed");
+    // Where the document holds it (placed again): the same edit.
+    s.execute("file.place", &json!({"name": "blue.png", "dataBase64": base64_encode(&blue), "at": [0, 0]})).unwrap();
+    s.execute(&cmd, &p).unwrap();
+    assert!(matches!(&s.doc().unwrap().doc.node(NodeId(id)).unwrap().kind, NodeKind::Image(im) if im.key == blue_key));
+
+    // A picture given for an image the patch leaves as it is: journaled by its key all the same, so
+    // a replay where the document lacks it is refused rather than doing nothing.
+    let rename = json!([{"op": "replace", "path": "/artboards/0/name", "value": "x"}]);
+    s.execute("document.patch", &json!({"patch": rename, "images": [base64_encode(&blue)]})).unwrap();
+    let (_, p) = s.journal.last().unwrap().clone();
+    assert_eq!(p["imageKeys"], json!([blue_key.clone()]), "{p}");
+    let mut fresh = session();
+    let err = fresh.execute("document.patch", &p).unwrap_err().to_string();
+    assert!(err.contains("doesn't hold picture"), "{err}");
+
+    // imageKeys is the journal's, never given with images.
+    let err =
+        s.execute("document.patch", &json!({"patch": rename, "images": [base64_encode(&blue)], "imageKeys": [blue_key]})).unwrap_err().to_string();
+    assert!(err.contains("one or the other"), "{err}");
+    // Given at all: an empty list of pictures is still images.
+    let err = s.execute("document.patch", &json!({"patch": rename, "images": [], "imageKeys": [blue_key]})).unwrap_err().to_string();
+    assert!(err.contains("one or the other"), "{err}");
+}
+
+/// A preview keeps its params to commit, so `document.patch` takes no pictures there.
+#[test]
+fn document_patch_takes_no_pictures_in_a_preview() {
+    use vectorcraft_format::base64_encode;
+    let mut s = session();
+    let red = base64_encode(&links::png(4, 4, [255, 0, 0]));
+    s.begin_interaction("Patch").unwrap();
+    let rename = json!([{"op": "replace", "path": "/artboards/0/name", "value": "x"}]);
+    let err = s.preview("document.patch", &json!({"patch": rename, "images": [red]})).unwrap_err().to_string();
+    assert!(err.contains("preview"), "{err}");
+}
+
+/// An action.batch's steps (a nested batch's) are journaled as the action, whole, so
+/// `document.patch` takes no pictures there; a top-level command.batch's step is journaled as
+/// itself and takes them, by their keys.
+#[test]
+fn document_patch_takes_no_pictures_in_an_actions_steps() {
+    use vectorcraft_format::base64_encode;
+    let mut s = session();
+    let red = links::png(4, 4, [255, 0, 0]);
+    let blue = links::png(30, 15, [0, 0, 255]);
+    let placed = s.execute("file.place", &json!({"name": "red.png", "dataBase64": base64_encode(&red), "at": [50, 50]})).unwrap();
+    let id = placed["ids"][0].as_u64().unwrap();
+    let key = crate::cmd::fileio::raster_image(&blue).unwrap().key;
+    let at = s.execute("document.query", &json!({"path": format!("$.layers..[?@.id == {id}].kind")})).unwrap()["matches"][0]["pointer"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let patch = json!([
+        {"op": "replace", "path": format!("{at}/key"), "value": key},
+        {"op": "replace", "path": format!("{at}/width"), "value": 30},
+        {"op": "replace", "path": format!("{at}/height"), "value": 15},
+    ]);
+    let step = json!({"command": "document.patch", "params": {"patch": patch, "images": [base64_encode(&blue)]}});
+    s.execute("dataset.new", &json!({"name": "a"})).unwrap();
+    let shows = |s: &Session| matches!(&s.doc().unwrap().doc.node(NodeId(id)).unwrap().kind, NodeKind::Image(im) if im.key == key);
+    let out = match s.execute("action.batch", &json!({"source": "datasets", "commands": [step]})) {
+        Ok(r) => r.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(out.contains("a command another command runs"), "{out}");
+    assert!(!shows(&s), "the step was refused");
+    s.execute("command.batch", &json!({"commands": [step]})).unwrap();
+    assert!(shows(&s));
+    let (cmd, p) = s.journal.last().unwrap().clone();
+    assert_eq!(cmd, "command.batch");
+    assert!(
+        !p.to_string().contains(&base64_encode(&blue)) && p.to_string().contains(&key),
+        "the journal keeps the picture's key, not its bytes: {p}"
+    );
+}
+
+/// The bounds `document.patch`'s description states are the ones it holds to.
+#[test]
+fn document_patch_describes_the_bounds_it_holds_pictures_to() {
+    let params = crate::find_command("document.patch").unwrap().params;
+    let bounds = format!("at most {} and {} MiB in all", crate::cmd::edit::MAX_PATCH_IMAGES, crate::link_sources::MAX_SUPPLIED >> 20);
+    assert!(params.contains(&bounds), "the description says `{bounds}`");
+    let keys = format!("imageKeys?: [picture keys; at most {}]", crate::cmd::edit::MAX_PATCH_IMAGES);
+    assert!(params.contains(&keys), "the description says `{keys}`");
+}
+
+/// The pictures are read last: a patched document a file can't hold is refused for that, whatever
+/// the pictures hold.
+#[test]
+fn document_patch_reads_its_pictures_after_the_read_back_check() {
+    let mut s = session();
+    let junk = vectorcraft_format::base64_encode(b"not a picture");
+    let err = s
+        .execute("document.patch", &json!({"patch": [{"op": "add", "path": "/raster_effects_ppi", "value": 5000}], "images": [junk]}))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("/raster_effects_ppi") && !err.contains("images[0]"), "{err}");
+}
+
+/// Each picture is read and checked in turn: the first refused stops the reading, so a later
+/// picture is never decoded.
+#[test]
+fn document_patch_stops_at_the_first_picture_refused() {
+    use vectorcraft_format::base64_encode;
+    let mut s = session();
+    let red = base64_encode(&links::png(4, 4, [255, 0, 0]));
+    let rename = json!([{"op": "replace", "path": "/artboards/0/name", "value": "x"}]);
+    let junk = base64_encode(b"not a picture");
+    let err = s.execute("document.patch", &json!({"patch": rename, "images": [red, junk]})).unwrap_err().to_string();
+    assert!(err.contains("images[0] is shown by no image"), "{err}");
+}
+
+/// A picture an image the patch adds shows is decoded to check its pixels: one cut short in them
+/// is refused, and the document is left as it was.
+#[test]
+fn document_patch_refuses_a_picture_whose_pixels_cant_be_read() {
+    use vectorcraft_format::base64_encode;
+    let mut s = session();
+    let mut cut = links::png(4, 4, [255, 0, 0]);
+    let idat = cut.windows(4).position(|w| w == b"IDAT").unwrap();
+    cut.truncate(idat + 6);
+    let key = vectorcraft_doc::links::hash_bytes(&cut);
+    let image = json!({"kind": {"type": "image", "key": key, "width": 4, "height": 4, "xf": [1, 0, 0, 1, 0, 0]}});
+    let before = s.doc().unwrap().doc.clone();
+    let err = s
+        .execute(
+            "document.patch",
+            &json!({"patch": [{"op": "add", "path": "/layers/0/kind/children/-", "value": image}], "images": [base64_encode(&cut)]}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("images[0]") && err.contains("can't be read"), "{err}");
+    assert_eq!(s.doc().unwrap().doc, before, "nothing changed");
+}
+
+/// The pictures' bytes are bounded before any is decoded, in all, not only by count.
+#[test]
+fn document_patch_bounds_its_pictures_bytes() {
+    use vectorcraft_format::base64_encode;
+    let red = base64_encode(&links::png(4, 4, [255, 0, 0]));
+    let within = red.len() / 4 * 3 + 8;
+    assert_eq!(crate::cmd::edit::patch_images_within(&json!({"images": [red]}), within).unwrap().len(), 1);
+    let err = crate::cmd::edit::patch_images_within(&json!({"images": [red, red]}), within).unwrap_err().to_string();
+    assert!(err.contains("larger than"), "{err}");
 }
 
 /// `document.query`, `document.patch` and `document.schema` read the document's JSON as the model
@@ -5468,7 +6279,7 @@ fn a_panic_rolls_back_other_documents_and_keeps_the_active_one() {
     let second_before = s.docs[1].doc.clone();
     let steps = s.docs[1].history.undo.len();
     let r = s.run_guarded("test.panic", |s| {
-        s.docs[1].history.undo.clear();
+        s.docs[1].history.clear();
         Arc::make_mut(&mut s.docs[1].doc).remove(second)?;
         s.run_nested(|_| panic!("boom"))
     });
@@ -5586,7 +6397,7 @@ fn malformed_ids_are_refused_by_commands_that_default_to_the_selection() {
             if !same {
                 let st = s.doc_mut().unwrap();
                 (st.doc, st.selection, (st.isolation, st.mask_view)) = (doc, selection, modes);
-                st.history.undo.truncate(undo);
+                st.history.truncate_undo(undo);
             }
         }
     }

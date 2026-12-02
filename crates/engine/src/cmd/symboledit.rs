@@ -300,7 +300,7 @@ impl Return {
         if !st.history.redo.is_empty() || !entered.is_some_and(|e| changed_outside_history_only(&e, &st.doc)) {
             return false;
         }
-        let Some(entry) = st.history.undo.pop_if(|entry| before.as_ref().is_some_and(|b| Arc::ptr_eq(b, &entry.doc))) else { return false };
+        let Some(entry) = st.history.pop_undo_if(|entry| before.as_ref().is_some_and(|b| Arc::ptr_eq(b, &entry.doc))) else { return false };
         let now = std::mem::replace(&mut st.doc, entry.doc);
         if st.doc.unknown != now.unknown || st.doc.export_settings != now.export_settings || st.doc.grid != now.grid {
             let d = Arc::make_mut(&mut st.doc);
@@ -310,7 +310,7 @@ impl Return {
         }
         st.selection = Arc::unwrap_or_clone(entry.selection);
         st.selection.prune(&st.doc);
-        st.history.redo = Arc::unwrap_or_clone(redo);
+        st.history.set_redo(Arc::unwrap_or_clone(redo));
         st.revision += 1;
         st.rollbacks += 1;
         true

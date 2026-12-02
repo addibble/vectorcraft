@@ -214,6 +214,8 @@ pub struct History {
     pub byte_budget: usize,
     /// Counts the changes made in place to steps below the newest ([`History::put_back`]).
     pub(crate) rewrites: u64,
+    /// [`History::moves`].
+    pub(crate) moves: u64,
     /// Between [`History::mark`] and [`History::release`] or [`History::put_back`].
     pub(crate) held: bool,
     /// The redo steps a new step cleared while held ([`History::clear_redo`]).
@@ -222,7 +224,7 @@ pub struct History {
 
 impl Default for History {
     fn default() -> Self {
-        History { undo: vec![], redo: vec![], limit: 0, byte_budget: default_history_budget(), rewrites: 0, held: false, set_aside: None }
+        History { undo: vec![], redo: vec![], limit: 0, byte_budget: default_history_budget(), rewrites: 0, moves: 0, held: false, set_aside: None }
     }
 }
 
@@ -235,6 +237,7 @@ pub(crate) struct HistoryMark {
     limit: usize,
     byte_budget: usize,
     rewrites: u64,
+    moves: u64,
 }
 
 /// One stack of a [`HistoryMark`].
@@ -275,6 +278,75 @@ impl History {
     /// step (an undo group) changes it; a selection change does not.
     pub fn step(&self) -> (u64, u64) {
         (self.undo.last().map_or(0, |e| e.serial), self.redo.last().map_or(0, |e| e.serial))
+    }
+
+    /// How many times the undo stack was changed: a step made (pushed), undone or taken back
+    /// (popped), or several dropped at once ([`History::truncate_undo`], [`History::clear`]), one each.
+    /// While the document is open it only grows (a revert carries it on), except that a history
+    /// given back as it was ([`History::put_back`], a failed script's) counts as it did then, so two
+    /// readings tell how many changes came between them however many old steps were let go
+    /// meanwhile ([`History::trim`], which changes nothing the user can undo to). An edit merged into
+    /// the newest step (an undo group, such as `command.batch`'s) changes the stack by none. Every
+    /// change of the undo and redo stacks goes through the methods below, so each path counts (a test
+    /// holds every other source file to that).
+    pub fn moves(&self) -> u64 {
+        self.moves
+    }
+
+    /// Pushes undo step `e` (a step made, or one redone).
+    pub(crate) fn push_undo(&mut self, e: HistoryEntry) {
+        self.undo.push(e);
+        self.moves += 1;
+    }
+
+    /// Pops the newest undo step (to undo it, or take it back).
+    pub(crate) fn pop_undo(&mut self) -> Option<HistoryEntry> {
+        self.pop_undo_if(|_| true)
+    }
+
+    /// Pops the newest undo step when `f` holds for it.
+    pub(crate) fn pop_undo_if(&mut self, f: impl FnOnce(&mut HistoryEntry) -> bool) -> Option<HistoryEntry> {
+        let e = self.undo.pop_if(f);
+        self.moves += u64::from(e.is_some());
+        e
+    }
+
+    /// Keeps the oldest `len` undo steps, dropping the newer ones (one change, however many go).
+    pub(crate) fn truncate_undo(&mut self, len: usize) {
+        if len < self.undo.len() {
+            self.undo.truncate(len);
+            self.moves += 1;
+        }
+    }
+
+    /// Removes every undo and redo step (one change when there was a step to remove, an undo step
+    /// or a redo step).
+    pub(crate) fn clear(&mut self) {
+        self.moves += u64::from(!self.undo.is_empty() || !self.redo.is_empty());
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    /// Empties both stacks without counting: a script's working copy of the history, which starts
+    /// with no steps and reads the count the document's own history has.
+    pub(crate) fn empty_for_script(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    /// Pushes redo step `e` (a step undone): it goes with the undo stack's change, which counts.
+    pub(crate) fn push_redo(&mut self, e: HistoryEntry) {
+        self.redo.push(e);
+    }
+
+    /// Pops the next redo step (to redo it): it goes with the undo stack's change, which counts.
+    pub(crate) fn pop_redo(&mut self) -> Option<HistoryEntry> {
+        self.redo.pop()
+    }
+
+    /// Puts `redo` back as the redo steps (as they were before a step now taken back).
+    pub(crate) fn set_redo(&mut self, redo: Vec<HistoryEntry>) {
+        self.redo = redo;
     }
 
     /// The document at row `row` of the History panel, `now` being the document now: the rows before
@@ -323,6 +395,7 @@ impl History {
             limit: self.limit,
             byte_budget: self.byte_budget,
             rewrites: self.rewrites,
+            moves: self.moves,
         };
         self.limit = usize::MAX;
         self.byte_budget = usize::MAX;
@@ -359,6 +432,11 @@ impl History {
         let undo = mark.undo.put_back(&mut self.undo);
         let redo = mark.redo.put_back(&mut self.redo);
         let intact = self.rewrites == mark.rewrites && undo && redo;
+        // The count is the history's own unless it is given back whole: steps removed since went
+        // through it, and giving back its old value would count other changes twice.
+        if intact {
+            self.moves = mark.moves;
+        }
         self.held = false;
         self.limit = mark.limit;
         self.byte_budget = mark.byte_budget;
