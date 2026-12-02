@@ -302,3 +302,42 @@ fn ime_target_survives_edits_and_changes_with_the_document() {
     let second = s.tool_ime_target(v).expect("the new document's type has a target");
     assert_ne!(first.0, second.0, "a document replacement is a new IME owner");
 }
+
+/// `document.patch` clears the selection, so the edit ends before the patch reads the history
+/// (review round 15): the empty type is gone without a trace, the patch's step is the newest, and
+/// its answer's `historyStep` is what `document.inspect` says after it.
+#[test]
+fn a_patch_ends_the_edit_before_its_own_step() {
+    let mut s = session();
+    s.select_tool("type", ViewInfo::default()).unwrap();
+    click(&mut s, 100.0, 100.0);
+    assert!(s.tool_wants_text());
+    let r = s.execute("document.patch", &json!({"patch": [{"op": "replace", "path": "/artboards/0/name", "value": "a"}]})).unwrap();
+    assert!(!s.tool_wants_text());
+    assert!(texts(&s).is_empty());
+    assert_eq!(undo_labels(&s), ["Patch"]);
+    let inspected = s.execute("document.inspect", &json!({"limit": 0})).unwrap()["historyStep"].clone();
+    assert_eq!((&r["madeStep"], &r["historyStep"]), (&json!(true), &inspected), "{r}");
+}
+
+/// Ending the Type tool's edit before a patch leaves any other tool alone: a selection tool lent
+/// to the Pen by a Cmd press stays lent until the release, which the Pen never sees as a press of
+/// its own (no anchor point from a release it was handed mid-gesture).
+#[test]
+fn a_patch_leaves_a_selection_tool_lent_to_another_tool() {
+    let mut s = session();
+    let v = ViewInfo::default();
+    s.execute("shape.rectangle", &json!({"x": 100, "y": 100, "width": 100, "height": 100})).unwrap();
+    s.select_tool("pen", v).unwrap();
+    let cmd = Mods { cmd: true, ..Mods::default() };
+    s.pointer(&PointerEvent { mods: cmd, ..PointerEvent::new(PointerKind::Down, 150.0, 150.0) }, v).unwrap();
+    s.pointer(&PointerEvent { mods: cmd, ..PointerEvent::new(PointerKind::Drag, 160.0, 150.0) }, v).unwrap();
+    let lent = s.tool_id();
+    assert_ne!(lent, "pen", "the Pen lent a selection tool");
+    s.execute("document.patch", &json!({"patch": [{"op": "replace", "path": "/artboards/0/name", "value": "a"}]})).unwrap();
+    assert_eq!(s.tool_id(), lent, "still lent until the release");
+    let objects = s.doc().unwrap().doc.node_count();
+    s.pointer(&PointerEvent { mods: cmd, ..PointerEvent::new(PointerKind::Up, 160.0, 150.0) }, v).unwrap();
+    assert_eq!(s.tool_id(), "pen", "given back at the release");
+    assert_eq!(s.doc().unwrap().doc.node_count(), objects, "the release drew nothing");
+}

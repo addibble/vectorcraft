@@ -830,7 +830,7 @@ impl DocState {
         }
         let mut e = HistoryEntry::kept(label, doc, selection, &self.doc);
         e.effect = effect.filter(|id| crate::history::effect_step_label(id) == Some(e.label.as_str()));
-        self.history.undo.push(e);
+        self.history.push_undo(e);
         self.history.clear_redo();
         self.history.trim();
     }
