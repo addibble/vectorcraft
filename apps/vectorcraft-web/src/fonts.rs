@@ -129,14 +129,17 @@ pub enum HostFontIndex {
 /// before, read for the app's next frame ([`take_indexes`]), all or nothing: an index given by URL is
 /// fetched (https only, checked against its SHA-256 by the browser and again here), and one that
 /// can't be fetched gives nothing of the set. The `n`th index of a set is the host's index `page`
-/// (`page-2`, … after it). The last set given wins. Only the hosting contract calls this (section 7).
+/// (`page-2`, … after it). The last set given wins: answers whether this set replaced one given
+/// earlier that was never taken (still fetching, or read and waiting), which is dropped. Only the
+/// hosting contract calls this (section 7).
 #[allow(dead_code, reason = "the hosting contract's fonts message calls it: the embedding bridge, which a build without one lacks")]
-pub fn give_indexes(list: Vec<HostFontIndex>, ctx: &egui::Context) {
-    let generation = INDEXES.with(|q| q.borrow_mut().start());
-    // An empty set takes every index away (a host withdraws one by leaving it out).
+pub fn give_indexes(list: Vec<HostFontIndex>, ctx: &egui::Context) -> bool {
+    let (generation, replaced) = INDEXES.with(|q| q.borrow_mut().start());
+    // The contract refuses an empty `fonts` list before it gets here (a host withdraws an index by
+    // sending its set again without it).
     if list.len() > MAX_FONT_INDEXES {
         INDEXES.with(|q| q.borrow_mut().finish_and_wake(generation, Err(font_reasons::too_many_indexes(MAX_FONT_INDEXES)), ctx));
-        return;
+        return replaced;
     }
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
@@ -158,6 +161,7 @@ pub fn give_indexes(list: Vec<HostFontIndex>, ctx: &egui::Context) {
         }
         INDEXES.with(|q| q.borrow_mut().finish_and_wake(generation, failed.map_or(Ok(read), Err), &ctx));
     });
+    replaced
 }
 
 /// The Subresource Integrity value, `sha256-<base64>`, of a file whose SHA-256 is `sha256` (64
