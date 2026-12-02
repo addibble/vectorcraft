@@ -54,7 +54,8 @@ impl Channel {
             Self::Parent { window, parent, origin } => {
                 let (parent, origin) = (parent.clone(), origin.clone());
                 let on_message = Closure::<dyn Fn(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
-                    if event.origin() != origin || !event.source().is_some_and(|s| js_sys::Object::is(&s, &parent)) {
+                    // `craft-web-host`'s own rule for who is heard (its `same_source` is private).
+                    if !crate::protocol::same_source(&event.origin(), &origin, event.source().map(|s| js_sys::Object::is(&s, &parent))) {
                         return;
                     }
                     let data = event.data();

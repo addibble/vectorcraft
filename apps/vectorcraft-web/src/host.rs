@@ -26,11 +26,13 @@
 //!   A refusal's `error` begins with the refused message's `type`; the listener is up from the
 //!   start, so one may come before `ready`.
 //!
-//! VectorCraft adds to the contract what a host that stores the app's files needs (`channel`
+//! VectorCraft adds to the contract what a host that stores the app's files needs (`channel.rs`
 //! carries it on the same transport, `protocol` holds its rules):
 //!
 //! - `vectorcraft:open`'s optional `title`: what the document's tab shows in place of `name`. The
-//!   file opens under the host's name for it, which is its path ([`OpenArrival::hosted`]).
+//!   file opens under the host's name for it, which is its path ([`OpenArrival::hosted`]). The
+//!   title is read from the latest `open` heard, for the open `Host` delivers right after it
+//!   (`protocol::TitleSlot`); a bad one refuses that open.
 //! - Every `vectorcraft:save` carries an `id` (a decimal string). A host that answers
 //!   `vectorcraft:saved {id}` says it stored the file, and `ok: false` with an `error` that it
 //!   couldn't. With `saveOnClose` (below), closing a modified document saves it and closes it
@@ -43,6 +45,13 @@
 //! - With `&recovery=parent`, Data Recovery keeps its copies with the host (`parent_store`):
 //!   `vectorcraft:recoveryWrite {name, bytes}` and `vectorcraft:recoveryRemove {name}` to the
 //!   host, and `vectorcraft:recoveryEntries {entries}` from it, giving the entries it keeps.
+//! - `fonts`' answers: `vectorcraft:fontsListed {families}` once the app has taken a set (the families
+//!   its indexes list now), `vectorcraft:failed` when the set is refused (the contract's bounds, an
+//!   index the app couldn't fetch or read: the `error` starts `fonts:`), and `vectorcraft:failed`
+//!   again for a set a later one replaced before the app took it. Every message gets one answer.
+//!   The `n`th index of a set is the host's index `page` (`page-2`, … after it); the last message
+//!   taken wins, however long its fetches take, and a message refused (the contract's bounds,
+//!   bytes the app couldn't copy) changes nothing: the set before it still applies.
 //! - `vectorcraft:taskBar` (from the host, host-only): `{ actions: [{ id, label, icon?, when,
 //!   linked?, enabled? }] }`, the page's own buttons on the Contextual Task Bar for the selections
 //!   `when` names (`image`, `clipGroup`), replacing the last list whole (`protocol::task_bar`).
@@ -100,12 +109,11 @@ pub(crate) use bridge::{Bridge, page_save, post_recovery};
 #[cfg(target_arch = "wasm32")]
 mod bridge {
     use std::cell::{Cell, RefCell};
-    use std::collections::VecDeque;
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use craft_web_host::web::{BytesRefused, FileData, Host, Message};
-    use craft_web_host::{Mode, cleaned_name, file_name};
+    use craft_web_host::web::{BytesRefused, FileData, FontIndexView, Host, Message};
+    use craft_web_host::{FontIndex, Mode, cleaned_name, file_name};
     use vectorcraft_ui_egui::unsaved::{HostAnswer, PostedSave};
     use vectorcraft_ui_egui::{HostTaskBarAction, OpenArrival, VectorcraftApp};
     use wasm_bindgen::JsValue;
@@ -116,23 +124,10 @@ mod bridge {
     use crate::protocol::{self, Field};
     use crate::web::Inbox;
 
-    /// The saves whose answers are waited for, at most: the oldest are forgotten, and an answer
-    /// to one of them changes nothing.
-    const MAX_SENT: usize = 1_024;
-    /// The opens whose `title` is waiting for the open itself, at most.
-    const MAX_TITLES: usize = 256;
-
     thread_local! {
         /// The connected bridge, for the services that are plain functions: the saves
         /// ([`page_save`]) and Data Recovery's writes ([`post_recovery`]).
         static ACTIVE: RefCell<Option<Bridge>> = const { RefCell::new(None) };
-    }
-
-    /// What the host said about the open that `Host` delivers next under this name: its `title`, or
-    /// that the open was refused for it and is not to be opened.
-    struct Titled {
-        name: String,
-        title: Result<Option<String>, ()>,
     }
 
     /// What the bridge holds between a message and the frame that applies it.
@@ -140,23 +135,24 @@ mod bridge {
     struct State {
         /// The last `vectorcraft:configure` heard, until the next frame applies it.
         configured: RefCell<Option<protocol::Configure>>,
-        /// The last save's `id` (the first is 1).
-        last_save: Cell<u64>,
         /// The saves posted since the app last heard of them, each with its id, name and the
         /// document it saved ([`Bridge::follow_saves`]).
         posted: RefCell<Vec<PostedSave>>,
-        /// The saves posted whose answer hasn't come: id and name.
-        sent: RefCell<VecDeque<(u64, String)>>,
+        /// The ids given to saves, and the saves posted whose answer hasn't come.
+        saves: RefCell<protocol::SaveLedger>,
         /// The `vectorcraft:saved` answers heard, until the next frame applies them.
         answers: RefCell<Vec<HostAnswer>>,
-        /// The `title`s of the opens heard, in order, for the opens `Host` delivers.
-        titles: RefCell<VecDeque<Titled>>,
+        /// The `title` of the latest open heard, for the open `Host` delivers after it.
+        titles: RefCell<protocol::TitleSlot>,
         /// Data Recovery's store when the host keeps the copies (`&recovery=parent`).
         recovery: RefCell<Option<Arc<ParentStore>>>,
         /// The host gave recovery entries the app hasn't offered yet.
         offer: Cell<bool>,
         /// The last `vectorcraft:taskBar` heard, until the next frame applies it.
         task_bar: RefCell<Option<Vec<HostTaskBarAction>>>,
+        /// The last `fonts` message heard, until the next frame gives it to the app: each replaces
+        /// the set before it, so one waiting is replaced by a later one.
+        fonts: RefCell<protocol::FontsInbox<Vec<FontIndexView>>>,
         /// The last `vectorcraft:region` heard, until the next frame applies it.
         region: RefCell<Option<protocol::RegionMessage>>,
         /// The last `vectorcraft:masks` heard, until the next frame applies it.
@@ -223,9 +219,11 @@ mod bridge {
                 Message::AttachPdf { name, .. } => {
                     bridge.refuse(&format!("vectorcraft:attach-pdf {name}: VectorCraft opens a PDF with vectorcraft:open; it attaches no pages"))
                 }
+                // The host's font indexes (RFC-0034), copied into the app at its next frame.
+                Message::Fonts { indexes } => bridge.hear_fonts(indexes),
                 // `host` (what the host supports) changes nothing, and the app hands nothing off.
                 // `saved` is read with its `ok` and `error` (`hear`).
-                Message::Host { .. } | Message::Fonts { .. } | Message::Saved { .. } | Message::HandoffDone { .. } => {}
+                Message::Host { .. } | Message::Saved { .. } | Message::HandoffDone { .. } => {}
             });
         }
 
@@ -262,21 +260,18 @@ mod bridge {
             }
         }
 
-        /// An `open`'s `title`, kept for the open `Host` delivers after this ([`Self::open`]). One
-        /// that `Host` won't deliver (no usable name, no bytes) leaves its entry for the next open
-        /// of that name to drop.
+        /// An `open`'s `title`, kept for the open `Host` delivers after this ([`Self::open`]): only
+        /// the latest open is kept, so one `Host` won't deliver (no usable name, no bytes, bytes
+        /// that aren't a buffer) leaves nothing for the next ([`protocol::TitleSlot`]).
         fn hear_open(&self, data: &JsValue) -> Result<(), String> {
-            let Some(name) = cleaned_name(string(data, "name").as_deref()) else { return Ok(()) };
             let given = |key: &str| js_sys::Reflect::get(data, &JsValue::from_str(key)).is_ok_and(|v| !v.is_undefined() && !v.is_null());
-            if !(given("bytes") || given("file")) {
+            let name = cleaned_name(string(data, "name").as_deref()).filter(|_| given("bytes") || given("file"));
+            let Some(name) = name else {
+                self.state.titles.borrow_mut().heard(None);
                 return Ok(());
-            }
+            };
             let title = protocol::title(field(data, "title")).map_err(|e| format!("vectorcraft:open {name}: {e}"));
-            let mut titles = self.state.titles.borrow_mut();
-            if titles.len() >= MAX_TITLES {
-                titles.pop_front();
-            }
-            titles.push_back(Titled { name, title: title.clone().map_err(|_| ()) });
+            self.state.titles.borrow_mut().heard(Some((name, title.clone().map_err(|_| ()))));
             title.map(|_| ())
         }
 
@@ -296,19 +291,17 @@ mod bridge {
 
         fn hear_saved(&self, data: &JsValue) -> Result<(), String> {
             let id = match js_sys::Reflect::get(data, &JsValue::from_str("id")) {
-                Ok(v) => match (v.as_f64(), v.as_string()) {
-                    (Some(n), _) => Field::Given(n),
-                    (None, Some(s)) => protocol::save_id(&s).map_or(Field::Wrong, Field::Given),
-                    (None, None) if v.is_undefined() || v.is_null() => Field::Absent,
-                    (None, None) => Field::Wrong,
+                Ok(v) => match v.as_string() {
+                    Some(s) => protocol::save_id(&s).map_or(Field::Wrong, Field::Given),
+                    None if v.is_undefined() || v.is_null() => Field::Absent,
+                    None => Field::Wrong,
                 },
                 Err(_) => Field::Wrong,
             };
             let saved = protocol::saved(id, boolean(data, "ok"), field(data, "error"))?;
             // The save it answers, by id: an answer to none the app made changes nothing.
-            let mut sent = self.state.sent.borrow_mut();
-            if let Some(at) = sent.iter().position(|(id, _)| *id == saved.id) {
-                let name = sent.remove(at).map(|(_, name)| name).unwrap_or_default();
+            let answered = self.state.saves.borrow_mut().answer(saved.id);
+            if let Some(name) = answered {
                 self.state.answers.borrow_mut().push(HostAnswer { id: saved.id, name, ok: saved.ok, error: saved.error });
             }
             Ok(())
@@ -320,9 +313,22 @@ mod bridge {
         }
 
         fn hear_panel(&self, data: &JsValue) -> Result<(), String> {
+            protocol::room_in_panel_queue(self.state.panels.borrow().len())?;
+            // `content` is counted before the whole is made into text, which is then bounded in all
+            // before it is parsed (`protocol::panel_json`).
+            let too_long = |key: &str| {
+                js_sys::Reflect::get(data, &JsValue::from_str(key))
+                    .is_ok_and(|v| js_sys::Array::is_array(&v) && js_sys::Array::from(&v).length() as usize > protocol::MAX_PANEL_ITEMS)
+            };
+            if too_long("content") {
+                return Err(format!("vectorcraft:panel: `content` is an array of at most {} items", protocol::MAX_PANEL_ITEMS));
+            }
             // Its items nest: read as JSON, the rules in `protocol::panel`.
-            let json = js_sys::JSON::stringify(data).ok().and_then(|s| s.as_string()).and_then(|s| serde_json::from_str(&s).ok());
-            let message = json.ok_or_else(|| "vectorcraft:panel is a plain object".to_string()).and_then(|v| protocol::panel(&v))?;
+            let text = js_sys::JSON::stringify(data).ok().and_then(|s| s.as_string());
+            let message = text
+                .ok_or_else(|| "vectorcraft:panel is a plain object".to_string())
+                .and_then(|t| protocol::panel_json(&t))
+                .and_then(|v| protocol::panel(&v))?;
             self.state.panels.borrow_mut().push(message);
             Ok(())
         }
@@ -361,6 +367,21 @@ mod bridge {
             Ok(())
         }
 
+        /// The contract's `fonts`: a list the bridge refused is answered `failed` (its error starts
+        /// `fonts:`), one it took waits for the app's next frame ([`Self::give_fonts`]), replacing
+        /// one still waiting, which is answered too.
+        fn hear_fonts(&self, indexes: Result<Vec<FontIndexView>, craft_web_host::FontsProblem>) {
+            match indexes {
+                Ok(list) => {
+                    if self.state.fonts.borrow_mut().heard(list) {
+                        self.post_failed(protocol::FONTS_REPLACED);
+                    }
+                    self.wake();
+                }
+                Err(problem) => self.refuse(&problem.to_string()),
+            }
+        }
+
         /// The contract's `open`: the file goes to the inbox as the page script's does, with the
         /// title its `vectorcraft:open` gave ([`Self::hear_open`]).
         fn open(&self, name: Option<&str>, data: &FileData) {
@@ -368,14 +389,7 @@ mod bridge {
                 self.refuse("vectorcraft:open needs the file's `name`: VectorCraft opens a file by its extension");
                 return;
             };
-            let title = {
-                let mut titles = self.state.titles.borrow_mut();
-                // Entries before this one were opens that were never delivered.
-                match titles.iter().position(|t| t.name == name) {
-                    Some(at) => titles.drain(..=at).next_back().map_or(Ok(None), |t| t.title),
-                    None => Ok(None),
-                }
-            };
+            let title = self.state.titles.borrow_mut().take(name);
             // Refused for its title when it was heard, which told the host.
             let Ok(title) = title else { return };
             // Copied before the inbox is locked: the lock is never held across a call into the page.
@@ -444,7 +458,10 @@ mod bridge {
             if let Some(actions) = self.state.task_bar.borrow_mut().take() {
                 app.ui.host_task_bar = actions;
             }
-            for message in std::mem::take(&mut *self.state.panels.borrow_mut()) {
+            // Taken before the loop, whose iterator's borrow would last through it: `post_failed`
+            // in it may bring a message from a page host, which pushes to this queue.
+            let panels = std::mem::take(&mut *self.state.panels.borrow_mut());
+            for message in panels {
                 match message {
                     protocol::PanelMessage::Show(panel) => {
                         let known = app.ui.host_panels.panels.iter().any(|p| p.id == panel.id);
@@ -471,7 +488,12 @@ mod bridge {
         /// After the app's logic (once it has opened what came in): the host's region and tinted
         /// mask, so one marked on a document the same messages opened lands on that document.
         pub(crate) fn mark(&self, app: &mut VectorcraftApp) {
-            match self.state.region.borrow_mut().take() {
+            // Taken first, the borrows dropped before anything is posted: `post_failed` dispatches
+            // at once in page mode, and a host answering with another region or masks message from
+            // inside its listener would otherwise borrow a cell this holds.
+            let region = self.state.region.borrow_mut().take();
+            let masks = self.state.masks.borrow_mut().take();
+            match region {
                 Some(protocol::RegionMessage::Set { image, rect, overlay, editable }) => {
                     if let Err(error) = vectorcraft_ui_egui::host_region::set_region(app, image, rect, overlay.as_deref(), editable) {
                         self.post_failed(&error);
@@ -480,7 +502,7 @@ mod bridge {
                 Some(protocol::RegionMessage::Clear) => vectorcraft_ui_egui::host_region::clear_region(app),
                 None => {}
             }
-            match self.state.masks.borrow_mut().take() {
+            match masks {
                 Some(protocol::MasksMessage::Show { image }) => {
                     if let Err(error) = vectorcraft_ui_egui::host_region::set_masks(app, image) {
                         self.post_failed(&error);
@@ -503,6 +525,45 @@ mod bridge {
                 if let Err(e) = self.channel().post("regionChanged", &[("image", JsValue::from_f64(image.0 as f64)), ("rect", rect.into())], None) {
                     log::error!("vectorcraft-web: couldn't tell the host where its region went: {e}");
                 }
+            }
+        }
+
+        /// The answer to a `fonts` message the app took: the families its font indexes list now
+        /// (`answer`, `{families}` as `set_font_indexes` gives it), so the host knows the set arrived.
+        pub(crate) fn post_fonts_listed(&self, answer: &serde_json::Value) {
+            let families = js_sys::Array::new();
+            for family in protocol::listed_families(answer) {
+                families.push(&JsValue::from_str(&family));
+            }
+            if let Err(e) = self.channel().post("fontsListed", &[("families", families.into())], None) {
+                log::error!("vectorcraft-web: couldn't tell the host which font families its indexes list: {e}");
+            }
+        }
+
+        /// The last font index set the host gave, to the app (`crate::fonts`, which fetches an index
+        /// given by URL first, and keeps the last set given whatever order fetches end in): only the
+        /// host gives them (RFC-0034 section 7). Its bytes are copied now, not when it was heard.
+        pub(crate) fn give_fonts(&self, ctx: &egui::Context) {
+            let Some(views) = self.state.fonts.borrow_mut().take() else { return };
+            let list: Result<Vec<_>, _> = views
+                .iter()
+                .map(|view| {
+                    view.copy().map(|index| match index {
+                        FontIndex::Bytes(bytes) => crate::fonts::HostFontIndex::Bytes(bytes),
+                        FontIndex::Url { url, sha256 } => crate::fonts::HostFontIndex::Url { url, sha256 },
+                    })
+                })
+                .collect();
+            match list {
+                // A set handed on earlier and replaced before the app took it is answered too.
+                Ok(list) => {
+                    if crate::fonts::give_indexes(list, ctx) {
+                        self.post_failed(protocol::FONTS_REPLACED);
+                    }
+                }
+                // A set that couldn't be copied is refused and changes nothing: an earlier one
+                // still being read still applies, as one the contract refused (`hear_fonts`).
+                Err(problem) => self.refuse(&problem.to_string()),
             }
         }
 
@@ -599,19 +660,19 @@ mod bridge {
 
         /// Hand the host a file the app would otherwise download, with the id its answer will carry.
         fn post_save(&self, name: &str, bytes: &[u8], save_as: bool) -> Result<(), String> {
-            let id = self.state.last_save.get().saturating_add(1);
-            self.host().post_save(name, bytes, Some(&id.to_string()), save_as)?;
-            self.state.last_save.set(id);
-            // As the host was told it: a name it can't take is cleaned of folders and control characters.
-            let name = file_name(Some(name), "document");
-            let mut sent = self.state.sent.borrow_mut();
-            if sent.len() >= MAX_SENT {
-                sent.pop_front();
-            }
-            sent.push_back((id, name.clone()));
+            // As the host is told it: a name it can't take is cleaned of folders and control characters.
+            let cleaned = file_name(Some(name), "document");
+            // Recorded before the post: a page host answers from inside the dispatch, and may save
+            // again there. No borrow is held across it.
+            let id = self.state.saves.borrow_mut().begin(&cleaned);
             // The document whose own save (Save, Save As) this is, none for a copy or an export.
             let doc = vectorcraft_ui_egui::unsaved::saving_document();
-            self.state.posted.borrow_mut().push(PostedSave { id, name, doc });
+            self.state.posted.borrow_mut().push(PostedSave { id, name: cleaned, doc });
+            if let Err(e) = self.host().post_save(name, bytes, Some(&id.to_string()), save_as) {
+                self.state.saves.borrow_mut().rollback(id);
+                self.state.posted.borrow_mut().retain(|p| p.id != id);
+                return Err(e);
+            }
             Ok(())
         }
     }
@@ -692,7 +753,19 @@ mod bridge {
         if array.length() as usize > protocol::MAX_RECOVERY_ENTRIES {
             return None;
         }
-        Some(array.iter().map(|e| (string(&e, "name"), bytes(&e))).collect())
+        // A name that isn't an entry's is not copied with its bytes (`protocol::recovery_entries`
+        // refuses it), and the bytes are counted before any is copied.
+        let mut left = protocol::MAX_RECOVERY_BYTES;
+        let mut out = Vec::with_capacity(array.length() as usize);
+        for e in array.iter() {
+            let name = string(&e, "name");
+            let held = js_sys::Reflect::get(&e, &JsValue::from_str("bytes")).ok().unwrap_or(JsValue::UNDEFINED);
+            if name.as_deref().is_some_and(protocol::entry_name_ok) && byte_length(&held).is_some_and(|n| !protocol::take_budget(&mut left, n)) {
+                return None;
+            }
+            out.push((name.clone(), if name.as_deref().is_some_and(protocol::entry_name_ok) { buffer(&held) } else { None }));
+        }
+        Some(out)
     }
 
     /// A `vectorcraft:taskBar`'s `actions`: each action's fields as far as they read (`None`: not an
@@ -720,11 +793,6 @@ mod bridge {
                 })
                 .collect(),
         )
-    }
-
-    /// `bytes` as an `ArrayBuffer` or `Uint8Array`.
-    fn bytes(data: &JsValue) -> Option<Vec<u8>> {
-        buffer(&js_sys::Reflect::get(data, &JsValue::from_str("bytes")).ok()?)
     }
 
     /// A value's length in bytes when it is an `ArrayBuffer` or `Uint8Array`, read without copying it.

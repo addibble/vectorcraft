@@ -5,7 +5,8 @@ it stores what the app saves and exports, which would otherwise be browser downl
 messages are the contract every Craft app's web build speaks, from
 [`craft-web-host`](https://github.com/storytold/craft-libs/tree/main/crates/web-host)
 (storytold/craft-libs#358), with the `vectorcraft:` prefix. VectorCraft's side is
-`apps/vectorcraft-web/src/host.rs`.
+`apps/vectorcraft-web/src/host.rs`, with `channel.rs` carrying the messages VectorCraft adds on the
+same transport.
 
 The page command API, `window.vectorcraft` (`apps/vectorcraft-web/src/api.rs`, from
 [`craft-web-api`](https://github.com/storytold/craft-libs/tree/main/crates/web-api)), sits beside
@@ -52,7 +53,9 @@ The contract's messages are `craft-web-host`'s; VectorCraft adds a few of its ow
 | `vectorcraft:recoveryWrite` | app → host | `name`, `bytes` | with `recovery=parent`: keep Data Recovery entry `name` |
 | `vectorcraft:recoveryRemove` | app → host | `name` | with `recovery=parent`: delete entry `name` |
 | `vectorcraft:recoveryEntries` | host → app | `entries` | with `recovery=parent`: the entries the host keeps |
-| `vectorcraft:taskBar` | host → app | `actions` (array of `{id, label, icon?, when, linked?, enabled?}`) | host-only: the host page's own buttons on the Contextual Task Bar, for the selections `when` names |
+| `vectorcraft:fonts` | host → app | `indexes` | the host's font indexes (RFC-0034), see Fonts below |
+| `vectorcraft:fontsListed` | app → host | `families` | the answer to a `fonts` the app took: the families its indexes list now |
+| `vectorcraft:taskBar` | host → app | `actions` (array of `{id, label, icon?, when, linked?, enabled?, panel?}`) | host-only: the host page's own buttons on the Contextual Task Bar, for the selections `when` names |
 | `vectorcraft:taskBarAction` | app → host | `id`, `selection` (array of numbers) | host-only: the user clicked action `id`, with these objects selected |
 | `vectorcraft:panel` | host → app | `id`, `title`, `anchor` (`taskBar` or `dock`), `content` (array of items); or `id` and `close: true` | host-only: a panel the host page fills, drawn with VectorCraft's widgets |
 | `vectorcraft:panelEvent` | app → host | `panel`, `id`, `kind` (`click` or `change`), `selection` (array of numbers, a click) or `value` (a change) | host-only: the user clicked a button or changed a field of a host panel |
@@ -80,9 +83,12 @@ The contract's messages are `craft-web-host`'s; VectorCraft adds a few of its ow
   Without it the tab shows the file name with its extension. The title is the tab's alone: the
   document keeps `name`, which saves, exports, Document Info, printing and the questions about the
   file go by, so the host's own names come back to it unchanged. Once the document's name changes
-  (Save As) its tab shows the new name. A `title` that isn't such a string refuses the whole open
-  with `vectorcraft:failed`. It is read from the same message as the contract's fields, in the order
-  the messages arrive, so a host sends one message per file.
+  (Save As) its tab shows the new name. A `title` that isn't such a string is answered
+  `vectorcraft:failed`, and the open is not made (when the open itself is also one the contract
+  drops, such as bytes that aren't a buffer, only the contract's refusal applies). It is read from
+  the same message as the contract's fields: the title of an open is that of the latest
+  `vectorcraft:open` heard, so a host sends one message per file and a refused open never gives
+  its title to a later one.
 - **Saving.** Every file the app would otherwise download comes as `vectorcraft:save`: Save,
   Save As, Save a Copy and exports alike, each under its own name (`logo.vectorcraft`,
   `logo.png`), with `saveAs: false`; the host tells them apart by name. `id` numbers the saves
@@ -112,10 +118,30 @@ The contract's messages are `craft-web-host`'s; VectorCraft adds a few of its ow
 - **Refusals.** A message that is refused (an `open` that can't be read, a `configure` or `saved`
   of the wrong shape, …) is answered with `failed` whenever it comes, also before `ready`, since
   the app listens from the moment it loads. Its `error` begins with the refused message's `type`
-  (`vectorcraft:open Logo.svg: …`), so a `failed` whose `error` doesn't is the app failing to
-  start, which only ever comes before `ready`.
-- **The rest of the contract.** `host`, `fonts` and `handoff-done` change nothing
-  (VectorCraft doesn't take host fonts), and an
+  (`vectorcraft:open Logo.svg: …`), or `fonts:` for a `fonts` list, as the contract says, so a
+  `failed` whose `error` is neither is the app failing to start, which only ever comes before `ready`.
+- **Fonts.** `fonts` gives the fonts a page supplies (RFC-0034, Illustrator's Auto-activate Adobe
+  Fonts), in the contract's shape and bounds: 1 to 16 font indexes in craft-font-index format, each its
+  bytes (an `ArrayBuffer` or `Uint8Array` of at most 32 MiB, JSON or gzipped JSON) or an https URL with
+  the index file's SHA-256. Each message gives the page's whole set, in place of the one before: a
+  page adds an index by sending its set again with it, one it leaves out is gone, and the last message
+  taken wins however long its fetches take. A message that is refused (the contract's bounds, or
+  bytes the app couldn't copy) changes nothing: it is answered `failed`, and the set before it, if
+  still waiting or being read, still applies. The `n`th index is read as the source `host:page`
+  (`host:page-2`, … after the first), checked by the suite's font store, all or nothing. Their
+  families are listed in the font menus at once; type set in one fetches the face of exactly its
+  style from the index's URLs, with no referrer and credentials only to the page's origin, and the
+  face joins only when it is the file and font its entry says. Until then, or if it fails, the type
+  draws in the fallback face and Missing Fonts lists it, with Activate to retry. With `?host=parent`
+  only the host gives indexes: no command, script, plug-in or agent can. In page mode
+  (`data-host="page"`) any script in the page can dispatch the event, as the contract says of all
+  its messages. Each message is answered with
+  `vectorcraft:fontsListed` `{ families }` once the app has taken the set (the families its indexes
+  list now), or with `failed` (its `error` starts `fonts:`) for a list the contract refuses, a set
+  the app refused because an index couldn't be fetched or read (which the status line also says),
+  or a set a later message replaced before the app read it. Unlike earlier VectorCraft builds, an
+  empty list is refused, as the contract does: there is no message that takes every index away.
+- **The rest of the contract.** `host` and `handoff-done` change nothing, and an
   `attach-pdf` is answered with `failed` (open a PDF with `vectorcraft:open`); one missing a
   field the contract requires (`bytes`, a whole `page` from 1, three `insertion` numbers, a
   positive `width` and `height`), or carrying a `file` (even beside `bytes`), isn't heard.
@@ -172,7 +198,6 @@ page runs itself.
 - `when` is `image` (one image selected, with the Selection, Direct Selection or Group Selection tool) or `clipGroup` (one clip group selected). Never with the Artboard tool.
 - `linked` (optional, default `false`) shows the action only for a linked picture: the image itself, or the one image a clip group holds directly.
 - `enabled` (optional, default `true`): a disabled action is drawn dimmed and doesn't click. Send the list again to turn it on.
-- `panel` (optional): the id of a host panel anchored to the task bar (below). The action opens and closes that panel as a popover under the bar, the way Shape Properties opens, in place of sending `vectorcraft:taskBarAction`.
 - `panel` (optional): the id of a host panel anchored to the task bar (below). The action opens and closes that panel as a popover under the bar, the way Shape Properties opens, in place of posting `vectorcraft:taskBarAction`.
 
 The actions come after the bar's own, before the Fill and Stroke chips. They are not commands, so
@@ -212,7 +237,7 @@ Ids are 1 to 100 characters and unique in the panel (a row's buttons within the 
 
 ### A host region on an image (host-only)
 
-**`vectorcraft:region`** marks a box on one image of the active document: `{ image, rect: { left, top, right, bottom }, overlay?, editable? }`. `image` is the image's id (as `document.inspect` and `select.set` use), `rect` is in the image's own relative units (0 to 1 from its top-left corner), `overlay` is a PNG (at most 8 MB and 4,096 pixels a side) laid over the whole image with its own alpha, and `editable` (default `false`) lets the user move and resize the box. There is one region at a time: a new message replaces it, and `{ clear: true }` takes it away. An `image` that isn't an image of the active document is refused with `vectorcraft:failed`.
+**`vectorcraft:region`** marks a box on one image of the active document: `{ image, rect: { left, top, right, bottom }, overlay?, editable? }`. `image` is the image's id (as `document.inspect` and `select.set` use), `rect` is in the image's own relative units (0 to 1 from its top-left corner), `overlay` is a PNG (at most 8 MB and 4,096 pixels a side) laid over the whole image with its own alpha, and `editable` (default `false`) lets the user move and resize the box. There is one region at a time: a new message replaces it, and `{ clear: true }` takes it away. A region or masks message is applied once a frame, so one a later message supersedes before then gets no answer. An `image` that isn't an image of the active document is refused with `vectorcraft:failed`.
 
 Both are drawn through the image's own placement, over the art and under the selection's handles, so they follow the image moved, scaled or rotated and the view zoomed, turned or scrolled. When the image is in a clip group whose clip path is a rectangle square to the screen, they are clipped to it. They are drawn only while the document they were marked in is active and the image is there.
 

@@ -21,6 +21,80 @@ pub fn title(title: Field<String>) -> Result<Option<String>, String> {
     }
 }
 
+/// Whether a message event came from the parent window we talk to: it came from `origin`, and its
+/// source is that window (`source_is_parent`: `None` for an event with no source). The same decision,
+/// line for line, as `craft-web-host`'s `same_source` (`web.rs`), which is private to it and so is
+/// repeated for `Channel::listen`: the messages VectorCraft adds are heard under exactly the rule
+/// the contract's are.
+pub fn same_source(event_origin: &str, origin: &str, source_is_parent: Option<bool>) -> bool {
+    event_origin == origin && source_is_parent.is_some_and(|is| is)
+}
+
+/// What the host said about its latest `vectorcraft:open`, for the open `craft-web-host`'s `Host`
+/// delivers right after it (both hear one event, ours first). `Host` drops an open ours can't tell
+/// it will (bytes that aren't an `ArrayBuffer` or `Uint8Array`, a `file` that isn't a `Blob`), so
+/// an earlier entry can't be told from this one's: only the latest open is kept, replaced by every
+/// open heard (one with nothing to deliver clears it), and taken by the open that follows it.
+#[derive(Debug, Default)]
+pub struct TitleSlot {
+    latest: Option<(String, Result<Option<String>, ()>)>,
+}
+
+impl TitleSlot {
+    /// An open for `name` was heard with `title` (`Err`: its title was refused, so it is not to be
+    /// opened); `None` for a message `Host` will not deliver.
+    pub fn heard(&mut self, open: Option<(String, Result<Option<String>, ()>)>) {
+        self.latest = open;
+    }
+
+    /// The title of the open `Host` delivers under `name`: `Err` when that open was refused for its
+    /// title. An open delivered with no entry of this name has no title.
+    pub fn take(&mut self, name: &str) -> Result<Option<String>, ()> {
+        match self.latest.take() {
+            Some((heard, title)) if heard == name => title,
+            _ => Ok(None),
+        }
+    }
+}
+
+/// The saves posted whose answers are waited for, and the ids given: a save is recorded BEFORE it
+/// is posted, since a page host's listener may answer (`vectorcraft:saved`) or save again from
+/// inside the dispatch that posts it; a post that fails is rolled back.
+#[derive(Debug, Default)]
+pub struct SaveLedger {
+    last: u64,
+    sent: std::collections::VecDeque<(u64, String)>,
+}
+
+impl SaveLedger {
+    /// The saves whose answers are waited for, at most: the oldest are forgotten, and an answer to
+    /// one of them changes nothing.
+    pub const MAX_SENT: usize = 1_024;
+
+    /// Record a save of `name` about to be posted → its id (the first is 1).
+    pub fn begin(&mut self, name: &str) -> u64 {
+        let id = self.last.saturating_add(1);
+        self.last = id;
+        if self.sent.len() >= Self::MAX_SENT {
+            self.sent.pop_front();
+        }
+        self.sent.push_back((id, name.to_string()));
+        id
+    }
+
+    /// The post of save `id` failed: nothing waits for its answer. Its id is not reused (a nested
+    /// save may have taken the next).
+    pub fn rollback(&mut self, id: u64) {
+        self.sent.retain(|(i, _)| *i != id);
+    }
+
+    /// An answer to save `id` → the name it saved, once; `None` for one the app didn't make.
+    pub fn answer(&mut self, id: u64) -> Option<String> {
+        let at = self.sent.iter().position(|(i, _)| *i == id)?;
+        self.sent.remove(at).map(|(_, name)| name)
+    }
+}
+
 /// The most commands (or menus) a page may hide, the longest id or title, and the longest message
 /// or link: a page's message is untrusted input.
 pub const MAX_HIDDEN: usize = 1_000;
@@ -151,6 +225,27 @@ pub fn save_id(id: &str) -> Option<f64> {
 /// The most entries one `vectorcraft:recoveryEntries` gives, and the longest entry name.
 pub const MAX_RECOVERY_ENTRIES: usize = 100_000;
 pub const MAX_ENTRY_NAME_CHARS: usize = 300;
+/// The most bytes one `vectorcraft:recoveryEntries` may hold in all, counted before they are copied.
+pub const MAX_RECOVERY_BYTES: usize = 512 << 20;
+
+/// Whether `n` names a Data Recovery entry: `<area>/<entry>`, no other `/`, at most
+/// [`MAX_ENTRY_NAME_CHARS`].
+pub fn entry_name_ok(n: &str) -> bool {
+    n.chars().count() <= MAX_ENTRY_NAME_CHARS
+        && n.split_once('/').is_some_and(|(area, entry)| !area.trim().is_empty() && !entry.trim().is_empty() && !entry.contains('/'))
+}
+
+/// Take `len` bytes of the `left` a message may still hold: whether there was room (`left` is then
+/// reduced), so an entry past the total is refused before its bytes are copied.
+pub fn take_budget(left: &mut usize, len: usize) -> bool {
+    match left.checked_sub(len) {
+        Some(rest) => {
+            *left = rest;
+            true
+        }
+        None => false,
+    }
+}
 
 /// A `vectorcraft:recoveryEntries`' entry as the page sent it: its `name` and `bytes`, each if it
 /// was of the right type.
@@ -163,16 +258,14 @@ pub type EntryFields = (Option<String>, Option<Vec<u8>>);
 /// none of them is taken.
 pub fn recovery_entries(entries: Option<Vec<EntryFields>>) -> Result<Vec<(String, Vec<u8>)>, String> {
     let Some(entries) = entries.filter(|e| e.len() <= MAX_RECOVERY_ENTRIES) else {
-        return Err(format!("vectorcraft:recoveryEntries needs `entries`, an array of at most {MAX_RECOVERY_ENTRIES} {{ name, bytes }}"));
-    };
-    let named = |n: &str| {
-        n.chars().count() <= MAX_ENTRY_NAME_CHARS
-            && n.split_once('/').is_some_and(|(area, entry)| !area.trim().is_empty() && !entry.trim().is_empty() && !entry.contains('/'))
+        return Err(format!(
+            "vectorcraft:recoveryEntries needs `entries`, an array of at most {MAX_RECOVERY_ENTRIES} {{ name, bytes }} holding at most {MAX_RECOVERY_BYTES} bytes"
+        ));
     };
     entries
         .into_iter()
         .enumerate()
-        .map(|(i, (name, bytes))| match (name.filter(|n| named(n)), bytes) {
+        .map(|(i, (name, bytes))| match (name.filter(|n| entry_name_ok(n)), bytes) {
             (Some(name), Some(bytes)) => Ok((name, bytes)),
             (None, _) => Err(format!(
                 "vectorcraft:recoveryEntries' entry {i} needs `name`, a recovery entry's (`<area>/<entry>`, at most {MAX_ENTRY_NAME_CHARS} characters)"
@@ -291,6 +384,24 @@ pub const MAX_PANEL_ID_CHARS: usize = 100;
 pub const MAX_PANEL_LABEL_CHARS: usize = 100;
 pub const MAX_PANEL_TEXT_CHARS: usize = 2_000;
 pub const MAX_TEXT_AREA_CHARS: usize = 4_000;
+/// The most bytes a `vectorcraft:panel` may be as JSON (the per-layer bounds above multiply: this is
+/// their total), checked before it is parsed; and the most panel messages that wait for a frame.
+pub const MAX_PANEL_JSON_BYTES: usize = 1 << 20;
+pub const MAX_QUEUED_PANELS: usize = 64;
+
+/// A `vectorcraft:panel` as the JSON the bridge made of it, parsed only if it is within
+/// [`MAX_PANEL_JSON_BYTES`].
+pub fn panel_json(text: &str) -> Result<Json, String> {
+    if text.len() > MAX_PANEL_JSON_BYTES {
+        return Err(format!("vectorcraft:panel is at most {MAX_PANEL_JSON_BYTES} bytes as JSON"));
+    }
+    serde_json::from_str(text).map_err(|_| "vectorcraft:panel is a plain object".to_string())
+}
+
+/// Whether one more panel message may wait for the next frame, `queued` already do.
+pub fn room_in_panel_queue(queued: usize) -> Result<(), String> {
+    if queued < MAX_QUEUED_PANELS { Ok(()) } else { Err(format!("vectorcraft:panel: at most {MAX_QUEUED_PANELS} messages before a frame")) }
+}
 
 /// A `vectorcraft:panel`: a panel to show (in place of the one of its id), or the id of one to close.
 #[derive(Debug, PartialEq)]
@@ -536,9 +647,148 @@ pub fn masks(clear: Field<bool>, image: Field<f64>) -> Result<MasksMessage, Stri
     }
 }
 
+/// The `vectorcraft:failed` error a `fonts` message replaced before the app took it is answered
+/// with: waiting here ([`FontsInbox`]), or handed on and still fetching or read (`crate::fonts`).
+/// It starts `fonts:`, as the contract's errors about a `fonts` message do.
+#[cfg(target_arch = "wasm32")]
+pub const FONTS_REPLACED: &str = "fonts: replaced by a later `fonts` message before it was read";
+
+/// The `fonts` set waiting for the app's next frame: each message gives the host's whole set
+/// (RFC-0034, craft-web-host's `fonts`), so a later one replaces one still waiting and the bridge
+/// holds one set at most (`T`: the indexes as craft-web-host's bridge hands them over, not yet
+/// copied into the app). The one replaced is answered `vectorcraft:failed` ([`FONTS_REPLACED`]), so
+/// the host hears of every set it sent.
+#[derive(Debug)]
+pub struct FontsInbox<T>(Option<T>);
+
+impl<T> Default for FontsInbox<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T> FontsInbox<T> {
+    /// A set heard, in place of any still waiting. Returns whether one was waiting (and is dropped).
+    pub fn heard(&mut self, list: T) -> bool {
+        self.0.replace(list).is_some()
+    }
+
+    /// The set waiting, once.
+    pub fn take(&mut self) -> Option<T> {
+        self.0.take()
+    }
+}
+
+/// The families `set_font_indexes` answers (`{families: [names]}`), for `vectorcraft:fontsListed`:
+/// none when the answer lists none.
+pub fn listed_families(answer: &serde_json::Value) -> Vec<String> {
+    answer["families"].as_array().map(|names| names.iter().filter_map(|n| n.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_is_recorded_before_it_is_posted() {
+        let mut ledger = SaveLedger::default();
+        // The host answers from inside the post: the save is already waiting for it.
+        let id = ledger.begin("a.vectorcraft");
+        assert_eq!(ledger.answer(id), Some("a.vectorcraft".to_string()));
+        // And once only.
+        assert_eq!(ledger.answer(id), None);
+        // A nested save (the host saves again inside the dispatch) takes the next id.
+        let outer = ledger.begin("a.vectorcraft");
+        let inner = ledger.begin("b.png");
+        assert_ne!(outer, inner);
+        assert_eq!(ledger.answer(inner), Some("b.png".to_string()));
+        assert_eq!(ledger.answer(outer), Some("a.vectorcraft".to_string()));
+    }
+
+    #[test]
+    fn a_post_that_failed_waits_for_no_answer_and_its_id_is_not_reused() {
+        let mut ledger = SaveLedger::default();
+        let id = ledger.begin("a.vectorcraft");
+        ledger.rollback(id);
+        assert_eq!(ledger.answer(id), None);
+        assert_ne!(ledger.begin("a.vectorcraft"), id);
+    }
+
+    #[test]
+    fn the_oldest_saves_are_forgotten_past_the_cap() {
+        let mut ledger = SaveLedger::default();
+        let first = ledger.begin("0");
+        for i in 0..SaveLedger::MAX_SENT {
+            ledger.begin(&i.to_string());
+        }
+        assert_eq!(ledger.answer(first), None);
+    }
+
+    #[test]
+    fn a_panel_message_is_bounded_in_all_before_it_is_parsed() {
+        assert!(panel_json(r#"{"id":"a"}"#).is_ok());
+        assert!(panel_json("not json").is_err());
+        // Over the total, though it is not even JSON: refused on length alone.
+        let error = panel_json(&"x".repeat(MAX_PANEL_JSON_BYTES + 1)).unwrap_err();
+        assert!(error.contains("bytes"), "{error}");
+        assert!(room_in_panel_queue(MAX_QUEUED_PANELS - 1).is_ok());
+        assert!(room_in_panel_queue(MAX_QUEUED_PANELS).is_err());
+    }
+
+    #[test]
+    fn recovery_entries_are_bounded_before_their_bytes_are_copied() {
+        assert!(entry_name_ok("1-1/a.json"));
+        for bad in ["a", "/a", "a/", "a/b/c", &format!("a/{}", "x".repeat(MAX_ENTRY_NAME_CHARS))] {
+            assert!(!entry_name_ok(bad), "{bad}");
+        }
+        let mut left = 10;
+        assert!(take_budget(&mut left, 6));
+        assert!(!take_budget(&mut left, 5));
+        assert!(take_budget(&mut left, 4));
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_message_is_heard_only_from_the_parent_at_its_origin() {
+        assert!(same_source("https://a.example", "https://a.example", Some(true)));
+        // Another window, no source, or another origin: not heard.
+        assert!(!same_source("https://a.example", "https://a.example", Some(false)));
+        assert!(!same_source("https://a.example", "https://a.example", None));
+        assert!(!same_source("https://b.example", "https://a.example", Some(true)));
+    }
+
+    fn heard(slot: &mut TitleSlot, name: &str, title: Result<Option<String>, ()>) {
+        slot.heard(Some((name.to_string(), title)));
+    }
+
+    #[test]
+    fn an_open_host_drops_leaves_no_title_for_the_next_open_of_its_name() {
+        let mut slot = TitleSlot::default();
+        // A heard a title, but `Host` dropped it (its bytes weren't a buffer): never taken.
+        heard(&mut slot, "a.svg", Ok(Some("A".into())));
+        // A later open of the same name has none.
+        heard(&mut slot, "a.svg", Ok(None));
+        assert_eq!(slot.take("a.svg"), Ok(None));
+        // One with nothing to deliver clears the slot too.
+        heard(&mut slot, "a.svg", Ok(Some("A".into())));
+        slot.heard(None);
+        assert_eq!(slot.take("a.svg"), Ok(None));
+    }
+
+    #[test]
+    fn an_open_refused_for_its_title_and_dropped_does_not_swallow_a_valid_one() {
+        let mut slot = TitleSlot::default();
+        heard(&mut slot, "a.svg", Err(()));
+        heard(&mut slot, "a.svg", Ok(Some("B".into())));
+        assert_eq!(slot.take("a.svg"), Ok(Some("B".to_string())));
+        // A refused title that is delivered stays refused.
+        heard(&mut slot, "a.svg", Err(()));
+        assert_eq!(slot.take("a.svg"), Err(()));
+        // Each entry is taken once; another name has none.
+        heard(&mut slot, "a.svg", Ok(Some("C".into())));
+        assert_eq!(slot.take("b.svg"), Ok(None));
+        assert_eq!(slot.take("a.svg"), Ok(None));
+    }
 
     #[test]
     fn titles_a_tab_with_the_string_given() {
@@ -901,5 +1151,24 @@ mod tests {
         for image in [Field::Absent, Field::Wrong, Field::Given(1.5), Field::Given(-1.0), Field::Given(f64::NAN)] {
             assert!(masks(Field::Absent, image).unwrap_err().contains("`image`"));
         }
+    }
+
+    /// The bridge keeps only the last `fonts` message heard: it replaces one still waiting.
+    #[test]
+    fn a_later_fonts_message_replaces_one_still_waiting() {
+        let mut inbox = FontsInbox::default();
+        assert!(!inbox.heard(vec![b"first".to_vec()]), "nothing was waiting");
+        assert!(inbox.heard(vec![b"second".to_vec()]), "the first is dropped, to be answered");
+        assert_eq!(inbox.take(), Some(vec![b"second".to_vec()]));
+        assert_eq!(inbox.take(), None, "taken once");
+    }
+
+    /// `vectorcraft:fontsListed` names the families the app's answer lists, and none from an answer
+    /// that lists none.
+    #[test]
+    fn fonts_listed_names_the_answers_families() {
+        let answer = serde_json::json!({ "families": ["Source Serif 4", "Playfair Display"] });
+        assert_eq!(listed_families(&answer), ["Source Serif 4", "Playfair Display"]);
+        assert!(listed_families(&serde_json::json!({})).is_empty());
     }
 }

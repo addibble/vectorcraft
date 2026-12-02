@@ -7,21 +7,26 @@
 pub struct Latest<T> {
     started: u64,
     ready: Option<T>,
+    /// A request started whose result isn't taken yet: still running, or arrived and waiting.
+    open: bool,
 }
 
 impl<T> Default for Latest<T> {
     fn default() -> Self {
-        Latest { started: 0, ready: None }
+        Latest { started: 0, ready: None, open: false }
     }
 }
 
 impl<T> Latest<T> {
-    /// A new request: its generation, which its result is given with. A result not taken yet of an
-    /// earlier request is dropped.
-    pub fn start(&mut self) -> u64 {
+    /// A new request: its generation, which its result is given with, and whether it replaced an
+    /// earlier request whose result was never taken (still running, or arrived and waiting), which
+    /// is dropped.
+    pub fn start(&mut self) -> (u64, bool) {
+        let replaced = self.open;
+        self.open = true;
         self.started += 1;
         self.ready = None;
-        self.started
+        (self.started, replaced)
     }
 
     /// The result of request `generation`: kept when it is the latest request's, else dropped.
@@ -46,7 +51,11 @@ impl<T> Latest<T> {
 
     /// The latest request's result, once, when it has arrived.
     pub fn take(&mut self) -> Option<T> {
-        self.ready.take()
+        let taken = self.ready.take();
+        if taken.is_some() {
+            self.open = false;
+        }
+        taken
     }
 }
 
@@ -59,15 +68,18 @@ mod tests {
     #[test]
     fn the_last_request_wins_whatever_order_results_arrive_in() {
         let mut latest = Latest::default();
-        let (first, second) = (latest.start(), latest.start());
+        let ((first, replaced_none), (second, replaced_first)) = (latest.start(), latest.start());
+        assert_eq!((replaced_none, replaced_first), (false, true), "the second replaced the first, still running");
         assert!(latest.finish(second, "second"));
         assert!(!latest.finish(first, "first"), "an older request's late result is dropped");
         assert_eq!(latest.take(), Some("second"));
         assert_eq!(latest.take(), None, "taken once");
 
-        let first = latest.start();
+        let (first, replaced) = latest.start();
+        assert!(!replaced, "the one before was taken");
         assert!(latest.finish(first, "early"));
-        let second = latest.start();
+        let (second, replaced) = latest.start();
+        assert!(replaced, "an arrived result not taken is replaced too");
         assert_eq!(latest.take(), None, "a result not taken is dropped when a later request starts");
         assert!(latest.finish(second, "late"));
         assert_eq!(latest.take(), Some("late"));
@@ -83,7 +95,7 @@ mod tests {
         }
         assert!(!ctx.has_requested_repaint(), "idle to begin with");
         let mut latest = Latest::default();
-        let (old, new) = (latest.start(), latest.start());
+        let ((old, _), (new, _)) = (latest.start(), latest.start());
         assert!(!latest.finish_and_wake(old, "old", &ctx));
         assert!(!ctx.has_requested_repaint(), "a dropped result asks for nothing");
         assert!(latest.finish_and_wake(new, "new", &ctx));

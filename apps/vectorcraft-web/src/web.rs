@@ -470,10 +470,21 @@ impl eframe::App for WebShell {
         // Fonts a host supplies (RFC-0034): the latest index set it gave replaces the last; the faces
         // type asked for are fetched, and those fetched join once they pass their checks, the type
         // laid out again once for all of them. One that fails is a missing font, with Activate.
+        // The page hears what came of each set it gave: the families now listed, or why it was refused.
         if let Some(list) = crate::fonts::take_indexes() {
-            if let Err(e) = list.and_then(|list| app.set_font_indexes(list)) {
-                log::warn!("font indexes: {e}");
-                app.font_indexes_refused(&e);
+            match list.and_then(|list| app.set_font_indexes(list)) {
+                Ok(answer) => {
+                    if let Some(bridge) = &self.host.bridge {
+                        bridge.post_fonts_listed(&answer);
+                    }
+                }
+                Err(e) => {
+                    log::warn!("font indexes: {e}");
+                    app.font_indexes_refused(&e);
+                    if let Some(bridge) = &self.host.bridge {
+                        bridge.post_failed(&format!("fonts: {e}"));
+                    }
+                }
             }
             // The faces the set no longer lists aren't fetched on.
             crate::fonts::abort_unwanted();
@@ -492,6 +503,7 @@ impl eframe::App for WebShell {
         // image of the document it opened; then the saves the tick posted. A hidden tab runs this
         // pass alone, with no UI pass after it.
         if let Some(bridge) = &self.host.bridge {
+            bridge.give_fonts(ctx);
             bridge.mark(app);
             bridge.follow_saves(app);
         }

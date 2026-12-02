@@ -131,6 +131,11 @@ fn key_prefix(panel: &str) -> String {
 /// without undoing what is being typed. A docked panel keeps its place.
 pub fn show_panel(app: &mut VectorcraftApp, panel: HostPanel) {
     let state = &mut app.ui.host_panels;
+    // A text area the new content no longer has takes its value with it.
+    let kept: Vec<String> =
+        panel.content.iter().filter_map(|i| if let HostItem::TextArea { id, .. } = i { Some(key(&panel.id, id)) } else { None }).collect();
+    let prefix = key_prefix(&panel.id);
+    state.texts.retain(|k, _| !k.starts_with(&prefix) || kept.contains(k));
     for item in &panel.content {
         if let HostItem::TextArea { id, value, .. } = item {
             let k = key(&panel.id, id);
