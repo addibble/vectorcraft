@@ -44,6 +44,8 @@ pub(crate) struct Offer {
     pub anchor: Vec<Point>,
     /// The live shape the Lock chip's properties popover shows.
     pub shape: Option<std::sync::Arc<vectorcraft_doc::Node>>,
+    /// The embedding page's own actions for this selection (`vectorcraft:taskBar`), shown after the bar's.
+    pub host: Vec<crate::state::HostTaskBarAction>,
 }
 
 /// Whether the objects `ids` (or anything inside them) are painted with a colour: a solid colour,
@@ -401,7 +403,8 @@ fn offer(app: &VectorcraftApp, images_memo: &mut Memo, smooth_memo: &mut Memo) -
     }));
     let chips = chips.into_iter().filter(|c| is_shown(Some(c.id(shape.is_some())))).collect();
     let fidelity = if smoothing { app.session.tool_options()["fidelity"].as_f64() } else { None };
-    Some(Offer { actions: items, listed, chips, fonts, fidelity, anchor: vec![], shape })
+    let host = host_actions(app, first.filter(|_| !on_artboards && n == 1), is_image, is_clip_group);
+    Some(Offer { actions: items, listed, chips, fonts, fidelity, anchor: vec![], shape, host })
 }
 
 /// What the bar offers and where it hangs, for this canvas view; `None` where it shows no bar.
@@ -493,6 +496,7 @@ fn shown_task_bar(app: &mut VectorcraftApp, ui: &mut Ui, space: &CanvasSpace) ->
     let has_shape = offer.shape.is_some();
     let mut run: Option<(&'static str, serde_json::Value)> = None;
     let mut show_swatches = false;
+    let mut host_clicked: Option<String> = None;
     let shown = TaskBar::new(tl!("Contextual Task Bar"), &offer.anchor, Bind::bound(&mut local))
         .grip(TaskBarGrip::Bar)
         .member_gap(Gap::Item)
@@ -519,6 +523,10 @@ fn shown_task_bar(app: &mut VectorcraftApp, ui: &mut Ui, space: &CanvasSpace) ->
                 } else if Button::new(*label).variant(Variant::SECONDARY).icon(IconSpec::svg(IconId::new(icon))).show(ui).clicked() {
                     run = Some((*cmd, params.clone()));
                 }
+            }
+            // The page's own actions, after the bar's: the page's to run.
+            if let Some(id) = host_action_buttons(ui, &offer.host) {
+                host_clicked = Some(id);
             }
             // Type's font family, font style and Font Size, which act as the Character panel's do: on the
             // characters a Type tool selects, else on the selected type.
@@ -573,6 +581,7 @@ fn shown_task_bar(app: &mut VectorcraftApp, ui: &mut Ui, space: &CanvasSpace) ->
             }
         });
     let (rect, hide) = (shown.output.rect, shown.output.hide);
+    record_host_click(app, host_clicked);
     if local != before {
         app.ui.task_bar_place.set(key, local);
     }
@@ -764,6 +773,59 @@ fn center_on_path_items(app: &VectorcraftApp, items: &mut Vec<Action>) {
 
 /// The Contextual Task Bar's Fidelity field with the Smooth tool.
 const TASK_BAR_FIDELITY: &str = "taskBar.fidelity";
+
+/// A page's action is the page's to run: it hears the click with what was selected.
+fn record_host_click(app: &mut VectorcraftApp, clicked: Option<String>) {
+    if let Some(id) = clicked {
+        let selected = app.session.active().map(|st| st.selection.objects.clone()).unwrap_or_default();
+        app.ui.host_task_bar_clicked.push((id, selected));
+    }
+}
+
+/// The embedding page's actions (`vectorcraft:taskBar`) for the one object selected, `first` (none
+/// with the Artboard tool or several selected):
+/// those for an image when it is one, for a clip group when it is one, and those `linked` only for
+/// a linked picture (the image, or the one image a clip group holds directly).
+fn host_actions(
+    app: &VectorcraftApp,
+    first: Option<&vectorcraft_doc::Node>,
+    is_image: bool,
+    is_clip_group: bool,
+) -> Vec<crate::state::HostTaskBarAction> {
+    if first.is_none() {
+        return vec![];
+    }
+    let linked = |o: &vectorcraft_doc::Node| matches!(&o.kind, NodeKind::Image(im) if im.link.is_some());
+    let clipped = first.filter(|_| is_clip_group).and_then(|f| {
+        let mut images = f.children().into_iter().flatten().filter(|c| matches!(c.kind, NodeKind::Image(_)));
+        images.next().filter(|_| images.next().is_none())
+    });
+    app.ui
+        .host_task_bar
+        .iter()
+        .filter(|a| match a.when {
+            crate::state::HostTaskBarWhen::Image => is_image && (!a.linked || first.is_some_and(linked)),
+            crate::state::HostTaskBarWhen::ClipGroup => is_clip_group && (!a.linked || clipped.is_some_and(|c| linked(c))),
+        })
+        .cloned()
+        .collect()
+}
+
+/// The page's actions, each a button like the bar's own, named for screen readers (and `ui.widgets`); a disabled one
+/// is dimmed and not clickable. An icon the app doesn't have leaves the label alone. Answers the id of the one clicked.
+fn host_action_buttons(ui: &mut Ui, host: &[crate::state::HostTaskBarAction]) -> Option<String> {
+    let mut clicked = None;
+    for action in host {
+        let mut button = Button::new(action.label.clone()).variant(Variant::SECONDARY).enabled(action.enabled);
+        if let Some(icon) = action.icon.clone().map(|name| IconId::from(std::borrow::Cow::Owned(name))).filter(craft::ui::primitives::has_icon) {
+            button = button.icon(IconSpec::svg(icon));
+        }
+        if button.show(ui).clicked() {
+            clicked = Some(action.id.clone());
+        }
+    }
+    clicked
+}
 
 /// The Contextual Task Bar's Image Trace button: a trace with the Default preset.
 const TASK_BAR_IMAGE_TRACE: &str = "taskBar.imageTrace";

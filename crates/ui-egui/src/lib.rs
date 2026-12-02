@@ -126,7 +126,7 @@ use vectorcraft_engine::file_access::{self, AutomationRoots};
 use vectorcraft_engine::{Session, ViewInfo};
 
 pub use settings::{AppSettings, from_app, parse_legacy};
-pub use state::{UiState, View};
+pub use state::{HostTaskBarAction, HostTaskBarWhen, UiState, View};
 
 mod app;
 mod caches;

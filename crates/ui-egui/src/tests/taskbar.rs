@@ -2293,3 +2293,97 @@ fn the_task_bar_leaves_out_the_commands_a_page_hid() {
     let o = offer(&mut app).expect("a selected path offers actions");
     assert!(shows(&o, "Offset Path") && !shows(&o, "Simplify") && !shows(&o, "recolor"), "{:?}", names_of(&o));
 }
+
+/// A document with one embedded picture and one linked one (a PNG written beside the test), each framed in a clip
+/// group, the Selection tool chosen: the cases a page's task bar actions name. Answers the two pictures' and the two
+/// frames' ids, embedded first.
+fn pictures_for_host_actions(app: &mut VectorcraftApp) -> [u64; 4] {
+    let dir = crate::tests_folder::Folder::new("ui-taskbar-host-actions");
+    let embedded = place_image(app, &dir);
+    let raw = [0u8, 128, 255, 255].repeat(4);
+    let image = craft_image_codecs::Image::from_raw(2, 2, craft_image_codecs::ChannelLayout::Rgba, craft_image_codecs::SampleType::U8, raw).unwrap();
+    let png = craft_image_codecs::encode(&image, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap();
+    let file = dir.file("linked.png", &png);
+    app.run("file.place", json!({"path": file, "link": true, "at": [300, 150]})).unwrap();
+    let linked = app.session.active().unwrap().selection.objects[0].0;
+    let mut frames = vec![];
+    for (picture, x) in [(embedded, 95.0), (linked, 295.0)] {
+        let rect = id(app.run("shape.rectangle", json!({"x": x, "y": 145, "width": 10, "height": 10})).unwrap());
+        select(app, &[rect, picture]);
+        app.run("object.clippingMask.make", json!({})).unwrap();
+        frames.push(app.session.active().unwrap().selection.objects[0].0);
+    }
+    app.run("tool.select", json!({"tool": "selection"})).unwrap();
+    // The linked picture's file stays for the test's length.
+    std::mem::forget(dir);
+    [embedded, linked, frames[0], frames[1]]
+}
+
+fn host_action(id: &str, when: crate::state::HostTaskBarWhen, linked: bool, enabled: bool) -> crate::state::HostTaskBarAction {
+    crate::state::HostTaskBarAction { id: id.into(), label: format!("Do {id}"), icon: None, when, linked, enabled }
+}
+
+/// An embedding page's task bar actions (`vectorcraft:taskBar`) show after the bar's own, only for the selection each
+/// names: `image` for one picture with the Selection or Direct Selection tool, never a path or two objects;
+/// `clipGroup` for a clip group; `linked` only for a linked picture (a clip group's by the one picture it holds).
+#[test]
+fn the_task_bar_shows_the_pages_actions_for_the_selections_they_name() {
+    use crate::state::HostTaskBarWhen::{ClipGroup, Image};
+    let mut app = app();
+    let [embedded, linked, embedded_frame, linked_frame] = pictures_for_host_actions(&mut app);
+    app.ui.host_task_bar =
+        vec![host_action("crop", Image, false, true), host_action("subject", Image, true, true), host_action("frame", ClipGroup, true, true)];
+    let shown = |app: &mut VectorcraftApp, ids: &[u64]| -> Vec<String> {
+        select(app, ids);
+        offer(app).map(|o| o.host.iter().map(|a| a.label.clone()).collect()).unwrap_or_default()
+    };
+    assert_eq!(shown(&mut app, &[embedded]), ["Do crop"], "an embedded picture: the linked-only action stays out");
+    assert_eq!(shown(&mut app, &[linked]), ["Do crop", "Do subject"]);
+    app.run("tool.select", json!({"tool": "directSelection"})).unwrap();
+    assert_eq!(shown(&mut app, &[linked]), ["Do crop", "Do subject"], "with Direct Selection too");
+    for tool in ["rectangle", "pen"] {
+        app.run("tool.select", json!({"tool": tool})).unwrap();
+        assert!(shown(&mut app, &[linked]).is_empty(), "an image's actions stay out with the {tool} tool");
+    }
+    app.run("tool.select", json!({"tool": "selection"})).unwrap();
+    assert_eq!(shown(&mut app, &[linked_frame]), ["Do frame"], "a linked picture's clip group");
+    assert!(shown(&mut app, &[embedded_frame]).is_empty(), "an embedded picture's clip group: linked-only stays out");
+    assert!(shown(&mut app, &[embedded, linked]).is_empty(), "two objects");
+    let r = id(app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 30, "height": 30})).unwrap());
+    assert!(shown(&mut app, &[r]).is_empty(), "a path");
+}
+
+/// A click on a page's action is the page's: it is recorded with the selection as it was, for the page to hear, and
+/// runs nothing here. A disabled action is drawn but takes no click. Each is a button screen readers name, so
+/// `ui.widgets` lists it.
+#[test]
+fn the_task_bar_hands_a_click_on_a_pages_action_to_the_page() {
+    use crate::state::HostTaskBarWhen::Image;
+    let mut app = app();
+    let [_, linked, ..] = pictures_for_host_actions(&mut app);
+    app.ui.host_task_bar = vec![host_action("off", Image, false, false), host_action("crop", Image, false, true)];
+    select(&mut app, &[linked]);
+    let revision = app.session.active().unwrap().revision;
+    on_canvas(&mut app, |rig| {
+        rig.fx.settle();
+        let off = rig.target("Do off").expect("the disabled action is drawn");
+        assert!(rig.target("Do crop").is_some(), "the action is a button named for screen readers");
+        assert!(rig.fx.tree().is_disabled_key(off.node), "the disabled one takes no click");
+        rig.click("Do crop");
+    });
+    assert_eq!(app.ui.host_task_bar_clicked, vec![("crop".to_string(), vec![vectorcraft_doc::NodeId(linked)])]);
+    assert_eq!(app.session.active().unwrap().revision, revision, "nothing ran in the document");
+}
+
+/// What a page is told is selected: the active document's objects by id, none without a document.
+#[test]
+fn the_selection_a_page_hears_is_the_objects_selected() {
+    let mut app = VectorcraftApp::new(Session::new(), Default::default());
+    assert!(app.selected_ids().is_empty(), "no document");
+    app.run("file.new", json!({"width": 200, "height": 100})).unwrap();
+    let r = id(app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 30, "height": 30})).unwrap());
+    select(&mut app, &[r]);
+    assert_eq!(app.selected_ids(), [r]);
+    select(&mut app, &[]);
+    assert!(app.selected_ids().is_empty());
+}

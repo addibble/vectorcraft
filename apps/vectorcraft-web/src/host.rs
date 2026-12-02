@@ -41,6 +41,12 @@
 //! - With `&recovery=parent`, Data Recovery keeps its copies with the host (`parent_store`):
 //!   `vectorcraft:recoveryWrite {name, bytes}` and `vectorcraft:recoveryRemove {name}` to the
 //!   host, and `vectorcraft:recoveryEntries {entries}` from it, giving the entries it keeps.
+//! - `vectorcraft:taskBar` (from the host, host-only): `{ actions: [{ id, label, icon?, when,
+//!   linked?, enabled? }] }`, the page's own buttons on the Contextual Task Bar for the selections
+//!   `when` names (`image`, `clipGroup`), replacing the last list whole (`protocol::task_bar`).
+//! - `vectorcraft:taskBarAction` (to the host): `{ id, selection }`, one of the page's actions
+//!   clicked, with the objects selected when it was.
+//! - `vectorcraft:selection` (to the host): `{ ids }` whenever the selected objects change.
 
 /// The app id in the host messages (`vectorcraft:ready`).
 #[cfg(target_arch = "wasm32")]
@@ -87,7 +93,7 @@ mod bridge {
     use craft_web_host::web::{BytesRefused, FileData, Host, Message};
     use craft_web_host::{Mode, cleaned_name, file_name};
     use vectorcraft_ui_egui::unsaved::{HostAnswer, PostedSave};
-    use vectorcraft_ui_egui::{OpenArrival, VectorcraftApp};
+    use vectorcraft_ui_egui::{HostTaskBarAction, OpenArrival, VectorcraftApp};
     use wasm_bindgen::JsValue;
 
     use super::{MAX_OPEN_BYTES, Refusal, refused_text};
@@ -135,6 +141,13 @@ mod bridge {
         recovery: RefCell<Option<Arc<ParentStore>>>,
         /// The host gave recovery entries the app hasn't offered yet.
         offer: Cell<bool>,
+        /// The last `vectorcraft:taskBar` heard, until the next frame applies it.
+        task_bar: RefCell<Option<Vec<HostTaskBarAction>>>,
+        /// The document in front when the selection was last reported: the same ids in another
+        /// document are another selection.
+        selection_doc: Cell<Option<u64>>,
+        /// The selection last reported to the host (`vectorcraft:selection`).
+        selection: RefCell<protocol::Reported<Vec<u64>>>,
     }
 
     /// The page hosting VectorCraft, kept across graphics restarts.
@@ -181,7 +194,7 @@ mod bridge {
             // VectorCraft's messages first: its read of `open` (the `title`) comes before the
             // contract's, which opens the file, since both hear the same event in this order.
             let bridge = self.clone();
-            self.channel().listen(&["open", "configure", "saved", "recoveryEntries"], move |kind, data| bridge.hear(kind, data));
+            self.channel().listen(&["open", "configure", "saved", "recoveryEntries", "taskBar"], move |kind, data| bridge.hear(kind, data));
             let bridge = self.clone();
             self.host().listen(move |message| match message {
                 Message::Open { name, data } => bridge.open(name.as_deref(), &data),
@@ -215,6 +228,7 @@ mod bridge {
                 "open" => self.hear_open(data),
                 "configure" => self.hear_configure(data),
                 "saved" => self.hear_saved(data),
+                "taskBar" => self.hear_task_bar(data),
                 _ => self.hear_recovery_entries(data),
             };
             match heard {
@@ -272,6 +286,11 @@ mod bridge {
                 let name = sent.remove(at).map(|(_, name)| name).unwrap_or_default();
                 self.state.answers.borrow_mut().push(HostAnswer { id: saved.id, name, ok: saved.ok, error: saved.error });
             }
+            Ok(())
+        }
+
+        fn hear_task_bar(&self, data: &JsValue) -> Result<(), String> {
+            *self.state.task_bar.borrow_mut() = Some(protocol::task_bar(actions(data))?);
             Ok(())
         }
 
@@ -365,6 +384,9 @@ mod bridge {
                 app.ui.host_save_on_close = c.save_on_close;
                 app.session.save_recovered_in_place = c.save_recovered_in_place;
             }
+            if let Some(actions) = self.state.task_bar.borrow_mut().take() {
+                app.ui.host_task_bar = actions;
+            }
             let answers = std::mem::take(&mut *self.state.answers.borrow_mut());
             // The saves posted are heard before the answers to them, whichever pass of the frame
             // posted them: a hidden tab runs no UI pass, where they were heard before.
@@ -391,6 +413,38 @@ mod bridge {
                 && let Err(e) = self.channel().post("emptyLink", &[], None)
             {
                 log::error!("vectorcraft-web: couldn't tell the host about the empty window's link: {e}");
+            }
+        }
+
+        /// After each frame: tell the host which of its task bar actions were clicked, each with the
+        /// objects selected when it was (`vectorcraft:taskBarAction`).
+        pub(crate) fn report_task_bar(&self, app: &mut VectorcraftApp) {
+            for (id, selected) in std::mem::take(&mut app.ui.host_task_bar_clicked) {
+                let ids = js_sys::Array::new();
+                for node in selected {
+                    // A JavaScript number holds the id exactly: ids never come near 2^53.
+                    ids.push(&JsValue::from_f64(node.0 as f64));
+                }
+                if let Err(e) = self.channel().post("taskBarAction", &[("id", id.into()), ("selection", ids.into())], None) {
+                    log::error!("vectorcraft-web: couldn't tell the host about a task bar action: {e}");
+                }
+            }
+        }
+
+        /// After each frame: tell the host when the selected objects change, the active document's
+        /// (none while no document is open), the first time after the first frame; another document
+        /// in front is another selection, though its ids are the same.
+        pub(crate) fn report_selection(&self, app: &VectorcraftApp) {
+            let mut reported = self.state.selection.borrow_mut();
+            let doc = app.session.active().map(|st| st.uid);
+            if let Some(now) = protocol::selection_changed(&mut reported, &self.state.selection_doc, doc, app.selected_ids()) {
+                let ids = js_sys::Array::new();
+                for id in now {
+                    ids.push(&JsValue::from_f64(*id as f64));
+                }
+                if let Err(e) = self.channel().post("selection", &[("ids", ids.into())], None) {
+                    log::error!("vectorcraft-web: couldn't tell the host about the selection: {e}");
+                }
             }
         }
 
@@ -487,6 +541,32 @@ mod bridge {
             return None;
         }
         Some(array.iter().map(|e| (string(&e, "name"), bytes(&e))).collect())
+    }
+
+    /// A `vectorcraft:taskBar`'s `actions`: each action's fields as far as they read (`None`: not an
+    /// array, or one too long to read: `protocol::task_bar` refuses it).
+    fn actions(data: &JsValue) -> Option<Vec<protocol::TaskBarActionFields>> {
+        let v = js_sys::Reflect::get(data, &JsValue::from_str("actions")).ok()?;
+        if !js_sys::Array::is_array(&v) {
+            return None;
+        }
+        let array = js_sys::Array::from(&v);
+        if array.length() as usize > protocol::MAX_TASK_BAR_ACTIONS {
+            return None;
+        }
+        Some(
+            array
+                .iter()
+                .map(|a| protocol::TaskBarActionFields {
+                    id: field(&a, "id"),
+                    label: field(&a, "label"),
+                    icon: field(&a, "icon"),
+                    when: field(&a, "when"),
+                    linked: boolean(&a, "linked"),
+                    enabled: boolean(&a, "enabled"),
+                })
+                .collect(),
+        )
     }
 
     /// `bytes` as an `ArrayBuffer` or `Uint8Array`.
