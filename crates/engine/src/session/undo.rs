@@ -111,7 +111,7 @@ impl Session {
             if cancel
                 && let Some(first) = g.first
                 && st.history.undo.last().is_some_and(|e| Arc::ptr_eq(&e.doc, &first))
-                && let Some(e) = st.history.undo.pop()
+                && let Some(e) = st.history.pop_undo()
             {
                 if let Some((before, _)) = e.color_mode_paints {
                     self.paint = before;
@@ -266,7 +266,7 @@ impl Session {
         match &first {
             // The scope's first edit recorded the group's step.
             None => {
-                st.history.undo.pop();
+                st.history.pop_undo();
                 g.first = None;
             }
             Some(f) if g.first.as_ref().is_some_and(|now| Arc::ptr_eq(now, f)) => {

@@ -2247,7 +2247,7 @@ fn discard_empty(s: &mut Session, p: &Value) -> Result<Value> {
         before.alloc_id();
         if now.remove(id).is_ok() && now == before {
             st.doc = created.doc.clone();
-            st.history.undo.truncate(k);
+            st.history.truncate_undo(k);
             st.selection.prune(&st.doc);
             super::globaledit::follow_history(st);
             st.revision += 1;

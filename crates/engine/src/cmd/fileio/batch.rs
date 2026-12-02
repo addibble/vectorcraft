@@ -20,6 +20,7 @@ pub(super) fn batch(s: &mut Session, p: &Value) -> Result<Value> {
     if s.active().is_some() && !s.previewing {
         super::super::edit::settle_interaction(s)?;
     }
+    let steps = super::super::edit::history_steps(s);
     let saved = (s.paint.clone(), s.fill_active, s.draw_mode, s.draw_inside, s.clipboard.clone(), s.untitled_counter, s.explicit_undo_group.clone());
     // The documents as they are now, whole: what a failed step brings back. Their art, history,
     // file, format and saved state share their data with the open ones until a step changes them.
@@ -71,7 +72,9 @@ pub(super) fn batch(s: &mut Session, p: &Value) -> Result<Value> {
         s.note_shape_drawn("command.batch", &entry);
         s.journal.push(("command.batch".into(), entry));
     }
-    Ok(json!({ "results": results }))
+    let mut answer = json!({ "results": results });
+    super::super::edit::answer_history_step(s, &steps, &mut answer);
+    Ok(answer)
 }
 
 /// Run the steps → their results. Each runs inside an interaction of the document active when it
