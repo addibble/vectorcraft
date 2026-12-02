@@ -49,7 +49,7 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 # binary picks them, not the library.
 craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "a5669ed2f1ba62545a1f0d884ecbd0fd0fbd06e0", features = ["js"] }
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlInputElement", "KeyboardEvent", "KeyboardEventInit", "HtmlIFrameElement", "HtmlAnchorElement", "Blob", "BlobPropertyBag", "ClipboardEvent", "DataTransfer", "File", "FileList", "Url", "Location", "CssStyleDeclaration", "Event", "EventTarget", "MouseEvent", "PointerEvent", "TouchEvent", "AddEventListenerOptions", "DomRect", "DragEvent", "Storage", "Navigator", "RequestInit", "RequestCredentials", "ReferrerPolicy", "Response", "AbortController", "AbortSignal", "Node", "Worker", "MessageEvent", "CustomEvent", "CustomEventInit", "ErrorEvent", "Performance"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlInputElement", "KeyboardEvent", "KeyboardEventInit", "HtmlIFrameElement", "HtmlAnchorElement", "Blob", "BlobPropertyBag", "ClipboardEvent", "DataTransfer", "File", "FileList", "Url", "Location", "CssStyleDeclaration", "Event", "EventTarget", "MouseEvent", "PointerEvent", "TouchEvent", "AddEventListenerOptions", "DomRect", "DragEvent", "Storage", "Navigator", "RequestInit", "RequestCredentials", "ReferrerPolicy", "Response", "Headers", "AbortController", "AbortSignal", "Node", "Worker", "MessageEvent", "CustomEvent", "CustomEventInit", "ErrorEvent", "Performance"] }
 
 [dev-dependencies]
 # The tests' font indexes (`vectorcraft_text::test_fonts`).

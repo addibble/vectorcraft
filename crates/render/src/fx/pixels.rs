@@ -770,6 +770,8 @@ impl Renderer {
             for (key, blob) in &doc.images {
                 (key, Arc::as_ptr(&blob.bytes) as usize, blob.proxy.as_ref().map(|p| Arc::as_ptr(p) as usize)).hash(h);
             }
+            // Linked images drawn over their previews with pixels a host supplied.
+            crate::link_pixels::generation().hash(h);
         });
         let names = paint_names(doc);
         let raster_ppi = doc.raster_ppi().to_bits();

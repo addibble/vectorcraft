@@ -410,6 +410,8 @@ pub struct CacheKey {
     /// draws in the fonts there were then ([`canvas::raster::font_key`]). 0 until then. The
     /// document's own type is redrawn through the edits Type › Refresh Font List makes to it.
     pub fonts: u64,
+    /// [`vectorcraft_render::link_pixels::generation`]: linked files' pixels a host supplied since.
+    pub linked: u64,
     /// View › Pixel Preview: the document pixels rendered (x0, y0, x1, y1), one per point, shown
     /// with hard edges. None: the art is rendered for the screen.
     pub pixel: Option<[i64; 4]>,

@@ -50,8 +50,10 @@ fn localized_reference_corners() -> WordRows {
 pub(crate) fn reference_param(key: &str, label: impl Into<Label>) -> Param {
     let name = key.to_owned();
     Param::custom(key, label, move |ui, fields, _| {
+        // A point the objects don't share (a mixed field) shows none picked, and any point is a pick.
+        let mixed = fields.is_mixed(&name);
         let shown = reference_index(fields, &name);
-        let mut anchor = Some(Anchor9::ALL.get(shown).copied().unwrap_or(Anchor9::TopLeft));
+        let mut anchor = (!mixed).then(|| Anchor9::ALL.get(shown).copied().unwrap_or(Anchor9::TopLeft));
         let picker = ReferencePoint::new(tl!("Reference Point"), Bind::bound(&mut anchor)).look(ReferencePointLook::Squares);
         let show = |ui: &mut egui::Ui| picker.show(ui);
         let words = localized_reference_corners();
@@ -60,7 +62,7 @@ pub(crate) fn reference_param(key: &str, label: impl Into<Label>) -> Param {
         } else {
             show(ui)
         };
-        if let Some(picked) = Anchor9::ALL.iter().position(|point| Some(*point) == anchor).filter(|at| *at != shown) {
+        if let Some(picked) = Anchor9::ALL.iter().position(|point| Some(*point) == anchor).filter(|at| mixed || *at != shown) {
             fields.set(name.clone(), picked as i64);
         }
         edit.response

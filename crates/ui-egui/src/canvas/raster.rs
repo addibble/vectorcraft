@@ -606,6 +606,7 @@ pub(super) fn cache_key(
         placed,
         plugins,
         fonts,
+        linked: vectorcraft_render::link_pixels::generation(),
         pixel,
         smooth_images,
         isolated: st.isolation.map(|id| id.0),

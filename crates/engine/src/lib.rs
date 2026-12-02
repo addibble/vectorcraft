@@ -13,6 +13,7 @@ pub mod file_access;
 pub mod guard;
 pub mod inspect;
 pub mod journal;
+pub mod link_sources;
 pub mod link_watch;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod packs;

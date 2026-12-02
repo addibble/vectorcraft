@@ -669,6 +669,14 @@ fn placement_options_dialog_sets_the_options() {
     let (app, linked, _) = app(&dir);
     let mut app = crate::testing::windowed(app);
     app.run("select.set", json!({"ids": [linked]})).unwrap();
+    // Squeezed to half its width: 150 × 200 pt, its centre where it was placed.
+    app.run("object.scale", json!({"sx": 50, "sy": 100})).unwrap();
+    let bounds = |app: &VectorcraftApp| {
+        let id = vectorcraft_doc::NodeId(linked);
+        let r = app.session.doc().unwrap().doc.node(id).unwrap().geometric_bounds().unwrap();
+        [r.x0, r.y0, r.x1, r.y1].map(|v| (v * 1e6).round() / 1e6 + 0.0)
+    };
+    assert_eq!(bounds(&app), [25.0, 0.0, 175.0, 200.0]);
     assert!(crate::menus::enabled(&app, "ui.placementOptionsDialog"));
     app.run("ui.placementOptionsDialog", json!({})).unwrap();
     let open = open_dialogs(&app);
@@ -680,6 +688,104 @@ fn placement_options_dialog_sets_the_options() {
     assert!(open_dialogs(&app).is_empty(), "OK closes the dialog");
     let r = app.run("links.placementOptions", json!({"ids": [linked]})).unwrap();
     assert_eq!(r["placement"], json!({"preserve": "fit", "align": "bottomRight", "clip": false}));
+    // OK applied them: the 300 × 200 px file in proportion inside the squeezed bounds, at their
+    // bottom right; one Undo puts it back.
+    assert_eq!(bounds(&app), [25.0, 100.0, 175.0, 200.0]);
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(bounds(&app), [25.0, 0.0, 175.0, 200.0]);
+}
+
+/// Placement Options on images whose options differ: OK sets what was changed and leaves each
+/// image the options it had for the rest.
+#[test]
+fn placement_options_dialog_keeps_mixed_options() {
+    use crate::tests::picks::{answer_dialog, open_dialogs};
+    let dir = Folder::new("dialog-mixed");
+    let (app, linked, _) = app(&dir);
+    let mut app = crate::testing::windowed(app);
+    let other = app.run("file.place", json!({"path": dir.0.join("linked.png"), "at": [300, 100]})).unwrap()["ids"][0].as_u64().unwrap();
+    // Fit, so Clip to Bounding Box is enabled with the first image's options shown.
+    app.run("links.placementOptions", json!({"ids": [linked], "preserve": "fit"})).unwrap();
+    app.run("links.placementOptions", json!({"ids": [other], "preserve": "transforms", "clip": true})).unwrap();
+    app.run("select.set", json!({"ids": [linked, other]})).unwrap();
+    let options = |app: &mut VectorcraftApp, id: u64| app.run("links.placementOptions", json!({"ids": [id]})).unwrap()["placement"].clone();
+    let align = |name: &str| crate::dialogs::placement_options::ALIGN.iter().position(|a| *a == name).unwrap();
+    // Alignment changed; Preserve and Clip, which the images don't share, left as they are.
+    app.run("ui.placementOptionsDialog", json!({})).unwrap();
+    let open = open_dialogs(&app);
+    answer_dialog(&mut app, open[0].id, &[("align", json!(align("top")))], true);
+    assert_eq!(options(&mut app, linked), json!({"preserve": "fit", "align": "top", "clip": false}));
+    assert_eq!(options(&mut app, other), json!({"preserve": "transforms", "align": "top", "clip": true}));
+    // Clip changed from the first image's: every image takes it.
+    app.run("ui.placementOptionsDialog", json!({})).unwrap();
+    let open = open_dialogs(&app);
+    answer_dialog(&mut app, open[0].id, &[("clip", json!(true))], true);
+    assert_eq!(options(&mut app, linked)["clip"], json!(true));
+    assert_eq!(options(&mut app, other), json!({"preserve": "transforms", "align": "top", "clip": true}));
+}
+
+/// A field the images don't share shows blank, and choosing it, even as the first image has it,
+/// gives every image the value chosen.
+#[test]
+fn placement_options_dialog_set_chooses_a_mixed_field() {
+    use crate::tests::picks::{answer_dialog, open_dialogs};
+    let dir = Folder::new("dialog-mixed-set");
+    let (app, linked, _) = app(&dir);
+    let mut app = crate::testing::windowed(app);
+    let other = app.run("file.place", json!({"path": dir.0.join("linked.png"), "at": [300, 100]})).unwrap()["ids"][0].as_u64().unwrap();
+    // Fit, so Clip to Bounding Box takes input.
+    app.run("links.placementOptions", json!({"ids": [linked, other], "preserve": "fit"})).unwrap();
+    app.run("links.placementOptions", json!({"ids": [other], "clip": true})).unwrap();
+    app.run("select.set", json!({"ids": [linked, other]})).unwrap();
+    app.run("ui.placementOptionsDialog", json!({})).unwrap();
+    let open = open_dialogs(&app);
+    let fields = open[0].fields.clone().unwrap();
+    assert_eq!(fields.get("clip"), None, "Clip, which the images don't share, shows blank: {fields}");
+    assert_eq!(fields["preserve"], json!("fit"), "the fields they share show");
+    // The first image's value, chosen: every image takes it.
+    answer_dialog(&mut app, open[0].id, &[("clip", json!(false))], true);
+    let clip = |app: &mut VectorcraftApp, id: u64| app.run("links.placementOptions", json!({"ids": [id]})).unwrap()["placement"]["clip"].clone();
+    assert_eq!((clip(&mut app, linked), clip(&mut app, other)), (json!(false), json!(false)));
+}
+
+/// An alignment the images don't share shows no point picked, and clicking any point, Top Left
+/// too (the point a missing value would read as), gives every image that alignment.
+#[test]
+fn placement_options_dialog_picks_a_mixed_alignment_by_its_point() {
+    let dir = Folder::new("dialog-mixed-align");
+    let (app, linked, _) = app(&dir);
+    let mut app = crate::testing::windowed(app);
+    let other = app.run("file.place", json!({"path": dir.0.join("linked.png"), "at": [300, 100]})).unwrap()["ids"][0].as_u64().unwrap();
+    app.run("links.placementOptions", json!({"ids": [linked, other], "preserve": "fit"})).unwrap();
+    app.run("links.placementOptions", json!({"ids": [other], "align": "top"})).unwrap();
+    app.run("select.set", json!({"ids": [linked, other]})).unwrap();
+    let mut panel = crate::tests::panel_harness::Panel::new(app, crate::tests::picks::dialogs);
+    panel.app().run("ui.placementOptionsDialog", json!({})).unwrap();
+    panel.frame();
+    panel.click("Top left");
+    panel.click("OK");
+    panel.frame();
+    let mut app = panel.app();
+    let align = |app: &mut VectorcraftApp, id: u64| app.run("links.placementOptions", json!({"ids": [id]})).unwrap()["placement"]["align"].clone();
+    assert_eq!((align(&mut app, linked), align(&mut app, other)), (json!("topLeft"), json!("topLeft")));
+}
+
+/// OK changes the images the dialog opened on, whatever is selected by then.
+#[test]
+fn placement_options_dialog_changes_the_images_it_opened_on() {
+    use crate::tests::picks::{answer_dialog, open_dialogs};
+    let dir = Folder::new("dialog-opened-on");
+    let (app, linked, _) = app(&dir);
+    let mut app = crate::testing::windowed(app);
+    let other = app.run("file.place", json!({"path": dir.0.join("linked.png"), "at": [300, 100]})).unwrap()["ids"][0].as_u64().unwrap();
+    app.run("select.set", json!({"ids": [linked]})).unwrap();
+    app.run("ui.placementOptionsDialog", json!({})).unwrap();
+    app.run("select.set", json!({"ids": [other]})).unwrap();
+    let open = open_dialogs(&app);
+    answer_dialog(&mut app, open[0].id, &[("preserve", json!("fit"))], true);
+    let preserve =
+        |app: &mut VectorcraftApp, id: u64| app.run("links.placementOptions", json!({"ids": [id]})).unwrap()["placement"]["preserve"].clone();
+    assert_eq!((preserve(&mut app, linked), preserve(&mut app, other)), (json!("fit"), json!("bounds")));
 }
 
 #[test]

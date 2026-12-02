@@ -946,10 +946,10 @@ art too large at that scale) keeps the dialog open.
 
 Placement Options: the Links panel's flyout (or `ui.placementOptionsDialog {ids?}` for agents) opens the
 `placementOptions` dialog for the images `ids` names, or the selected ones (fields `preserve`: `transforms`/`bounds`/
-`fileDimensions`/`fit`/`fill`, `align`: an index from 0 to 8, row by row from the top left, so 0 is the top left, 4 the
+`fileDimensions`/`fit`/`fill`/`subject`, `align`: an index from 0 to 8, row by row from the top left, so 0 is the top left, 4 the
 center and 8 the bottom right, and `clip`; `align` and `clip` take input only while `preserve` is not `bounds`).
 `ui.dialog.confirm` runs `links.placementOptions` with them as
-one undo step, on the images the dialog opened on even when the selection has changed since. After that document is
+one undo step, which also applies them at once to the linked images and placed documents (see `links.placementOptions`); options the images don't share (`mixed`) are sent only when chosen, on the images the dialog opened on even when the selection has changed since. After that document is
 reverted, or after an Undo or Redo in it, the confirm is refused and the dialog stays open; reopen it to continue.
 
 Relink: the Links panel's Relink… button and flyout item (or `ui.relinkDialog {ids?}` for agents) open the `relink`
@@ -1367,13 +1367,22 @@ hidden tab (whose frames the browser pauses) answers when it is shown again.
 
 `request`, `execute`, `commands`, `docInspect`, `uiInspect` and `screenshot` come from [`craft-web-api`](https://github.com/storytold/craft-libs/tree/main/crates/web-api) (storytold/craft-libs#413), the same shape in every Craft app. A call the app does not answer within 30 seconds rejects, and the app drops it unrun if it had not started it. `openFile`, `captureDownloads`, `files`, `readFile` and `inspect` are VectorCraft's own.
 
+Nor can the browser read a document's linked files: `vectorcraft.execute("links.addSources", {sources: [{path, url, sidecar?}]})` lists the
+ones the page can supply, and the app fetches each (`url` with `{width}`, `{height}` or `{side}` filled in) once an image
+linking it is drawn larger than its preview, at the size it prints at; `links.loadSources` asks for all of them before a
+print, and `view.imageCache` sets the memory they and decoded images may hold (`docs/mcp.md`, links). A source's
+`sidecar` is the file's XMP sidecar, as text, whose main subject (an IPTC image region) Placement Options › Preserve:
+Subject places it by.
+
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
 | 2026-11-15 | minor | Completed the `ui.resize` defaults and `ui.focus` contract; kept one `ui.render` entry, including `traceViews`. Documentation only. |
+| 2026-11-13 | minor | Link sources: `links.loadSources` answers `overBudget` and counts those images failed; supplied files cut short, of another shape or turned by their EXIF orientation are refused (supply them upright); a new URL drops what the old one sends. |
 | 2026-11-07 | minor | Documented OpenType feature values in text commands (`"salt=2"`, the font's alternate number) and that runs differing only in features shape as one piece of text. |
 | 2026-10-31 | minor | Confining file access: on Windows a `:` in a name after the drive (an NTFS alternate data stream) is refused with the device names (#3604). |
+| 2026-10-25 | minor | A host page lists the linked files it can supply with `links.addSources`; `view.imageCache` sets the image budgets. |
 | 2026-10-25 | minor | Panel docking on craft-ui's layout: `ui.docking`, the floating and dock parameters, native floating windows. |
 | 2026-10-25 | minor | Documented that Object → Expand… is dimmed, and `ui.expandDialog` refuses, while the selection has an appearance Expand Appearance expands (`object.expand.info`'s `appearance`, #3089). |
 | 2026-10-25 | minor | Documented that Transform Each opens on the values it was last confirmed with and that its Copy button confirms with `copy: true` (#1732). |
