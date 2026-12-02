@@ -23,6 +23,8 @@
 //!   still takes them first.
 //! - `vectorcraft:dirty` whenever unsaved changes appear or go away; `vectorcraft:failed` when the
 //!   app couldn't start or gave up on its graphics, or a message from the host was refused.
+//!   A refusal's `error` begins with the refused message's `type`; the listener is up from the
+//!   start, so one may come before `ready`.
 //!
 //! VectorCraft adds to the contract what a host that stores the app's files needs (`channel`
 //! carries it on the same transport, `protocol` holds its rules):
@@ -49,6 +51,13 @@
 //!   close: true }` (`protocol::panel`, `vectorcraft_ui_egui::host_panels`).
 //! - `vectorcraft:panelEvent` (to the host): `{ panel, id, kind, selection | value }`, a click or a
 //!   change in one of the page's panels.
+//! - `vectorcraft:region` (from the host, host-only): `{ image, rect, overlay?, editable? }`, a box
+//!   (and a picture over the image) on one image, or `{ clear: true }` (`protocol::region`,
+//!   `vectorcraft_ui_egui::host_region`).
+//! - `vectorcraft:regionChanged` (to the host): `{ image, rect }`, where the user let the box go.
+//! - `vectorcraft:masks` (from the host, host-only): `{ image }`, that image's opacity mask shown as
+//!   two tints (its white art red, the rest green), or `{ clear: true }` (`protocol::masks`,
+//!   `vectorcraft_ui_egui::host_region`).
 //! - `vectorcraft:taskBarAction` (to the host): `{ id, selection }`, one of the page's actions
 //!   clicked, with the objects selected when it was.
 //! - `vectorcraft:selection` (to the host): `{ ids }` whenever the selected objects change.
@@ -148,6 +157,10 @@ mod bridge {
         offer: Cell<bool>,
         /// The last `vectorcraft:taskBar` heard, until the next frame applies it.
         task_bar: RefCell<Option<Vec<HostTaskBarAction>>>,
+        /// The last `vectorcraft:region` heard, until the next frame applies it.
+        region: RefCell<Option<protocol::RegionMessage>>,
+        /// The last `vectorcraft:masks` heard, until the next frame applies it.
+        masks: RefCell<Option<protocol::MasksMessage>>,
         /// The `vectorcraft:panel` messages heard, until the next frame applies them in order.
         panels: RefCell<Vec<protocol::PanelMessage>>,
         /// The document in front when the selection was last reported: the same ids in another
@@ -201,7 +214,9 @@ mod bridge {
             // VectorCraft's messages first: its read of `open` (the `title`) comes before the
             // contract's, which opens the file, since both hear the same event in this order.
             let bridge = self.clone();
-            self.channel().listen(&["open", "configure", "saved", "recoveryEntries", "taskBar", "panel"], move |kind, data| bridge.hear(kind, data));
+            self.channel().listen(&["open", "configure", "saved", "recoveryEntries", "taskBar", "panel", "region", "masks"], move |kind, data| {
+                bridge.hear(kind, data)
+            });
             let bridge = self.clone();
             self.host().listen(move |message| match message {
                 Message::Open { name, data } => bridge.open(name.as_deref(), &data),
@@ -237,6 +252,8 @@ mod bridge {
                 "saved" => self.hear_saved(data),
                 "taskBar" => self.hear_task_bar(data),
                 "panel" => self.hear_panel(data),
+                "region" => self.hear_region(data),
+                "masks" => self.hear_masks(data),
                 _ => self.hear_recovery_entries(data),
             };
             match heard {
@@ -307,6 +324,30 @@ mod bridge {
             let json = js_sys::JSON::stringify(data).ok().and_then(|s| s.as_string()).and_then(|s| serde_json::from_str(&s).ok());
             let message = json.ok_or_else(|| "vectorcraft:panel is a plain object".to_string()).and_then(|v| protocol::panel(&v))?;
             self.state.panels.borrow_mut().push(message);
+            Ok(())
+        }
+
+        fn hear_region(&self, data: &JsValue) -> Result<(), String> {
+            let rect = js_sys::Reflect::get(data, &JsValue::from_str("rect")).ok().filter(|r| r.is_object());
+            let fields = protocol::RegionFields {
+                clear: boolean(data, "clear"),
+                image: number(data, "image"),
+                rect: rect.map(|r| [number(&r, "left"), number(&r, "top"), number(&r, "right"), number(&r, "bottom")]),
+                overlay: match js_sys::Reflect::get(data, &JsValue::from_str("overlay")) {
+                    Ok(v) if v.is_undefined() || v.is_null() => Field::Absent,
+                    // One past the most is refused without copying it into the app.
+                    Ok(v) if byte_length(&v).is_some_and(|n| n > protocol::MAX_OVERLAY_BYTES) => Field::Wrong,
+                    Ok(v) => buffer(&v).map_or(Field::Wrong, Field::Given),
+                    Err(_) => Field::Wrong,
+                },
+                editable: boolean(data, "editable"),
+            };
+            *self.state.region.borrow_mut() = Some(protocol::region(fields)?);
+            Ok(())
+        }
+
+        fn hear_masks(&self, data: &JsValue) -> Result<(), String> {
+            *self.state.masks.borrow_mut() = Some(protocol::masks(boolean(data, "clear"), number(data, "image"))?);
             Ok(())
         }
 
@@ -424,6 +465,44 @@ mod bridge {
             if self.state.offer.get() && !app.asking_dialog_open() {
                 self.state.offer.set(false);
                 vectorcraft_ui_egui::recovery::offer(app);
+            }
+        }
+
+        /// After the app's logic (once it has opened what came in): the host's region and tinted
+        /// mask, so one marked on a document the same messages opened lands on that document.
+        pub(crate) fn mark(&self, app: &mut VectorcraftApp) {
+            match self.state.region.borrow_mut().take() {
+                Some(protocol::RegionMessage::Set { image, rect, overlay, editable }) => {
+                    if let Err(error) = vectorcraft_ui_egui::host_region::set_region(app, image, rect, overlay.as_deref(), editable) {
+                        self.post_failed(&error);
+                    }
+                }
+                Some(protocol::RegionMessage::Clear) => vectorcraft_ui_egui::host_region::clear_region(app),
+                None => {}
+            }
+            match self.state.masks.borrow_mut().take() {
+                Some(protocol::MasksMessage::Show { image }) => {
+                    if let Err(error) = vectorcraft_ui_egui::host_region::set_masks(app, image) {
+                        self.post_failed(&error);
+                    }
+                }
+                Some(protocol::MasksMessage::Clear) => vectorcraft_ui_egui::host_region::clear_masks(app),
+                None => {}
+            }
+        }
+
+        /// After each frame: tell the host where the user let its region's box go
+        /// (`vectorcraft:regionChanged`).
+        pub(crate) fn report_region(&self, app: &mut VectorcraftApp) {
+            for (image, [left, top, right, bottom]) in std::mem::take(&mut app.ui.host_region.changed) {
+                let rect = js_sys::Object::new();
+                let set = |key: &str, value: f64| js_sys::Reflect::set(&rect, &JsValue::from_str(key), &JsValue::from_f64(value));
+                if set("left", left).and(set("top", top)).and(set("right", right)).and(set("bottom", bottom)).is_err() {
+                    continue;
+                }
+                if let Err(e) = self.channel().post("regionChanged", &[("image", JsValue::from_f64(image.0 as f64)), ("rect", rect.into())], None) {
+                    log::error!("vectorcraft-web: couldn't tell the host where its region went: {e}");
+                }
             }
         }
 
@@ -574,6 +653,15 @@ mod bridge {
         }
     }
 
+    /// A number field: left out (or `null`), a number, or something else.
+    fn number(data: &JsValue, key: &str) -> Field<f64> {
+        match js_sys::Reflect::get(data, &JsValue::from_str(key)) {
+            Ok(v) if v.is_undefined() || v.is_null() => Field::Absent,
+            Ok(v) => v.as_f64().map_or(Field::Wrong, Field::Given),
+            Err(_) => Field::Wrong,
+        }
+    }
+
     /// An array-of-strings field: left out (or `null`), such an array (of at most
     /// `protocol::MAX_HIDDEN` + 1 read, so a huge one is refused without copying it), or something else.
     fn strings(data: &JsValue, key: &str) -> Field<Vec<String>> {
@@ -636,12 +724,26 @@ mod bridge {
 
     /// `bytes` as an `ArrayBuffer` or `Uint8Array`.
     fn bytes(data: &JsValue) -> Option<Vec<u8>> {
+        buffer(&js_sys::Reflect::get(data, &JsValue::from_str("bytes")).ok()?)
+    }
+
+    /// A value's length in bytes when it is an `ArrayBuffer` or `Uint8Array`, read without copying it.
+    fn byte_length(bytes: &JsValue) -> Option<usize> {
         use wasm_bindgen::JsCast as _;
-        let bytes = js_sys::Reflect::get(data, &JsValue::from_str("bytes")).ok()?;
+        if let Some(array) = bytes.dyn_ref::<js_sys::Uint8Array>() {
+            Some(array.byte_length() as usize)
+        } else {
+            bytes.dyn_ref::<js_sys::ArrayBuffer>().map(|b| b.byte_length() as usize)
+        }
+    }
+
+    /// A value's bytes when it is an `ArrayBuffer` or `Uint8Array`.
+    fn buffer(bytes: &JsValue) -> Option<Vec<u8>> {
+        use wasm_bindgen::JsCast as _;
         if let Some(array) = bytes.dyn_ref::<js_sys::Uint8Array>() {
             Some(array.to_vec())
         } else if bytes.is_instance_of::<js_sys::ArrayBuffer>() {
-            Some(js_sys::Uint8Array::new(&bytes).to_vec())
+            Some(js_sys::Uint8Array::new(bytes).to_vec())
         } else {
             None
         }

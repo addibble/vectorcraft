@@ -1,7 +1,8 @@
 //! The rules of the messages VectorCraft adds to the host contract (`host`, `channel`,
 //! `docs/web-embed.md`), kept free of browser types so they are tested natively: what a
 //! `vectorcraft:open`'s `title`, a `vectorcraft:configure`, a `vectorcraft:saved`, a
-//! `vectorcraft:recoveryEntries`, a `vectorcraft:taskBar` and a `vectorcraft:panel` must carry. The contract's own messages (who is heard, a file's
+//! `vectorcraft:recoveryEntries`, a `vectorcraft:taskBar`, a `vectorcraft:panel`, a `vectorcraft:region` and a
+//! `vectorcraft:masks` must carry. The contract's own messages (who is heard, a file's
 //! name and bytes) are `craft-web-host`'s.
 
 use vectorcraft_ui_egui::host_panels::{HostButton, HostItem, HostListItem, HostPanel, HostPanelAnchor, Tone};
@@ -455,6 +456,86 @@ pub fn room_for_panel(known: bool, count: usize) -> Result<(), String> {
     if known || count < MAX_PANELS { Ok(()) } else { Err(format!("vectorcraft:panel: at most {MAX_PANELS} panels; close one first")) }
 }
 
+/// A `vectorcraft:region`: a box (and optionally an overlay PNG) on an image, or none.
+#[derive(Debug, PartialEq)]
+pub enum RegionMessage {
+    Set { image: u64, rect: [f64; 4], overlay: Option<Vec<u8>>, editable: bool },
+    Clear,
+}
+
+/// The largest overlay a region carries, in bytes.
+pub const MAX_OVERLAY_BYTES: usize = 8 << 20;
+
+/// A `vectorcraft:region`'s fields as the page sent them.
+#[derive(Debug, Default)]
+pub struct RegionFields {
+    pub clear: Field<bool>,
+    pub image: Field<f64>,
+    /// `rect`'s `left`, `top`, `right` and `bottom`, each if it was a number (`None`: no object).
+    pub rect: Option<[Field<f64>; 4]>,
+    /// `overlay`'s bytes (`Wrong`: not an ArrayBuffer or Uint8Array).
+    pub overlay: Field<Vec<u8>>,
+    pub editable: Field<bool>,
+}
+
+/// Check a `vectorcraft:region` the bridge accepted: `{ clear: true }`, or `{ image, rect: { left,
+/// top, right, bottom }, overlay?, editable? }`: `image` an object's id (a whole number), `rect` in
+/// the image's relative units (0 to 1, left before right, top before bottom), `overlay` a PNG of at
+/// most [`MAX_OVERLAY_BYTES`], `editable` a boolean (false). Whether `image` is one is the app's to
+/// say. The error is the text of the `vectorcraft:failed` reply, and nothing changes.
+pub fn region(f: RegionFields) -> Result<RegionMessage, String> {
+    match f.clear {
+        Field::Given(true) => return Ok(RegionMessage::Clear),
+        Field::Wrong => return Err("vectorcraft:region's `clear` is a boolean".to_string()),
+        _ => {}
+    }
+    let image = match f.image {
+        Field::Given(n) if n.is_finite() && n.fract() == 0.0 && (0.0..=MAX_SAVE_ID).contains(&n) => n as u64,
+        _ => return Err("vectorcraft:region needs `image`, an image's id (a whole number)".to_string()),
+    };
+    let unit = |v: &Field<f64>| match v {
+        Field::Given(n) if n.is_finite() && (0.0..=1.0).contains(n) => Some(*n),
+        _ => None,
+    };
+    let rect =
+        f.rect.as_ref().and_then(|r| Some([unit(&r[0])?, unit(&r[1])?, unit(&r[2])?, unit(&r[3])?])).filter(|r| r[0] < r[2] && r[1] < r[3]).ok_or(
+            "vectorcraft:region needs `rect`, { left, top, right, bottom } from 0 to 1 of the image, left before right and top before bottom",
+        )?;
+    let overlay = match f.overlay {
+        Field::Absent => None,
+        Field::Given(b) if b.len() <= MAX_OVERLAY_BYTES && b.starts_with(b"\x89PNG\r\n\x1a\n") => Some(b),
+        _ => return Err(format!("vectorcraft:region's `overlay` is a PNG of at most {} MB, an ArrayBuffer or Uint8Array", MAX_OVERLAY_BYTES >> 20)),
+    };
+    let editable = match f.editable {
+        Field::Absent => false,
+        Field::Given(b) => b,
+        Field::Wrong => return Err("vectorcraft:region's `editable` is a boolean".to_string()),
+    };
+    Ok(RegionMessage::Set { image, rect, overlay, editable })
+}
+
+/// A `vectorcraft:masks`: one image's opacity mask shown tinted, or none.
+#[derive(Debug, PartialEq)]
+pub enum MasksMessage {
+    Show { image: u64 },
+    Clear,
+}
+
+/// Check a `vectorcraft:masks` the bridge accepted: `{ clear: true }`, or `{ image }`, an object's
+/// id (a whole number). Whether `image` is an image is the app's to say. The error is the text of
+/// the `vectorcraft:failed` reply, and nothing changes.
+pub fn masks(clear: Field<bool>, image: Field<f64>) -> Result<MasksMessage, String> {
+    match clear {
+        Field::Given(true) => return Ok(MasksMessage::Clear),
+        Field::Wrong => return Err("vectorcraft:masks's `clear` is a boolean".to_string()),
+        _ => {}
+    }
+    match image {
+        Field::Given(n) if n.is_finite() && n.fract() == 0.0 && (0.0..=MAX_SAVE_ID).contains(&n) => Ok(MasksMessage::Show { image: n as u64 }),
+        _ => Err("vectorcraft:masks needs `image`, an image's id (a whole number)".to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -773,5 +854,52 @@ mod tests {
         assert_eq!(read(serde_json::json!("trash-2")).unwrap().icon.as_deref(), Some("trash-2"));
         assert!(read(serde_json::json!(3)).unwrap_err().contains("`icon`"));
         assert!(read(serde_json::json!("")).unwrap_err().contains("`icon`"));
+    }
+
+    fn region_fields(rect: [f64; 4]) -> RegionFields {
+        RegionFields { image: Field::Given(12.0), rect: Some(rect.map(Field::Given)), ..Default::default() }
+    }
+
+    #[test]
+    fn reads_a_region_on_an_image() {
+        let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        let mut f = region_fields([0.1, 0.2, 0.5, 0.6]);
+        f.overlay = Field::Given(png.clone());
+        f.editable = Field::Given(true);
+        assert_eq!(region(f).unwrap(), RegionMessage::Set { image: 12, rect: [0.1, 0.2, 0.5, 0.6], overlay: Some(png), editable: true });
+        assert_eq!(
+            region(region_fields([0.0, 0.0, 1.0, 1.0])).unwrap(),
+            RegionMessage::Set { image: 12, rect: [0.0, 0.0, 1.0, 1.0], overlay: None, editable: false }
+        );
+        assert_eq!(region(RegionFields { clear: Field::Given(true), ..Default::default() }).unwrap(), RegionMessage::Clear);
+    }
+
+    #[test]
+    fn refuses_a_region_of_the_wrong_shape() {
+        assert!(region(RegionFields { rect: Some([0.0, 0.0, 1.0, 1.0].map(Field::Given)), ..Default::default() }).unwrap_err().contains("`image`"));
+        assert!(region(RegionFields { image: Field::Given(1.5), ..region_fields([0.0, 0.0, 1.0, 1.0]) }).is_err());
+        assert!(region(RegionFields { image: Field::Given(3.0), rect: None, ..Default::default() }).unwrap_err().contains("`rect`"));
+        assert!(region(region_fields([0.5, 0.0, 0.5, 1.0])).is_err(), "no width");
+        assert!(region(region_fields([0.0, 0.6, 1.0, 0.2])).is_err(), "top below bottom");
+        assert!(region(region_fields([-0.1, 0.0, 1.0, 1.0])).is_err());
+        assert!(region(region_fields([0.0, 0.0, 1.1, 1.0])).is_err());
+        assert!(region(region_fields([0.0, 0.0, f64::NAN, 1.0])).is_err());
+        let with_overlay = |o: Field<Vec<u8>>| region(RegionFields { overlay: o, ..region_fields([0.0, 0.0, 1.0, 1.0]) });
+        assert!(with_overlay(Field::Given(b"GIF89a".to_vec())).unwrap_err().contains("PNG"));
+        assert!(with_overlay(Field::Wrong).is_err());
+        let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+        big.resize(MAX_OVERLAY_BYTES + 1, 0);
+        assert!(with_overlay(Field::Given(big)).is_err());
+        assert!(region(RegionFields { editable: Field::Wrong, ..region_fields([0.0, 0.0, 1.0, 1.0]) }).unwrap_err().contains("`editable`"));
+    }
+
+    #[test]
+    fn reads_masks_and_refuses_the_wrong_shape() {
+        assert_eq!(masks(Field::Given(true), Field::Absent), Ok(MasksMessage::Clear));
+        assert_eq!(masks(Field::Absent, Field::Given(12.0)), Ok(MasksMessage::Show { image: 12 }));
+        assert!(masks(Field::Wrong, Field::Given(12.0)).unwrap_err().contains("`clear`"));
+        for image in [Field::Absent, Field::Wrong, Field::Given(1.5), Field::Given(-1.0), Field::Given(f64::NAN)] {
+            assert!(masks(Field::Absent, image).unwrap_err().contains("`image`"));
+        }
     }
 }

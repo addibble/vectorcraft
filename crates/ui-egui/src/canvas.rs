@@ -46,7 +46,7 @@ pub(crate) mod rulers;
 pub(crate) mod selection;
 mod selection_widgets;
 pub(crate) mod task_bar;
-mod tool_adapter;
+pub(crate) mod tool_adapter;
 pub(crate) mod value_box;
 mod widgets;
 
@@ -562,6 +562,14 @@ fn show_body(
         crate::dialogs::simplify_slider::show(app, ui, &space.view);
     }
     guides::show(app, ui, space, win, kind);
+    // An embedding page's region on an image, over the art and under the selection's marks.
+    if live {
+        let painter = ui.painter().clone();
+        crate::host_region::draw(app, ui, &painter, &space.view);
+        if app.ui.screen_mode < 3 {
+            crate::host_badges::show(app, ui, space);
+        }
+    }
     // The hollow Live Corners, the selection's marks, and the bounding box, Live Corners and shape widgets paint here
     // in that order, under the 3D handles and the bars. All of them are display only and are drawn after the tool host
     // has taken this frame's pointer event, from the document as the event leaves it.
@@ -578,6 +586,7 @@ fn show_body(
         selection_widgets::show(app, ui, space, win, kind);
         out.edited = compass(app, ui, space).or_else(|| scroll_bars(app, ui, space));
         let mut task_bar_visible = false;
+        let mut region_held = false;
         if app.ui.screen_mode < 3 {
             let strip = crate::dialogs::simplify_slider::showing(app) || crate::dialogs::smooth_slider::showing(app);
             // The bars give way to a drag, not to a click.
@@ -589,6 +598,8 @@ fn show_body(
             // After the task bar, which the row of character alternates keeps clear of.
             alternates_bar::alternates_bar(app, ui, space, task_bar);
             crate::free_transform::show(app, ui, space);
+            let cancelled = tool.as_ref().is_some_and(|tool| matches!(tool.pass.press.phase, PressPhase::Cancel { .. }));
+            region_held = crate::host_region::interact(app, ui, &space.view, cancelled);
             let area = clear_of_scroll_bars(app, ui, space.view.rect);
             if area.is_positive() {
                 crate::dialogs::dimension::floating(app, ui, area);
@@ -613,7 +624,7 @@ fn show_body(
         if editor.is_some_and(|id| craft::ui::runtime::focus::has(ui.ctx(), id)) && ui.ctx().memory(|m| m.focused()) == focused {
             app.canvas.type_keys_at = Some(crate::menus::model::input_pass(ui.ctx()));
         }
-        if let Some(BodyTool { pass, advanced }) = tool {
+        if let Some(BodyTool { pass, advanced }) = tool.filter(|t| t.advanced.is_some() || !region_held) {
             let (reply, overlays_at) = advanced.unwrap_or_else(|| tool_adapter::run(app, ui, pass));
             if let Some(view_info) = overlays_at {
                 tool_adapter::show_overlays(app, ui, space, view_info);
