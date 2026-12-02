@@ -56,6 +56,9 @@ The contract's messages are `craft-web-host`'s; VectorCraft adds a few of its ow
 | `vectorcraft:taskBarAction` | app → host | `id`, `selection` (array of numbers) | host-only: the user clicked action `id`, with these objects selected |
 | `vectorcraft:panel` | host → app | `id`, `title`, `anchor` (`taskBar` or `dock`), `content` (array of items); or `id` and `close: true` | host-only: a panel the host page fills, drawn with VectorCraft's widgets |
 | `vectorcraft:panelEvent` | app → host | `panel`, `id`, `kind` (`click` or `change`), `selection` (array of numbers, a click) or `value` (a change) | host-only: the user clicked a button or changed a field of a host panel |
+| `vectorcraft:region` | host → app | `image`, `rect` (`{left, top, right, bottom}`), `overlay` (PNG bytes, optional), `editable` (optional); or `clear: true` | host-only: a box (and a picture over the image) the host page marks on an image |
+| `vectorcraft:regionChanged` | app → host | `image`, `rect` | host-only: the user let the region's box go here |
+| `vectorcraft:masks` | host → app | `image`; or `clear: true` | host-only: the image's opacity mask shown as two tints over it, its white art red and the rest green |
 | `vectorcraft:selection` | app → host | `ids` (array of numbers) | the selected objects changed (the active document's; none with no document open) |
 
 - **Opening.** `bytes` is an `ArrayBuffer` or a `Uint8Array`. VectorCraft reads bytes, so `ready`
@@ -106,6 +109,11 @@ The contract's messages are `craft-web-host`'s; VectorCraft adds a few of its ow
   stay and `ready` isn't sent again (in page mode `dirty` is, as above). If it can't start again,
   it sends `failed`, whose `error` says whether the unsaved changes are kept in the browser for a
   reload to get back.
+- **Refusals.** A message that is refused (an `open` that can't be read, a `configure` or `saved`
+  of the wrong shape, …) is answered with `failed` whenever it comes, also before `ready`, since
+  the app listens from the moment it loads. Its `error` begins with the refused message's `type`
+  (`vectorcraft:open Logo.svg: …`), so a `failed` whose `error` doesn't is the app failing to
+  start, which only ever comes before `ready`.
 - **The rest of the contract.** `host`, `fonts` and `handoff-done` change nothing
   (VectorCraft doesn't take host fonts), and an
   `attach-pdf` is answered with `failed` (open a PDF with `vectorcraft:open`); one missing a
@@ -201,6 +209,16 @@ anchors alone doesn't change it.
 Ids are 1 to 100 characters and unique in the panel (a row's buttons within the row); labels and titles at most 100 characters. A page fills at most 8 panels. A message of any other shape is refused with `vectorcraft:failed`, and nothing changes; fields it doesn't name are ignored.
 
 **`vectorcraft:panelEvent`** tells the page what the user did: `{ panel, id, kind: "click", selection }` for a button (never a disabled one), with the objects selected then; `{ panel, id, kind: "change", value }` for a checkbox (its new boolean) or a text area (its text, each frame it changes and once more as it loses the keyboard).
+
+### A host region on an image (host-only)
+
+**`vectorcraft:region`** marks a box on one image of the active document: `{ image, rect: { left, top, right, bottom }, overlay?, editable? }`. `image` is the image's id (as `document.inspect` and `select.set` use), `rect` is in the image's own relative units (0 to 1 from its top-left corner), `overlay` is a PNG (at most 8 MB and 4,096 pixels a side) laid over the whole image with its own alpha, and `editable` (default `false`) lets the user move and resize the box. There is one region at a time: a new message replaces it, and `{ clear: true }` takes it away. An `image` that isn't an image of the active document is refused with `vectorcraft:failed`.
+
+Both are drawn through the image's own placement, over the art and under the selection's handles, so they follow the image moved, scaled or rotated and the view zoomed, turned or scrolled. When the image is in a clip group whose clip path is a rectangle square to the screen, they are clipped to it. They are drawn only while the document they were marked in is active and the image is there.
+
+While the image (or the clip group holding it) is selected with the Selection or Direct Selection tool, an editable box's inside drags it and its corners resize it, before the tool sees the pointer; it stays inside the image and at least 5% of it on each side. Letting go posts **`vectorcraft:regionChanged`** `{ image, rect }` once; Escape during a drag puts the box back and posts nothing. None of it is the document's: no undo step, nothing saved, the document not marked changed.
+
+**`vectorcraft:masks`** `{ image }` shows that image's opacity mask as two tints over it, drawn from the mask as it is now and through the image's placement (clipped by its frame, as the region is): the mask's white art red and its other art green, the rest clear. A host page uses it for a mask that doesn't clip, whose white and black art are two masks of its own. There is one at a time; `{ clear: true }` takes it away; an `image` that isn't an image of the active document is refused. Nothing is the document's.
 
 ## An example host
 

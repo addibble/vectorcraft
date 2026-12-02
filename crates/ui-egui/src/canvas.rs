@@ -497,6 +497,11 @@ fn show_body(
         crate::dialogs::simplify_slider::show(app, ui, &space.view);
     }
     guides::show(app, ui, space, win, kind);
+    // An embedding page's region on an image, over the art and under the selection's marks.
+    if live {
+        let painter = ui.painter().clone();
+        crate::host_region::draw(app, ui, &painter, &space.view);
+    }
     // The hollow Live Corners, the selection's marks, and the bounding box, Live Corners and shape widgets paint here
     // in that order, under the 3D handles and the bars. All of them are display only and are drawn after the tool host
     // has taken this frame's pointer event, from the document as the event leaves it.
@@ -512,6 +517,7 @@ fn show_body(
         }
         selection_widgets::show(app, ui, space, win, kind);
         out.edited = compass(app, ui, space).or_else(|| scroll_bars(app, ui, space));
+        let mut region_held = false;
         if app.ui.screen_mode < 3 {
             let strip = crate::dialogs::simplify_slider::showing(app) || crate::dialogs::smooth_slider::showing(app);
             // The bars give way to a drag, not to a click.
@@ -522,11 +528,14 @@ fn show_body(
             // After the task bar, which the row of character alternates keeps clear of.
             alternates_bar::alternates_bar(app, ui, space, task_bar);
             crate::free_transform::show(app, ui, space);
+            let cancelled = pass.is_some_and(|pass| matches!(pass.press.phase, PressPhase::Cancel { .. }));
+            region_held = crate::host_region::interact(app, ui, &space.view, cancelled);
             crate::dialogs::dimension::floating(app, ui, space.view.rect);
         }
         let editing = app.session.tool_wants_text();
         let editor = crate::type_editing::show(app, ui);
-        out.reply = pass.map(|pass| tool_adapter::run(app, ui, pass));
+        // A press the page's region box took is not the tool's.
+        out.reply = pass.filter(|_| !region_held).map(|pass| tool_adapter::run(app, ui, pass));
         if let Some(editor) = editor
             && pass.is_some_and(|pass| matches!(pass.press.phase, PressPhase::Release { .. } | PressPhase::Cancel { .. }))
         {
