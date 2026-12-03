@@ -1470,3 +1470,29 @@ fn panels_work_out_the_selected_stories_once_per_frame() {
     STORIES_UNKEPT.set(false);
     assert!(reads > 1, "the fields read the list {reads} times");
 }
+
+/// The Character and Properties panels' Font Family fields list a host's family no face of which
+/// has arrived, as every other font picker does (RFC-0034 section 2.3), and listing it fetches nothing.
+#[test]
+fn the_font_family_fields_list_a_host_family_not_loaded() {
+    use crate::tests::panel_harness::Panel;
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+    const FAMILY: &str = "Aa Character Served";
+    let index = host_index(&[(FAMILY, &[IndexFile { path: "c/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("character-served", index).unwrap();
+    vectorcraft_text::FontDb::global().family_list();
+    for draw in [show as fn(&mut VectorcraftApp, &mut egui::Ui), super::super::properties::show] {
+        let mut app = VectorcraftApp::new(Session::new(), Default::default());
+        app.run("file.new", serde_json::json!({})).unwrap();
+        let id =
+            app.run("text.create", serde_json::json!({"x": 20, "y": 40, "text": "Type", "font": "Source Sans 3"})).unwrap()["id"].as_u64().unwrap();
+        app.run("select.set", serde_json::json!({"ids": [id]})).unwrap();
+        let mut panel = Panel::new(app, draw);
+        panel.focus("Font family");
+        panel.key(egui::Key::ArrowDown, egui::Modifiers::ALT);
+        panel.type_text("Aa Character");
+        panel.frame();
+        assert!(panel.shows(FAMILY), "the field lists the host's family");
+        assert!(vectorcraft_text::FontDb::global().take_source_requests_of(FAMILY).is_empty(), "listing it fetches nothing");
+    }
+}

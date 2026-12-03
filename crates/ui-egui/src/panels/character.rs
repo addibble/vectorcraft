@@ -1225,12 +1225,15 @@ pub(crate) fn controls(app: &mut VectorcraftApp, ui: &mut Ui, rows: CharacterRow
     let languages: Option<Vec<(String, String)>> =
         rows.contains(CharacterRows::STYLE_TOGGLES).then(|| LANGUAGES.iter().map(|(name, _, _)| (name.to_string(), name.to_string())).collect());
     let catalog = vectorcraft_text::FontDb::global().catalog();
+    // A host's family no face of which has arrived yet is listed too, as every font picker lists it.
+    let served = vectorcraft_text::FontDb::global().served_families();
     let mut hold = font_menu::hold(app);
     let before = hold.settings.clone();
     let sets = font_menu::family_sets(hold.document.as_deref(), &hold.recently_added);
     let sample = font_menu::sample_text(app);
     let unit = type_unit(app);
     let mut source = FontPickerSource::new(catalog)
+        .served(&served)
         .settings(Bind::bound(&mut hold.settings))
         .filters(Bind::bound(&mut hold.filters))
         .sets(&sets)
