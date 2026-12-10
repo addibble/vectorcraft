@@ -16,7 +16,10 @@ pub mod journal;
 pub mod link_watch;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod packs;
+pub mod patch;
 pub mod plugin_events;
+pub mod query;
+pub mod schema;
 pub mod schemas;
 pub mod steps;
 pub mod store;

@@ -27,6 +27,8 @@ vectorcraft-doc = { workspace = true }
 # `automation-agents` and `control-agents`: plain `mcp` finds the open window through the ArtCraft
 # Launcher's switch and the connection file, with the shared live client and the agent folders.
 craft = { workspace = true, features = ["automation", "automation-agents", "control-agents"] }
+# The document tools' definitions (query_document, document_schema, patch_document).
+craft-jsonquery = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
 

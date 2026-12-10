@@ -1659,9 +1659,10 @@ source = "git+https://github.com/storytold/craft-libs?rev=183b5e2a48ea64c87d5f14
 [[package]]
 name = "craft-geom"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=183b5e2a48ea64c87d5f146ce637cf9cfc07a815#183b5e2a48ea64c87d5f146ce637cf9cfc07a815"
+source = "git+https://github.com/addibble/craft-libs?rev=3758a26bd66fd1dfca6561bce218608ef1d71bce#3758a26bd66fd1dfca6561bce218608ef1d71bce"
 dependencies = [
  "kurbo 0.13.1",
+ "schemars",
  "serde",
 ]
 
@@ -1780,6 +1781,17 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=183b5e2a48ea64c87d5f146ce637cf9cfc07a815#183b5e2a48ea64c87d5f146ce637cf9cfc07a815"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-jsonquery"
+version = "0.1.0"
+source = "git+https://github.com/addibble/craft-libs?rev=db07f605ce9765db5bdfdf711461133331af9712#db07f605ce9765db5bdfdf711461133331af9712"
+dependencies = [
+ "json-patch",
+ "serde",
+ "serde_json",
+ "serde_json_path",
 ]
 
 [[package]]
@@ -2908,6 +2920,12 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
+name = "dyn-clone"
+version = "1.0.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "ecolor"
@@ -4634,6 +4652,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "json-patch"
+version = "4.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7421438de105a0827e44fadd05377727847d717c80ce29a229f85fd04c427b72"
+dependencies = [
+ "jsonptr",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "jsonptr"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5a3cc660ba5d72bce0b3bb295bf20847ccbb40fd423f3f05b61273672e561fe"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jxl-bitstream"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4922,6 +4962,7 @@ dependencies = [
  "arrayvec",
  "euclid",
  "polycool",
+ "schemars",
  "serde",
  "smallvec",
 ]
@@ -7171,6 +7212,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "schemars"
+version = "0.8.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3fbf2ae1b8bc8e02df939598064d22402220cd5bbcca1c76f7d6a310974d5615"
+dependencies = [
+ "dyn-clone",
+ "schemars_derive",
+ "serde",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
+name = "schemars_derive"
+version = "0.8.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32e265784ad618884abaea0600a9adf15393368d840e0222d101a072f3f7534d"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7288,6 +7354,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_derive_internals"
+version = "0.29.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18d26a20a969b9e3fdf2fc2d9f21eda6c40e2de84c9408bb5d3b05d499aae711"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "serde_json"
 version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7298,6 +7375,56 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_json_path"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b992cea3194eea663ba99a042d61cea4bd1872da37021af56f6a37e0359b9d33"
+dependencies = [
+ "inventory",
+ "nom 7.1.3",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_json_path_core",
+ "serde_json_path_macros",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "serde_json_path_core"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dde67d8dfe7d4967b5a95e247d4148368ddd1e753e500adb34b3ffe40c6bc1bc"
+dependencies = [
+ "inventory",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "serde_json_path_macros"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "517acfa7f77ddaf5c43d5f119c44a683774e130b4247b7d3210f8924506cfac8"
+dependencies = [
+ "inventory",
+ "serde_json_path_core",
+ "serde_json_path_macros_internal",
+]
+
+[[package]]
+name = "serde_json_path_macros_internal"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aafbefbe175fa9bf03ca83ef89beecff7d2a95aaacd5732325b90ac8c3bd7b90"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -8483,6 +8610,7 @@ dependencies = [
  "kurbo 0.13.1",
  "moxcms",
  "proptest",
+ "schemars",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -8520,6 +8648,7 @@ dependencies = [
  "jpeg-encoder 0.6.1",
  "kurbo 0.13.1",
  "proptest",
+ "schemars",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -8568,6 +8697,7 @@ dependencies = [
  "craft-font-store",
  "craft-geom",
  "craft-image-codecs",
+ "craft-jsonquery",
  "craft-jxl",
  "craft-proof",
  "craft-stream-codecs",
@@ -8591,6 +8721,7 @@ dependencies = [
  "rustix 1.1.6",
  "ruzstd",
  "same-file",
+ "schemars",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -8696,6 +8827,7 @@ dependencies = [
  "craft",
  "craft-geom",
  "craft-image-codecs",
+ "craft-jsonquery",
  "image",
  "log",
  "proptest",

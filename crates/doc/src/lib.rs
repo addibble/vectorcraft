@@ -182,7 +182,7 @@ pub use records::{ImageBlob, MaskEdit, NewArtIds, SavedSelection, SavedView, Svg
 pub use stored_art::{StoredPlace, StoredRoot};
 pub use units::{ColorMode, Unit, arithmetic_signs, ascii_digits, ascii_digits_one_number, decimal_point, finite_in_every_unit, parse_number};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Document {
     pub version: u32,
     #[serde(default)]

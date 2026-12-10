@@ -17,6 +17,9 @@ craft-proof = { git = "https://github.com/storytold/craft-libs", rev = "183b5e2a
 # Language packs: the Craft apps' shared font store installs them (#4936).
 craft-font-store = { git = "https://github.com/storytold/craft-libs", rev = "183b5e2a48ea64c87d5f146ce637cf9cfc07a815" }
 craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "183b5e2a48ea64c87d5f146ce637cf9cfc07a815" }
+# JSONPath queries, JSON Patch and the schema read a type at a time over the document model's JSON
+# (document.query, document.patch, document.schema and their MCP tools).
+craft-jsonquery = { git = "https://github.com/addibble/craft-libs", rev = "db07f605ce9765db5bdfdf711461133331af9712" }
 # The `.vectorcraft` envelope: its members, version, embedded images and the data after the JSON.
 craft-vectorcraft-format = { git = "https://github.com/storytold/craft-libs", rev = "183b5e2a48ea64c87d5f146ce637cf9cfc07a815" }
 craft-gzip = { git = "https://github.com/storytold/craft-libs", rev = "183b5e2a48ea64c87d5f146ce637cf9cfc07a815" }
@@ -106,7 +109,9 @@ vectorcraft-apischema = { path = "crates/apischema" }
 vectorcraft-quicklook = { path = "crates/quicklook" }
 
 # foundation
-kurbo = { version = "0.13", features = ["serde"] }
+kurbo = { version = "0.13", features = ["serde", "schemars"] }
+# The document model's JSON Schema, derived on its types: 0.8, the line kurbo's `schemars` feature uses.
+schemars = "0.8"
 thiserror = "2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -248,6 +253,7 @@ winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a
 craft-appkit = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
 craft-atomic = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
 craft-docpath = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
+craft-geom = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
 craft-host = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
 craft-i18n = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }
 craft-platform = { git = "https://github.com/addibble/craft-libs", rev = "3758a26bd66fd1dfca6561bce218608ef1d71bce" }

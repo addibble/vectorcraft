@@ -15,7 +15,7 @@ pub type SegmentRef = (usize, usize);
 /// The most objects [`Selection::add_all`] adds by looking for each one in the selected objects.
 const FEW_TO_ADD: usize = 8;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Selection {
     /// Selected objects in selection order.
     pub objects: Vec<NodeId>,
@@ -78,7 +78,7 @@ pub struct Selection {
 }
 
 /// See [`Selection::symbol_part`].
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SymbolPart {
     /// The symbol instance.
     pub instance: NodeId,

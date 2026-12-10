@@ -19,7 +19,7 @@ locked-artboard-count = []
 swatch-scans = []
 
 [dependencies]
-craft-geom = { workspace = true }
+craft-geom = { workspace = true, features = ["schemars"] }
 vectorcraft-color = { workspace = true }
 kurbo = { workspace = true }
 image = { workspace = true }
@@ -29,6 +29,7 @@ tiff = { workspace = true }
 # 1-bit TIFFs compressed with CCITT Group 3 (Compression 2 and 3).
 craft-stream-codecs = { workspace = true }
 serde = { workspace = true }
+schemars = { workspace = true }
 serde_json = { workspace = true }
 # The hash of a generated art object's art, which its file holds (`generated`).
 sha2 = { version = "0.10", default-features = false }
