@@ -7,7 +7,7 @@ use crate::repeater::MAX_REPEATER_CELLS;
 use crate::repeater_path::{PathPlacement, PathSpacing, covering_steps, offset_guide, visit_path_guide, whole_steps};
 use crate::repeater_radial::GuideWork;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ShapeGuide {
     #[default]
@@ -17,7 +17,7 @@ pub enum ShapeGuide {
 }
 
 /// The first concentric contour and its offsets, measured in the Repeater frame.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RepeaterShapes {
     pub guide: ShapeGuide,

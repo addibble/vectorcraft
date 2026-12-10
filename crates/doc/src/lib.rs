@@ -201,7 +201,7 @@ pub use stored_art::{CopiedArtIds, StoredPlace, StoredRoot};
 pub use units::{ColorMode, Unit, arithmetic_signs, ascii_digits, ascii_digits_one_number, decimal_point, finite_in_every_unit, parse_number};
 
 /// The emitted identifier for a native object after an SVG Source ID edit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SvgSourceId {
     pub node: NodeId,
     /// The sanitized name or custom SVG ID used when this assignment was retained.
@@ -277,7 +277,7 @@ impl PartialEq for BrushPlate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Document {
     pub version: u32,
     #[serde(default)]

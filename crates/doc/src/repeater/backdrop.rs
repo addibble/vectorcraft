@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const BACKDROP_SIDE: usize = 256;
 
 /// Where a copy takes its scale or color.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum BackdropMode {
     #[default]
@@ -18,7 +18,7 @@ pub enum BackdropMode {
 }
 
 /// The options shared by layouts that read their boundary artwork.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RepeaterBackdrop {
     pub scaling: BackdropMode,
@@ -84,7 +84,7 @@ pub(super) fn rgb_lightness(rgb: [u8; 3]) -> f32 {
 }
 
 /// An RGB sample and the mapping from its pixel coordinates to document points.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BackdropSample {
     width: usize,

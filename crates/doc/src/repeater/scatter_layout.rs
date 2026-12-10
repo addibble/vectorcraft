@@ -9,7 +9,7 @@ use crate::repeater_scatter::{ScatterSequence, ScatterSpec, scatter_positions};
 use super::{MAX_REPEATER_CELLS, RepeaterGeometry};
 
 /// The candidate count, distance, and seed for a scatter layout. Halton also uses the two bases.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RepeaterScatter {
     pub count: u32,

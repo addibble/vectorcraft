@@ -19,14 +19,14 @@ pub fn template_name(node: &Node) -> Option<&str> {
 }
 
 /// The named areas from the template group, snapshotted in its own centered frame.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RepeaterTemplate {
     tile: Rect,
     areas: Vec<TemplateArea>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateArea {
     pub name: String,
