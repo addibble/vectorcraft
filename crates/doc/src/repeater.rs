@@ -32,7 +32,7 @@ pub const MAX_REPEATER_SHIFT: f64 = 1000.0;
 
 /// Which alternate copies are flipped. Rows and columns are counted from the cell at the
 /// boundary's center, so the flips stay symmetric about it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RepeaterFlips {
     /// Every other row is flipped horizontally.
@@ -50,7 +50,7 @@ pub struct RepeaterFlips {
 }
 
 /// The options of a Repeater's Grid layout. Lengths are in points, in the grid's own frame.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RepeaterGrid {
     /// The width of a cell.

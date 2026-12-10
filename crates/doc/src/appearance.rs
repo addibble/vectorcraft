@@ -18,7 +18,7 @@ pub type PaintSources = Option<std::sync::Arc<Vec<(Color, Option<String>)>>>;
 /// One entry of the appearance stack.
 // Stroke layers are larger than fills; an appearance holds a few of each.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum AppearanceItem {
     Fill(FillLayer),
@@ -93,7 +93,7 @@ impl AppearanceItem {
 
 /// Appearance attributes. `items` is in paint order: `items[0]` is painted first (the bottom of the
 /// Appearance panel list).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Appearance {
     #[serde(default)]
     pub items: Vec<AppearanceItem>,

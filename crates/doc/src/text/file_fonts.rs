@@ -20,7 +20,7 @@ pub const MAX_FILE_FONTS: usize = 64;
 /// as the file drew it, while its text is the one the file had and a font it names isn't
 /// available: once its text is edited (or that font is installed) it takes the font it names, or
 /// its substitute. Its runs keep naming the file's fonts, so they stay listed as missing.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileFonts {
     /// The font kept for each family and style the runs name.
     pub fonts: Vec<FileFont>,
@@ -85,7 +85,7 @@ impl std::fmt::Debug for dyn FileFontFace {
 }
 
 /// One font of [`FileFonts`]: the family and style type names it by, and its blob.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileFont {
     pub family: String,
     pub style: String,

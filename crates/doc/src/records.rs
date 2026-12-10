@@ -79,7 +79,7 @@ impl std::fmt::Debug for TypeMeasured {
 }
 
 /// Opacity-mask editing mode: `object`'s mask art lives on the temporary `layer` while editing.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MaskEdit {
     pub object: NodeId,
     pub layer: NodeId,
@@ -88,7 +88,7 @@ pub struct MaskEdit {
 /// Symbol editing mode: the art of symbol `symbol` lives on the temporary `layer` while editing,
 /// placed by `xf` (from the symbol's coordinates to the document's), and goes back into the symbol
 /// after each edit, so every instance follows it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SymbolEdit {
     pub symbol: String,
     pub layer: NodeId,
@@ -109,7 +109,7 @@ pub struct SymbolEdit {
 }
 
 /// A saved view (View → New View…): zoom, centre and rotation, listed at the bottom of the View menu.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SavedView {
     pub name: String,
     pub center: Point,
@@ -143,7 +143,7 @@ impl SavedView {
 
 /// A saved selection (Select → Save Selection…): the objects that were selected, listed by name at
 /// the bottom of the Select menu.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SavedSelection {
     pub name: String,
     pub objects: Vec<NodeId>,
@@ -169,7 +169,7 @@ impl SavedSelection {
 
 /// An SVG filter the document holds (Effect › SVG Filters): a `<filter>` element named by its
 /// `id`, listed in the SVG Filters submenu and in Apply SVG Filter.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SvgFilter {
     /// The filter element's `id`.
     pub name: String,
@@ -185,7 +185,7 @@ impl SvgFilter {
 }
 
 /// A symbol definition.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Symbol {
     pub name: String,
     pub art: Arc<Node>,
@@ -197,7 +197,7 @@ pub struct Symbol {
 
 /// Encoded image bytes (PNG/JPEG/WebP…) shared by image objects, and the fonts files carried for
 /// type ([`crate::FileFonts`], MIME [`crate::FILE_FONT_MIME`]), which save and travel the same way.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImageBlob {
     pub mime: String,
     #[serde(skip)]
