@@ -251,16 +251,16 @@ winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a
 # (DejaVu Sans, the old default face, is under the latter), on upstream's 183b5e2a. Each
 # craft-libs crate those reach comes from the same commit, so none is in the graph twice.
 [patch."https://github.com/storytold/craft-libs"]
-craft-appkit = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-atomic = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-docpath = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-font-catalog = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-font-os-windows = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-font-store = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-geom = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-host = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-i18n = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-platform = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-theme = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-tracked = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
-craft-ui-macros = { git = "https://github.com/addibble/craft-libs", rev = "882e872b13711fb53a43a4ccbae8e9ef0ca75c1d" }
+craft-appkit = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-atomic = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-docpath = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-font-catalog = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-font-os-windows = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-font-store = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-geom = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-host = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-i18n = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-platform = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-theme = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-tracked = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
+craft-ui-macros = { git = "https://github.com/addibble/craft-libs", rev = "deecd65e9adaaab1b0a4d7f9e0e4a887ad60b658" }
