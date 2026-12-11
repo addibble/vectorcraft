@@ -549,3 +549,23 @@ fn an_unreadable_face_is_refused_with_the_fixed_reason() {
     UNREADABLE.with(|u| u.set(false));
     assert_eq!(settled, Settled::Refused(Refusal::Unreadable));
 }
+
+/// A static file whose weight has no CSS name (450) is listed by the name it gives itself
+/// (`Weight 450`, as format 1.3 carries it), so a document's style of that name is a style of the
+/// family, before its face has arrived and after.
+#[test]
+fn a_static_file_at_a_weight_with_no_css_name_is_listed_by_its_own_name() {
+    let db = db();
+    let bytes = face("Slab Names 450", "Weight 450", 450);
+    let index = host_index(&[("Slab Names 450", &[IndexFile { path: "s/Slab450.ttf", bytes: &bytes, italic: false, weight: 450 }])]);
+    let index = with_fields(index, "s/Slab450.ttf", r#""names": ["Weight 450"], "postscript": ["SlabNames450-Weight450"]"#);
+    db.set_host_indexes(vec![("page".into(), index)]).unwrap();
+    assert_eq!(db.styles("Slab Names 450"), ["Weight 450"]);
+    assert_eq!(db.listed_style("Slab Names 450", "Weight 450", Fit::Exact).map(|l| (l.style, l.weight)), Some(("Weight 450".into(), 450.0)));
+    draw(&db, "Slab Names 450", "Weight 450");
+    let asked = db.take_face_requests(usize::MAX);
+    assert_eq!(asked.len(), 1, "type at that style asks for its file");
+    let settled = db.settle(&asked[0], Ok(bytes));
+    assert!(matches!(settled, Settled::Added(n) if n > 0), "{settled:?}");
+    assert!(db.styles("Slab Names 450").iter().any(|s| s == "Weight 450"), "{:?}", db.styles("Slab Names 450"));
+}

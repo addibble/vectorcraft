@@ -943,6 +943,11 @@ thread_local! {
     static UNREADABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether `w` is a weight CSS names (the hundreds).
+fn is_css_weight(w: u16) -> bool {
+    w.is_multiple_of(100) && (100..=900).contains(&w)
+}
+
 /// The names a file of a host's index may be listed by, each with its weight and slant.
 type Candidates = Vec<(String, f32, bool)>;
 
@@ -961,6 +966,12 @@ fn file_style_candidates(file: &store::FontFile) -> (Candidates, Candidates) {
     let mut out = vec![];
     for italic in slants {
         for &w in &weights {
+            // A static file's weight with no CSS name (450) is called what the file calls itself
+            // (`Weight 450`), not the bare number: a document names it so.
+            if !file.is_variable() && !is_css_weight(w) && !file.names.is_empty() {
+                out.extend(file.names.iter().map(|n| (n.clone(), f32::from(w), italic)));
+                continue;
+            }
             let name = match w {
                 100 => "Thin".to_string(),
                 200 => "ExtraLight".to_string(),
