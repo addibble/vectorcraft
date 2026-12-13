@@ -67,9 +67,9 @@
 //! - `vectorcraft:masks` (from the host, host-only): `{ image }`, that image's opacity mask shown as
 //!   two tints (its white art red, the rest green), or `{ clear: true }` (`protocol::masks`,
 //!   `vectorcraft_ui_egui::host_region`).
-//! - `vectorcraft:artboardBadges` (from the host, host-only): `{ badges: [{ artboard, icon?, tooltip }] }`,
-//!   an icon on each artboard named, its tooltip on hover (`protocol::artboard_badges`,
-//!   `vectorcraft_ui_egui::host_badges`).
+//! - `vectorcraft:artboardBadges` (from the host, host-only): `{ uid?, badges: [{ artboard, icon?,
+//!   tooltip }] }`, an icon on each artboard named, its tooltip on hover, on the document `uid` names
+//!   (`protocol::artboard_badges`, `vectorcraft_ui_egui::host_badges`).
 //! - `vectorcraft:taskBarAction` (to the host): `{ id, selection }`, one of the page's actions
 //!   clicked, with the objects selected when it was.
 //! - `vectorcraft:selection` (to the host): `{ ids }` whenever the selected objects change.
@@ -117,7 +117,6 @@ mod bridge {
 
     use craft_web_host::web::{BytesRefused, FileData, FontIndexView, Host, Message};
     use craft_web_host::{FontIndex, Mode, cleaned_name, file_name};
-    use vectorcraft_ui_egui::host_badges::HostBadge;
     use vectorcraft_ui_egui::unsaved::{HostAnswer, PostedSave};
     use vectorcraft_ui_egui::{HostTaskBarAction, OpenArrival, VectorcraftApp};
     use wasm_bindgen::JsValue;
@@ -162,7 +161,7 @@ mod bridge {
         /// The last `vectorcraft:masks` heard, until the next frame applies it.
         masks: RefCell<Option<protocol::MasksMessage>>,
         /// The last `vectorcraft:artboardBadges` heard, until the next frame applies it.
-        badges: RefCell<Option<Vec<HostBadge>>>,
+        badges: RefCell<Option<protocol::BadgesMessage>>,
         /// The `vectorcraft:panel` messages heard, until the next frame applies them in order.
         panels: RefCell<Vec<protocol::PanelMessage>>,
         /// The document in front when the selection was last reported: the same ids in another
@@ -366,7 +365,7 @@ mod bridge {
         }
 
         fn hear_badges(&self, data: &JsValue) -> Result<(), String> {
-            *self.state.badges.borrow_mut() = Some(protocol::artboard_badges(badges(data))?);
+            *self.state.badges.borrow_mut() = Some(protocol::artboard_badges(number(data, "uid"), badges(data))?);
             Ok(())
         }
 
@@ -525,8 +524,8 @@ mod bridge {
                 Some(protocol::MasksMessage::Clear) => vectorcraft_ui_egui::host_region::clear_masks(app),
                 None => {}
             }
-            if let Some(badges) = badges
-                && let Err(error) = vectorcraft_ui_egui::host_badges::set_badges(app, badges)
+            if let Some(protocol::BadgesMessage { uid, badges }) = badges
+                && let Err(error) = vectorcraft_ui_egui::host_badges::set_badges(app, uid, badges)
             {
                 self.post_failed(&error);
             }

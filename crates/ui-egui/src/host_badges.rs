@@ -45,13 +45,20 @@ pub struct HostBadges {
     badges: Vec<HostBadge>,
 }
 
-/// Put `badges` on the active document's artboards, in place of every badge before them; none takes
-/// them all away. One whose artboard the document hasn't got is kept and not drawn, so it shows if
-/// an undo brings the artboard back. Badges with no document open are refused.
-pub fn set_badges(app: &mut VectorcraftApp, badges: Vec<HostBadge>) -> Result<(), String> {
-    let doc = app.session.active().map(|st| st.uid);
+/// Put `badges` on the artboards of the document `uid` names (`document.inspect`'s; `None`: the
+/// active one), in place of every badge before them; none takes them all away. One whose artboard
+/// the document hasn't got is kept and not drawn, so it shows if an undo brings the artboard back.
+/// Badges for no open document are refused.
+pub fn set_badges(app: &mut VectorcraftApp, uid: Option<u64>, badges: Vec<HostBadge>) -> Result<(), String> {
+    let doc = match uid {
+        Some(uid) => app.session.documents().iter().any(|st| st.uid == uid).then_some(uid),
+        None => app.session.active().map(|st| st.uid),
+    };
     if doc.is_none() && !badges.is_empty() {
-        return Err("vectorcraft:artboardBadges needs a document open".to_string());
+        return Err(match uid {
+            Some(uid) => format!("vectorcraft:artboardBadges: no open document has uid {uid}"),
+            None => "vectorcraft:artboardBadges needs a document open".to_string(),
+        });
     }
     app.ui.host_badges = HostBadges { doc: doc.unwrap_or_default(), badges };
     Ok(())

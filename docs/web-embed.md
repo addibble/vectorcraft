@@ -62,7 +62,7 @@ The contract's messages are `craft-web-host`'s; VectorCraft adds a few of its ow
 | `vectorcraft:region` | host → app | `image`, `rect` (`{left, top, right, bottom}`), `overlay` (PNG bytes, optional), `editable` (optional); or `clear: true` | host-only: a box (and a picture over the image) the host page marks on an image |
 | `vectorcraft:regionChanged` | app → host | `image`, `rect` | host-only: the user let the region's box go here |
 | `vectorcraft:masks` | host → app | `image`; or `clear: true` | host-only: the image's opacity mask shown as two tints over it, its white art red and the rest green, with the part of its frame it leaves empty |
-| `vectorcraft:artboardBadges` | host → app | `badges` (array of `{artboard, icon?, tooltip}`) | host-only: a small icon on each artboard named, its tooltip on hover |
+| `vectorcraft:artboardBadges` | host → app | `uid` (optional), `badges` (array of `{artboard, icon?, tooltip}`) | host-only: a small icon on each artboard named, its tooltip on hover |
 | `vectorcraft:selection` | app → host | `ids` (array of numbers) | the selected objects changed (the active document's; none with no document open) |
 
 - **Opening.** `bytes` is an `ArrayBuffer` or a `Uint8Array`. VectorCraft reads bytes, so `ready`
@@ -248,9 +248,9 @@ While the image (or the clip group holding it) is selected with the Selection or
 
 ### Badges on artboards (host-only)
 
-**`vectorcraft:artboardBadges`** `{ badges: [{ artboard, icon?, tooltip }] }` puts a small icon in the top right corner of each artboard it names, whose tooltip says what the host page has under way there. `artboard` is the artboard's id, each named once, `icon` is one of the app's icons by name (a plain one when it is left out or the app has no such icon), and `tooltip` is a string of 1 to 500 characters, already in the user's language. A message holds the whole set, at most 1,000: it replaces the last one, and `[]` takes every badge away. Like a region, it is applied once a frame.
+**`vectorcraft:artboardBadges`** `{ uid?, badges: [{ artboard, icon?, tooltip }] }` puts a small icon in the top right corner of each artboard it names, whose tooltip says what the host page has under way there. `artboard` is the artboard's id, each named once, `icon` is one of the app's icons by name (a plain one when it is left out or the app has no such icon), and `tooltip` is a string of 1 to 500 characters, already in the user's language. A message holds the whole set, at most 1,000: it replaces the last one, and `[]` takes every badge away. Like a region, it is applied once a frame.
 
-Artboard ids are each document's own, so badges belong to the document active when the message is applied: they aren't drawn while another document is active, they come back with theirs, and they are gone once it closes (a document opened again is a new one: the host sends them again). A message with badges and no document open is refused with `vectorcraft:failed`; one naming an artboard the document hasn't got is taken, and that badge isn't drawn. A badge takes no click or drag from the tool under it, and is left out of Presentation Mode. Nothing is the document's.
+Artboard ids are each document's own, so badges belong to one document: the one whose `uid` the message gives (as `document.inspect` reports it, a whole number), or without one the document active when the message is applied. A host that reads the document before it sends should name it, since another may be in front by then. The badges aren't drawn while another document is active, they come back with theirs, and they are gone once it closes (a document opened again is a new one, with a new `uid`: the host sends them again). A message with badges and a `uid` no open document has, or with none and no document open, is refused with `vectorcraft:failed`; one naming an artboard the document hasn't got is taken, and that badge isn't drawn. A badge takes no click or drag from the tool under it, and is left out of Presentation Mode. Nothing is the document's.
 
 ## An example host
 

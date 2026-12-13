@@ -661,12 +661,26 @@ pub struct BadgeFields {
     pub tooltip: Field<String>,
 }
 
-/// Check a `vectorcraft:artboardBadges` the bridge accepted: `badges` is an array (`None`: not one,
-/// or longer than [`MAX_BADGES`]) of `{ artboard, icon?, tooltip }`: `artboard` an artboard's id,
-/// each named once, `icon` at most [`MAX_ACTION_ICON_CHARS`] characters, `tooltip` 1 to
-/// [`MAX_BADGE_TOOLTIP_CHARS`]. The list replaces the page's last whole; an empty one clears it.
-/// The error is the text of the `vectorcraft:failed` reply, and nothing changes.
-pub fn artboard_badges(badges: Option<Vec<BadgeFields>>) -> Result<Vec<HostBadge>, String> {
+/// A `vectorcraft:artboardBadges`: the badges, and the document it names.
+#[derive(Debug, PartialEq)]
+pub struct BadgesMessage {
+    /// The document's uid, as `document.inspect` gives it (`None`: the one in front).
+    pub uid: Option<u64>,
+    pub badges: Vec<HostBadge>,
+}
+
+/// Check a `vectorcraft:artboardBadges` the bridge accepted: `uid`, when given, a document's (a
+/// whole number), and `badges` an array (`None`: not one, or longer than [`MAX_BADGES`]) of
+/// `{ artboard, icon?, tooltip }`: `artboard` an artboard's id, each named once, `icon` at most
+/// [`MAX_ACTION_ICON_CHARS`] characters, `tooltip` 1 to [`MAX_BADGE_TOOLTIP_CHARS`]. The list
+/// replaces the page's last whole; an empty one clears it. Whether `uid` is an open document's is
+/// the app's to say. The error is the text of the `vectorcraft:failed` reply, and nothing changes.
+pub fn artboard_badges(uid: Field<f64>, badges: Option<Vec<BadgeFields>>) -> Result<BadgesMessage, String> {
+    let uid = match uid {
+        Field::Absent => None,
+        Field::Given(n) if n.is_finite() && n.fract() == 0.0 && (0.0..=MAX_SAVE_ID).contains(&n) => Some(n as u64),
+        _ => return Err("vectorcraft:artboardBadges' `uid` is a document's uid (a whole number)".to_string()),
+    };
     let Some(badges) = badges.filter(|b| b.len() <= MAX_BADGES) else {
         return Err(format!("vectorcraft:artboardBadges needs `badges`, an array of at most {MAX_BADGES} {{ artboard, icon?, tooltip }}"));
     };
@@ -691,7 +705,7 @@ pub fn artboard_badges(badges: Option<Vec<BadgeFields>>) -> Result<Vec<HostBadge
         };
         out.push(HostBadge { artboard, icon, tooltip });
     }
-    Ok(out)
+    Ok(BadgesMessage { uid, badges: out })
 }
 
 /// The `vectorcraft:failed` error a `fonts` message replaced before the app took it is answered
@@ -1204,6 +1218,7 @@ mod tests {
     fn reads_artboard_badges_and_refuses_the_wrong_shape() {
         let badge = |artboard: Field<f64>, icon: Field<String>, tooltip: Field<String>| BadgeFields { artboard, icon, tooltip };
         let good = || badge(Field::Given(7.0), Field::Given("sparkles".into()), Field::Given("Queued".into()));
+        let artboard_badges = |badges| artboard_badges(Field::Absent, badges).map(|m| m.badges);
         assert_eq!(artboard_badges(Some(vec![])), Ok(vec![]), "an empty list clears them");
         assert_eq!(artboard_badges(Some(vec![good()])), Ok(vec![HostBadge { artboard: 7, icon: Some("sparkles".into()), tooltip: "Queued".into() }]));
         assert!(artboard_badges(None).unwrap_err().contains("`badges`"));
@@ -1217,6 +1232,18 @@ mod tests {
         }
         for tip in [Field::Absent, Field::Wrong, Field::Given(" ".into()), Field::Given("t".repeat(MAX_BADGE_TOOLTIP_CHARS + 1))] {
             assert!(artboard_badges(Some(vec![badge(Field::Given(7.0), Field::Absent, tip)])).unwrap_err().contains("`tooltip`"));
+        }
+    }
+
+    /// A badges message may name its document by uid, a whole number; without one it is for the
+    /// document in front.
+    #[test]
+    fn a_badges_message_may_name_its_document() {
+        let uid = |field| artboard_badges(field, Some(vec![])).map(|m| m.uid);
+        assert_eq!(uid(Field::Absent), Ok(None));
+        assert_eq!(uid(Field::Given(3.0)), Ok(Some(3)));
+        for wrong in [Field::Wrong, Field::Given(1.5), Field::Given(-1.0), Field::Given(f64::NAN)] {
+            assert!(uid(wrong).unwrap_err().contains("`uid`"));
         }
     }
 

@@ -32,9 +32,9 @@ fn drawn(app: &mut VectorcraftApp) -> usize {
 fn badges_replace_the_last_ones_and_are_not_the_documents() {
     let (mut app, artboard) = app();
     let before = app.session.active().unwrap().revision;
-    set_badges(&mut app, vec![badge(artboard), badge(artboard + 1000)]).unwrap();
+    set_badges(&mut app, None, vec![badge(artboard), badge(artboard + 1000)]).unwrap();
     assert_eq!(drawn(&mut app), 1, "the artboard the document hasn't got has none");
-    set_badges(&mut app, vec![]).unwrap();
+    set_badges(&mut app, None, vec![]).unwrap();
     assert_eq!(drawn(&mut app), 0);
     assert_eq!(app.session.active().unwrap().revision, before);
 }
@@ -44,15 +44,32 @@ fn badges_replace_the_last_ones_and_are_not_the_documents() {
 #[test]
 fn badges_stay_with_the_document_they_were_put_on() {
     let (mut app, artboard) = app();
-    set_badges(&mut app, vec![badge(artboard)]).unwrap();
+    set_badges(&mut app, None, vec![badge(artboard)]).unwrap();
     app.run("file.new", json!({"width": 400, "height": 300})).unwrap();
     assert_eq!(app.session.active().unwrap().doc.artboards[0].id, artboard, "the same id in the other document");
     assert_eq!(drawn(&mut app), 0);
     app.run("file.close", json!({"discard": true})).unwrap();
     assert_eq!(drawn(&mut app), 1);
     app.run("file.close", json!({"discard": true})).unwrap();
-    assert!(set_badges(&mut app, vec![badge(artboard)]).unwrap_err().contains("needs a document open"));
-    assert!(set_badges(&mut app, vec![]).is_ok(), "taken away with none open");
+    assert!(set_badges(&mut app, None, vec![badge(artboard)]).unwrap_err().contains("needs a document open"));
+    assert!(set_badges(&mut app, None, vec![]).is_ok(), "taken away with none open");
+}
+
+/// The page names the document it read the badges for, so one brought in front meanwhile gets
+/// none of them; a uid no open document has is refused and changes nothing.
+#[test]
+fn badges_go_to_the_document_the_page_names() {
+    let (mut app, artboard) = app();
+    let uid = app.session.active().unwrap().uid;
+    app.run("file.new", json!({"width": 400, "height": 300})).unwrap();
+    set_badges(&mut app, Some(uid), vec![badge(artboard)]).unwrap();
+    assert_eq!(drawn(&mut app), 0, "not on the document in front");
+    app.run("file.close", json!({"discard": true})).unwrap();
+    assert_eq!(drawn(&mut app), 1, "on the one named");
+    assert!(set_badges(&mut app, Some(uid + 1000), vec![badge(artboard)]).unwrap_err().contains("no open document"));
+    assert_eq!(drawn(&mut app), 1);
+    app.run("file.close", json!({"discard": true})).unwrap();
+    assert!(set_badges(&mut app, Some(uid), vec![]).is_ok(), "taken away though its document is gone");
 }
 
 /// A press on a badge is the tool's: the object under it is selected.
@@ -63,7 +80,7 @@ fn a_press_on_a_badge_reaches_the_tool() {
     app.run("paint.setFill", json!({"ids": [under], "color": "#336699"})).unwrap();
     app.run("select.none", json!({})).unwrap();
     app.run("tool.select", json!({"tool": "selection"})).unwrap();
-    set_badges(&mut app, vec![badge(artboard)]).unwrap();
+    set_badges(&mut app, None, vec![badge(artboard)]).unwrap();
     on_canvas(&mut app, |rig| {
         rig.fx.settle();
         let at = {
@@ -81,7 +98,7 @@ fn a_press_on_a_badge_reaches_the_tool() {
 fn a_rest_on_a_badge_shows_its_tooltip() {
     for presenting in [false, true] {
         let (mut app, artboard) = app();
-        set_badges(&mut app, vec![badge(artboard)]).unwrap();
+        set_badges(&mut app, None, vec![badge(artboard)]).unwrap();
         app.ui.screen_mode = if presenting { 3 } else { 0 };
         on_canvas(&mut app, |rig| {
             rig.fx.settle();
