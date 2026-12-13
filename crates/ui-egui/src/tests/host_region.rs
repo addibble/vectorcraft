@@ -418,40 +418,87 @@ fn an_images_opacity_mask_is_shown_as_red_and_green_tints() {
     assert!(app.ui.host_region.masks.is_none());
 }
 
-/// A picture in a frame larger than it, and turned: the frame is tinted whole, inside its clip path
-/// alone. Where the picture leaves it empty it is green, painted there or not (the page's inpaint
-/// mask holds it always); over the picture each mask's art has its tint and the rest is clear.
-#[test]
-fn a_framed_images_tints_cover_its_frame_and_the_part_it_leaves_empty_is_green() {
-    for ellipse in [false, true] {
-        let mut app = VectorcraftApp::new(Session::new(), Services::default());
-        app.run("file.new", json!({"width": 400, "height": 300})).unwrap();
-        let picture = png(100, 50, [90, 120, 200, 255]);
-        app.run("file.place", json!({"name": "p.png", "dataBase64": vectorcraft_format::base64_encode(&picture), "link": false, "at": [200, 150]}))
-            .unwrap();
-        let image = app.session.active().unwrap().selection.objects[0].0;
-        // A quarter turn: the picture covers (175, 100) to (225, 200).
-        app.run("object.rotate", json!({"ids": [image], "angle": 90})).unwrap();
-        // The frame: (100, 50) to (300, 250), so a point of the document is at 2.56 pixels of the tints.
-        let shape = if ellipse { "shape.ellipse" } else { "shape.rectangle" };
-        let frame = app.run(shape, json!({"x": 100, "y": 50, "width": 200, "height": 200})).unwrap()["id"].as_u64().unwrap();
-        for (id, p) in [
+/// Runs each command, naming the one that fails.
+fn run_all(app: &mut VectorcraftApp, steps: &[(&str, serde_json::Value)]) {
+    for (id, p) in steps {
+        app.run(id, p.clone()).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
+    }
+}
+
+/// A 100 × 50 picture turned upright, covering (175, 100) to (225, 200), in a frame made by
+/// `shape` from (100, 50) to (300, 250), its mask black over the picture's top and on into the
+/// empty frame and white over its foot. Answers the app, the picture and the frame's path.
+fn framed_picture(shape: &str) -> (VectorcraftApp, u64, u64) {
+    let mut app = VectorcraftApp::new(Session::new(), Services::default());
+    app.run("file.new", json!({"width": 400, "height": 300})).unwrap();
+    let picture = png(100, 50, [90, 120, 200, 255]);
+    app.run("file.place", json!({"name": "p.png", "dataBase64": vectorcraft_format::base64_encode(&picture), "link": false, "at": [200, 150]}))
+        .unwrap();
+    let image = app.session.active().unwrap().selection.objects[0].0;
+    app.run("object.rotate", json!({"ids": [image], "angle": 90})).unwrap();
+    let frame = app.run(shape, json!({"x": 100, "y": 50, "width": 200, "height": 200})).unwrap()["id"].as_u64().unwrap();
+    run_all(
+        &mut app,
+        &[
             ("select.set", json!({"ids": [image, frame]})),
             ("object.clippingMask.make", json!({})),
             ("transparency.makeOpacityMask", json!({"ids": [image], "clip": false})),
             ("select.none", json!({})),
             ("paint.setStroke", json!({"none": true})),
-            // Black over the picture's top and on to the empty part right of it; white over its foot.
             ("paint.setFill", json!({"color": "#000000"})),
             ("path.blob", json!({"points": [[200, 120], [260, 120]], "size": 20})),
             ("select.none", json!({})),
             ("paint.setFill", json!({"color": "#ffffff"})),
             ("path.blob", json!({"points": [[190, 185], [210, 185]], "size": 10})),
             ("transparency.stopEditingOpacityMask", json!({})),
-        ] {
-            app.run(id, p.clone()).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
-        }
-        let tints = mask_tints(&app.session.active().unwrap().doc, vectorcraft_doc::NodeId(image)).expect("tints");
+        ],
+    );
+    (app, image, frame)
+}
+
+fn tints_of(app: &VectorcraftApp, image: u64) -> egui::ColorImage {
+    mask_tints(&app.session.active().unwrap().doc, vectorcraft_doc::NodeId(image)).expect("tints")
+}
+
+/// The tint over the document's point (`x`, `y`) in [`framed_picture`]'s 200-point frame.
+fn framed_tint(tints: &egui::ColorImage, x: f64, y: f64) -> egui::Color32 {
+    let [w, _] = tints.size;
+    let scale = w as f64 / 200.0;
+    tints.pixels[((y - 50.0) * scale) as usize * w + ((x - 100.0) * scale) as usize]
+}
+
+/// A frame's tints follow the region it clips to, as the canvas clips it: its path hidden or faded
+/// changes nothing, and a live effect that reshapes the region reshapes the tints.
+#[test]
+fn a_frames_tints_follow_what_it_clips_to_however_its_path_looks() {
+    let (mut app, image, frame) = framed_picture("shape.rectangle");
+    let plain = tints_of(&app, image);
+    for looks in [json!({"ids": [frame], "opacity": 40}), json!({"ids": [frame], "opacity": 100, "visible": false})] {
+        app.run("object.setProps", looks.clone()).unwrap();
+        assert!(tints_of(&app, image) == plain, "the clip path's own looks don't count: {looks}");
+    }
+    run_all(
+        &mut app,
+        &[
+            ("object.setProps", json!({"ids": [frame], "visible": true})),
+            ("effect.apply", json!({"effect": "stylize.roundCorners", "params": {"radius": 60}, "ids": [frame]})),
+        ],
+    );
+    let rounded = tints_of(&app, image);
+    assert!(framed_tint(&plain, 104.0, 54.0).a() > 0, "the square corner was tinted");
+    assert_eq!(framed_tint(&rounded, 104.0, 54.0).a(), 0, "the corner is rounded off");
+    assert!(framed_tint(&rounded, 104.0, 150.0).a() > 0, "its side is still in the frame");
+}
+
+/// A picture in a frame larger than it, and turned: the frame is tinted whole, inside its clip path
+/// alone. Where the picture leaves it empty it is green, painted there or not (the page's inpaint
+/// mask holds it always); over the picture each mask's art has its tint and the rest is clear.
+#[test]
+fn a_framed_images_tints_cover_its_frame_and_the_part_it_leaves_empty_is_green() {
+    for ellipse in [false, true] {
+        let (app, image, _) = framed_picture(if ellipse { "shape.ellipse" } else { "shape.rectangle" });
+        // A point of the document is at 2.56 pixels of the tints.
+        let tints = tints_of(&app, image);
         assert_eq!(tints.size, [512, 512], "the frame, whole");
         let at = |x: f64, y: f64| tints.pixels[((y - 50.0) * 2.56) as usize * 512 + ((x - 100.0) * 2.56) as usize];
         let green = |c: egui::Color32| c.a() > 0 && c.g() > c.r();

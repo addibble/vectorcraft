@@ -10,15 +10,17 @@
 //! The page may also show one image's opacity mask as two tints (`vectorcraft:masks`): its white
 //! art red and its black art green, the host page's preserve and inpaint masks. They are drawn
 //! from the mask as it is now, so a stroke painted while the mask is edited shows once it is made.
-//! An image in a clip group is tinted over all of its frame (the clip path): the part the image
-//! leaves empty is green whatever is painted there, since the page's inpaint mask holds it always.
+//! An image in a clip group is tinted over all of its frame (the region the group clips to): the
+//! part the image leaves empty is green whatever is painted there, since the page's inpaint mask
+//! holds it always.
 
 use std::sync::Arc;
 
 use craft::behavior::CanvasView;
-use craft_geom::{Affine, Point};
+use craft_geom::{Affine, BezPath, FillRule, PathData, Point, Shape as _};
 use egui::{Color32, Pos2, Sense, Stroke, Ui};
-use vectorcraft_doc::{NodeId, NodeKind};
+use vectorcraft_doc::color::{Color, Paint};
+use vectorcraft_doc::{Appearance, Node, NodeId, NodeKind};
 
 use crate::VectorcraftApp;
 
@@ -210,23 +212,22 @@ fn is_white(color: &serde_json::Value) -> bool {
     }
 }
 
-/// What the tints of an image's mask cover in the document: the bounds of its frame (the clip path
-/// of the clip group holding it), or with none the image's own quad.
-enum TintArea<'a> {
-    Frame { clip: &'a vectorcraft_doc::Node, bounds: craft_geom::Rect },
+/// What the tints of an image's mask cover in the document: the region the clip group holding it
+/// clips to, as the canvas clips it, or with no frame the image's own quad.
+enum TintArea {
+    Frame { outline: BezPath, rule: FillRule, bounds: craft_geom::Rect },
     Image { w: f64, h: f64, place: Affine },
 }
 
-impl TintArea<'_> {
-    fn of(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<TintArea<'_>> {
+impl TintArea {
+    /// None for what isn't an image, and for one whose frame clips all of it away.
+    fn of(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<TintArea> {
         let NodeKind::Image(im) = &doc.node(image)?.kind else { return None };
         let frame = doc.parent_of(image).and_then(|p| doc.node(p)).filter(|p| matches!(p.kind, NodeKind::Group { clip: true, .. }));
-        let clip = frame.and_then(|f| f.children()?.first()).filter(|c| c.id != image);
-        if let Some((clip, bounds)) = clip.and_then(|c| Some((&**c, c.geometric_bounds()?)))
-            && bounds.width() > 0.0
-            && bounds.height() > 0.0
-        {
-            return Some(TintArea::Frame { clip, bounds });
+        if let Some(clip) = frame.and_then(|f| f.children()?.first()).filter(|c| c.id != image) {
+            let (outline, rule) = vectorcraft_render::effects::clip_outline(clip)?;
+            let bounds = outline.bounding_box();
+            return (bounds.width() > 0.0 && bounds.height() > 0.0).then_some(TintArea::Frame { outline, rule, bounds });
         }
         Some(TintArea::Image { w: f64::from(im.width.max(1)), h: f64::from(im.height.max(1)), place: im.xf })
     }
@@ -241,14 +242,14 @@ impl TintArea<'_> {
     }
 }
 
-/// `node`'s shape alone, as art filled whole: what a clip path lets through.
-fn silhouette(node: &vectorcraft_doc::Node) -> Option<vectorcraft_doc::Node> {
-    let mut art = serde_json::to_value(node).ok()?;
-    let fill =
-        serde_json::json!({ "items": [{ "kind": "fill", "paint": { "type": "solid", "color": { "model": "rgb", "r": 1.0, "g": 1.0, "b": 1.0 } } }] });
-    art.as_object_mut()?.insert("appearance".into(), fill);
-    art.get_mut("kind")?.as_object_mut()?.remove("clipping");
-    serde_json::from_value(art).ok()
+/// The region `outline` fills by `rule`, as art to draw: what a clip group lets through.
+fn silhouette(outline: &BezPath, rule: FillRule) -> Node {
+    let white = Appearance::basic(Paint::solid(Color::WHITE), Paint::None, 0.0);
+    let mut art = Node::path(NodeId(u64::MAX), PathData::from_bezpath(outline), white);
+    if let NodeKind::Path { rule: r, .. } = &mut art.kind {
+        *r = rule;
+    }
+    art
 }
 
 /// Image `image`'s opacity mask as tints (straight alpha, at most [`TINT_SIDE`] on the long side)
@@ -282,22 +283,20 @@ pub fn mask_tints(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<egui
     };
     let (w, h) = ((aw * k).round().clamp(1.0, side) as u16, (ah * k).round().clamp(1.0, side) as u16);
     let view = Affine::scale_non_uniform(f64::from(w) / aw, f64::from(h) / ah) * onto;
-    let draw = |art: vectorcraft_doc::Node| RENDERER.with(|r| r.borrow_mut().render_node(doc, &Arc::new(art), w, h, view));
+    let draw = |art: Node| RENDERER.with(|r| r.borrow_mut().render_node(doc, &Arc::new(art), w, h, view));
     let mut pixels = draw(art)?.to_straight();
-    if let TintArea::Frame { clip, .. } = &area {
-        let inside = silhouette(clip).and_then(draw).map(|drawn| drawn.to_straight());
+    if let TintArea::Frame { outline, rule, .. } = &area {
+        let inside = draw(silhouette(outline, *rule))?.to_straight();
         // A pixel of the tints in the image's own pixels.
         let to_image = im.xf.inverse() * view.inverse();
         let empty = INPAINT_TINT.map(|c| (c * 255.0).round() as u8);
-        for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        for (i, (px, through)) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(inside.as_chunks::<4>().0).enumerate() {
             let (x, y) = (i % usize::from(w), i / usize::from(w));
             let p = to_image * Point::new(x as f64 + 0.5, y as f64 + 0.5);
             if !(0.0..=iw).contains(&p.x) || !(0.0..=ih).contains(&p.y) {
                 *px = [empty[0], empty[1], empty[2], 255];
             }
-            if let Some(inside) = &inside {
-                px[3] = (u16::from(px[3]) * u16::from(inside[i * 4 + 3]) / 255) as u8;
-            }
+            px[3] = (u16::from(px[3]) * u16::from(through[3]) / 255) as u8;
         }
     }
     for [_, _, _, a] in pixels.as_chunks_mut::<4>().0 {
