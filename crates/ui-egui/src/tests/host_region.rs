@@ -539,6 +539,23 @@ fn a_distorted_pictures_frame_is_green_only_where_the_drawn_picture_is_not() {
     assert!(left.a() > 0 && left.g() > left.r(), "in its rectangle, left empty by the drawn picture: {left:?}");
 }
 
+/// The tints go with their picture out of sight: hidden itself, with its frame or with its layer.
+#[test]
+fn a_picture_out_of_sight_has_no_tints() {
+    let (mut app, image, _) = framed_picture("shape.rectangle");
+    set_masks(&mut app, image).unwrap();
+    let doc = &app.session.active().unwrap().doc;
+    let id = vectorcraft_doc::NodeId(image);
+    let (group, layer) = (doc.parent_of(id).unwrap().0, doc.layer_containing(id).unwrap().0);
+    let ctx = egui::Context::default();
+    for (command, id) in [("object.setProps", image), ("object.setProps", group), ("layer.setProps", layer)] {
+        assert!(tints_shown(&app, &ctx).is_some(), "in sight before {command} {id}");
+        app.run(command, json!({"id": id, "visible": false})).unwrap();
+        assert!(tints_shown(&app, &ctx).is_none(), "{command} {id} hid the picture");
+        app.run(command, json!({"id": id, "visible": true})).unwrap();
+    }
+}
+
 /// While a gesture moves a picture within its frame, the tints made before it would be over the
 /// wrong places: they are hidden until it ends. A gesture that moves the frame with its picture, or
 /// turns a picture that has no frame, carries them.

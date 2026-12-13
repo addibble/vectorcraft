@@ -313,7 +313,11 @@ struct Layout {
 }
 
 impl Layout {
+    /// None too while the picture is out of sight: hidden itself, or with a group or layer of its.
     fn of(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<Layout> {
+        if !doc.is_visible(image) {
+            return None;
+        }
         Some(Layout { area: TintArea::of(doc, image)?.corners(), picture: doc.node(image)?.image_corners()? })
     }
 
