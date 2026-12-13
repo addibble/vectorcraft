@@ -814,22 +814,42 @@ mod bridge {
     }
 
     /// A `vectorcraft:artboardBadges` message's `badges`: none when it is no array, or one longer than
-    /// [`protocol::MAX_BADGES`], whose items are then never read.
+    /// [`protocol::MAX_BADGES`], which is then neither copied nor read.
     fn badges(data: &JsValue) -> Option<Vec<protocol::BadgeFields>> {
+        use wasm_bindgen::JsCast as _;
         let v = js_sys::Reflect::get(data, &JsValue::from_str("badges")).ok()?;
         if !js_sys::Array::is_array(&v) {
             return None;
         }
-        let array = js_sys::Array::from(&v);
+        // Read where it is: `Array::from` would copy a list of any length first.
+        let array: &js_sys::Array = v.unchecked_ref();
         if array.length() as usize > protocol::MAX_BADGES {
             return None;
         }
         Some(
             array
                 .iter()
-                .map(|b| protocol::BadgeFields { artboard: number(&b, "artboard"), icon: field(&b, "icon"), tooltip: field(&b, "tooltip") })
+                .map(|b| protocol::BadgeFields {
+                    artboard: number(&b, "artboard"),
+                    icon: bounded_field(&b, "icon", protocol::MAX_ACTION_ICON_CHARS),
+                    tooltip: bounded_field(&b, "tooltip", protocol::MAX_BADGE_TOOLTIP_CHARS),
+                })
                 .collect(),
         )
+    }
+
+    /// [`field`] for a string of at most `max_chars` characters: a longer one is `Wrong` by its
+    /// length, without a copy of it ([`protocol::bounded_text`]).
+    fn bounded_field(data: &JsValue, key: &str, max_chars: usize) -> Field<String> {
+        use wasm_bindgen::JsCast as _;
+        match js_sys::Reflect::get(data, &JsValue::from_str(key)) {
+            Ok(v) if v.is_undefined() || v.is_null() => Field::Absent,
+            Ok(v) => match v.dyn_ref::<js_sys::JsString>() {
+                Some(text) => protocol::bounded_text(text.length(), max_chars, || v.as_string()),
+                None => Field::Wrong,
+            },
+            Err(_) => Field::Wrong,
+        }
     }
 
     /// A value's length in bytes when it is an `ArrayBuffer` or `Uint8Array`, read without copying it.

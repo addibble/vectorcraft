@@ -661,6 +661,16 @@ pub struct BadgeFields {
     pub tooltip: Field<String>,
 }
 
+/// A string field of at most `max_chars` characters, `units` UTF-16 code units long in the page:
+/// copied out of it only when it can be that short (a character is one unit or two), so a huge
+/// one is refused without being copied. Its characters are the field's check to count.
+pub fn bounded_text(units: u32, max_chars: usize, copy: impl FnOnce() -> Option<String>) -> Field<String> {
+    if units as usize > max_chars.saturating_mul(2) {
+        return Field::Wrong;
+    }
+    copy().map_or(Field::Wrong, Field::Given)
+}
+
 /// A `vectorcraft:artboardBadges`: the badges, and the document it names.
 #[derive(Debug, PartialEq)]
 pub struct BadgesMessage {
@@ -1233,6 +1243,22 @@ mod tests {
         for tip in [Field::Absent, Field::Wrong, Field::Given(" ".into()), Field::Given("t".repeat(MAX_BADGE_TOOLTIP_CHARS + 1))] {
             assert!(artboard_badges(Some(vec![badge(Field::Given(7.0), Field::Absent, tip)])).unwrap_err().contains("`tooltip`"));
         }
+    }
+
+    /// A string that can't be short enough is refused by its length in the page, never copied out
+    /// of it; one that might be (a character is one UTF-16 unit or two) is copied.
+    #[test]
+    fn a_string_too_long_for_its_field_is_never_copied() {
+        let copies = std::cell::Cell::new(0);
+        let copy = || {
+            copies.set(copies.get() + 1);
+            Some("ab".to_string())
+        };
+        assert!(matches!(bounded_text(4, 2, copy), Field::Given(_)));
+        for units in [5, u32::MAX] {
+            assert!(matches!(bounded_text(units, 2, copy), Field::Wrong));
+        }
+        assert_eq!(copies.get(), 1);
     }
 
     /// A badges message may name its document by uid, a whole number; without one it is for the
