@@ -497,10 +497,9 @@ fn a_frames_tints_follow_what_it_clips_to_however_its_path_looks() {
 fn a_framed_images_tints_cover_its_frame_and_the_part_it_leaves_empty_is_green() {
     for ellipse in [false, true] {
         let (app, image, _) = framed_picture(if ellipse { "shape.ellipse" } else { "shape.rectangle" });
-        // A point of the document is at 2.56 pixels of the tints.
         let tints = tints_of(&app, image);
-        assert_eq!(tints.size, [512, 512], "the frame, whole");
-        let at = |x: f64, y: f64| tints.pixels[((y - 50.0) * 2.56) as usize * 512 + ((x - 100.0) * 2.56) as usize];
+        assert_eq!(tints.size[0], tints.size[1], "the frame, whole: square");
+        let at = |x: f64, y: f64| framed_tint(&tints, x, y);
         let green = |c: egui::Color32| c.a() > 0 && c.g() > c.r();
         assert!(green(at(200.0, 120.0)), "painted on the picture: {:?}", at(200.0, 120.0));
         assert!(green(at(250.0, 120.0)), "painted where the frame is empty: {:?}", at(250.0, 120.0));

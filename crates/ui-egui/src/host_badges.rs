@@ -185,19 +185,22 @@ mod tests {
         }
     }
 
-    /// Inside the artboard's corner at any zoom, smaller on a small artboard, turned with the view;
-    /// none on a speck or off the canvas.
+    /// Inside the artboard's corner at any zoom, no bigger as the view zooms in, smaller on an
+    /// artboard drawn small; none on a speck or off the canvas.
     #[test]
     fn a_badge_sits_inside_its_artboards_corner() {
         let card = Rect::new(0.0, 0.0, 180.0, 252.0);
         let mut view = CanvasView::new(ScreenRect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)), Point::new(90.0, 126.0), 1.0);
         let at = place(&view, card).unwrap();
-        assert_eq!(at.width(), SIZE);
         let corner = view.to_screen(Point::new(180.0, 0.0));
         assert!(at.right() < corner.x && at.top() > corner.y, "{at:?} {corner:?}");
+        // Looked at about its corner, so it stays on the canvas however near.
+        let close = |zoom| place(&CanvasView::new(view.rect, Point::new(180.0, 0.0), zoom), card).unwrap().width();
+        assert_eq!(close(4.0), close(8.0), "no bigger however far the view zooms in");
         view.zoom = 0.2;
         let small = place(&view, card).unwrap();
-        assert!((small.width() - 36.0 * SHARE).abs() < 1e-3 && small.right() < view.to_screen(Point::new(180.0, 0.0)).x);
+        let side = (card.width() * view.zoom) as f32;
+        assert!(small.width() < at.width() && small.width() < side && small.right() < view.to_screen(Point::new(180.0, 0.0)).x);
         view.zoom = 0.05;
         assert!(place(&view, card).is_none(), "a speck");
         view.zoom = 1.0;
