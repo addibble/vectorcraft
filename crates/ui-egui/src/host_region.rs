@@ -9,8 +9,9 @@
 //!
 //! The page may also show one image's opacity mask as two tints (`vectorcraft:masks`): its white
 //! art red and its black art green, the host page's preserve and inpaint masks. They are drawn
-//! from the mask as it is now, through the image's placement, so a stroke painted while the mask
-//! is edited shows once it is made.
+//! from the mask as it is now, so a stroke painted while the mask is edited shows once it is made.
+//! An image in a clip group is tinted over all of its frame (the clip path): the part the image
+//! leaves empty is green whatever is painted there, since the page's inpaint mask holds it always.
 
 use std::sync::Arc;
 
@@ -209,8 +210,50 @@ fn is_white(color: &serde_json::Value) -> bool {
     }
 }
 
-/// Image `image`'s opacity mask as tints over the image's own pixels (at most [`TINT_SIDE`] on its
-/// long side, straight alpha): none when it has no mask, or a disabled one.
+/// What the tints of an image's mask cover in the document: the bounds of its frame (the clip path
+/// of the clip group holding it), or with none the image's own quad.
+enum TintArea<'a> {
+    Frame { clip: &'a vectorcraft_doc::Node, bounds: craft_geom::Rect },
+    Image { w: f64, h: f64, place: Affine },
+}
+
+impl TintArea<'_> {
+    fn of(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<TintArea<'_>> {
+        let NodeKind::Image(im) = &doc.node(image)?.kind else { return None };
+        let frame = doc.parent_of(image).and_then(|p| doc.node(p)).filter(|p| matches!(p.kind, NodeKind::Group { clip: true, .. }));
+        let clip = frame.and_then(|f| f.children()?.first()).filter(|c| c.id != image);
+        if let Some((clip, bounds)) = clip.and_then(|c| Some((&**c, c.geometric_bounds()?)))
+            && bounds.width() > 0.0
+            && bounds.height() > 0.0
+        {
+            return Some(TintArea::Frame { clip, bounds });
+        }
+        Some(TintArea::Image { w: f64::from(im.width.max(1)), h: f64::from(im.height.max(1)), place: im.xf })
+    }
+
+    /// Its corners in the document, clockwise from the top-left.
+    fn corners(&self) -> [Point; 4] {
+        let (r, place) = match self {
+            Self::Frame { bounds, .. } => (*bounds, Affine::IDENTITY),
+            Self::Image { w, h, place } => (craft_geom::Rect::new(0.0, 0.0, *w, *h), *place),
+        };
+        [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)].map(|(x, y)| place * Point::new(x, y))
+    }
+}
+
+/// `node`'s shape alone, as art filled whole: what a clip path lets through.
+fn silhouette(node: &vectorcraft_doc::Node) -> Option<vectorcraft_doc::Node> {
+    let mut art = serde_json::to_value(node).ok()?;
+    let fill =
+        serde_json::json!({ "items": [{ "kind": "fill", "paint": { "type": "solid", "color": { "model": "rgb", "r": 1.0, "g": 1.0, "b": 1.0 } } }] });
+    art.as_object_mut()?.insert("appearance".into(), fill);
+    art.get_mut("kind")?.as_object_mut()?.remove("clipping");
+    serde_json::from_value(art).ok()
+}
+
+/// Image `image`'s opacity mask as tints (straight alpha, at most [`TINT_SIDE`] on the long side)
+/// over its frame, inside the clip path alone, the part the image leaves empty green; or over the
+/// image's own pixels when it is in no frame. None when it has no mask, or a disabled one.
 pub fn mask_tints(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<egui::ColorImage> {
     use std::cell::RefCell;
     thread_local! {
@@ -222,29 +265,53 @@ pub fn mask_tints(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<egui
     let mut art = serde_json::to_value(&*mask.art).ok()?;
     tinted(&mut art);
     let art: vectorcraft_doc::Node = serde_json::from_value(art).ok()?;
-    let (iw, ih) = (f64::from(im.width.max(1)), f64::from(im.height.max(1)));
-    let k = (f64::from(TINT_SIDE) / iw.max(ih)).min(1.0);
-    let (w, h) = ((iw * k).round().clamp(1.0, f64::from(TINT_SIDE)) as u16, (ih * k).round().clamp(1.0, f64::from(TINT_SIDE)) as u16);
     let det = im.xf.determinant();
     if !det.is_finite() || det.abs() < 1e-12 {
         return None;
     }
-    let view = Affine::scale_non_uniform(f64::from(w) / iw, f64::from(h) / ih) * im.xf.inverse();
-    let drawn = RENDERER.with(|r| r.borrow_mut().render_node(doc, &Arc::new(art), w, h, view))?;
-    let mut pixels = drawn.to_straight();
+    let (iw, ih) = (f64::from(im.width.max(1)), f64::from(im.height.max(1)));
+    let side = f64::from(TINT_SIDE);
+    let area = TintArea::of(doc, image)?;
+    // The tint picture's size, and the document onto it. A frame is in points, so its tints are
+    // drawn at the full side; an image's are never finer than its pixels.
+    let (aw, ah, k, onto) = match &area {
+        TintArea::Frame { bounds, .. } => {
+            (bounds.width(), bounds.height(), side / bounds.width().max(bounds.height()), Affine::translate((-bounds.x0, -bounds.y0)))
+        }
+        TintArea::Image { w, h, place } => (*w, *h, (side / w.max(*h)).min(1.0), place.inverse()),
+    };
+    let (w, h) = ((aw * k).round().clamp(1.0, side) as u16, (ah * k).round().clamp(1.0, side) as u16);
+    let view = Affine::scale_non_uniform(f64::from(w) / aw, f64::from(h) / ah) * onto;
+    let draw = |art: vectorcraft_doc::Node| RENDERER.with(|r| r.borrow_mut().render_node(doc, &Arc::new(art), w, h, view));
+    let mut pixels = draw(art)?.to_straight();
+    if let TintArea::Frame { clip, .. } = &area {
+        let inside = silhouette(clip).and_then(draw).map(|drawn| drawn.to_straight());
+        // A pixel of the tints in the image's own pixels.
+        let to_image = im.xf.inverse() * view.inverse();
+        let empty = INPAINT_TINT.map(|c| (c * 255.0).round() as u8);
+        for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = (i % usize::from(w), i / usize::from(w));
+            let p = to_image * Point::new(x as f64 + 0.5, y as f64 + 0.5);
+            if !(0.0..=iw).contains(&p.x) || !(0.0..=ih).contains(&p.y) {
+                *px = [empty[0], empty[1], empty[2], 255];
+            }
+            if let Some(inside) = &inside {
+                px[3] = (u16::from(px[3]) * u16::from(inside[i * 4 + 3]) / 255) as u8;
+            }
+        }
+    }
     for [_, _, _, a] in pixels.as_chunks_mut::<4>().0 {
         *a = (f32::from(*a) * TINT_ALPHA).round() as u8;
     }
     Some(egui::ColorImage::from_rgba_unmultiplied([usize::from(w), usize::from(h)], &pixels))
 }
 
-/// The tinted mask, over the image's quad and clipped by its frame. Its texture is made again only
+/// The tinted mask, over the image's frame (or its quad, with none). Its texture is made again only
 /// when the document changes, and not during a drag or a stroke (the last one stays until it ends).
 fn draw_masks(app: &VectorcraftApp, ui: &Ui, painter: &egui::Painter, view: &CanvasView) {
     let Some((doc, image)) = app.ui.host_region.masks else { return };
     let Some(st) = app.session.active().filter(|st| st.uid == doc) else { return };
-    let Some(NodeKind::Image(im)) = st.doc.node(image).map(|n| &n.kind) else { return };
-    let (place, w, h) = (im.xf, f64::from(im.width.max(1)), f64::from(im.height.max(1)));
+    let Some(corners) = TintArea::of(&st.doc, image).map(|area| area.corners()) else { return };
     let (slot, key) = (egui::Id::unique("host-masks"), (st.uid, image.0));
     let busy = st.interaction.is_some() || app.session.tool_busy();
     let cached: Option<((u64, u64), u64, Option<egui::TextureHandle>)> = ui.ctx().data(|d| d.get_temp(slot));
@@ -257,14 +324,10 @@ fn draw_masks(app: &VectorcraftApp, ui: &Ui, painter: &egui::Painter, view: &Can
         }
     };
     let Some(texture) = texture else { return };
-    let painter = match frame_clip(&st.doc, image, view) {
-        Some(clip) => painter.with_clip_rect(clip.intersect(painter.clip_rect())),
-        None => painter.clone(),
-    };
     let mut mesh = egui::Mesh::with_texture(texture.id());
     let uv = [egui::pos2(0.0, 0.0), egui::pos2(1.0, 0.0), egui::pos2(1.0, 1.0), egui::pos2(0.0, 1.0)];
-    for ((x, y), uv) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].into_iter().zip(uv) {
-        mesh.vertices.push(egui::epaint::Vertex { pos: on_screen(view, place, w, h, x, y), uv, color: Color32::WHITE });
+    for (corner, uv) in corners.into_iter().zip(uv) {
+        mesh.vertices.push(egui::epaint::Vertex { pos: view.to_screen(corner), uv, color: Color32::WHITE });
     }
     mesh.indices = vec![0, 1, 2, 0, 2, 3];
     painter.add(egui::Shape::mesh(mesh));
@@ -300,12 +363,8 @@ pub fn box_on_screen(app: &VectorcraftApp, view: &CanvasView) -> Option<[Pos2; 4
 /// when it is a rectangle square to the screen (a Placement Options frame in an unturned view);
 /// none otherwise, and then it is drawn whole.
 fn clip_rect(app: &VectorcraftApp, view: &CanvasView) -> Option<egui::Rect> {
-    let region = app.ui.host_region.region.as_ref()?;
-    frame_clip(&app.session.active()?.doc, region.image, view)
-}
-
-/// The screen rectangle of the clip path of the clip group holding `image`, as [`clip_rect`] says.
-fn frame_clip(doc: &vectorcraft_doc::Document, image: NodeId, view: &CanvasView) -> Option<egui::Rect> {
+    let image = app.ui.host_region.region.as_ref()?.image;
+    let doc = &app.session.active()?.doc;
     let parent = doc.node(doc.parent_of(image)?)?;
     if !matches!(parent.kind, NodeKind::Group { clip: true, .. }) || !view.axis_aligned() {
         return None;

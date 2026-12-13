@@ -418,6 +418,52 @@ fn an_images_opacity_mask_is_shown_as_red_and_green_tints() {
     assert!(app.ui.host_region.masks.is_none());
 }
 
+/// A picture in a frame larger than it, and turned: the frame is tinted whole, inside its clip path
+/// alone. Where the picture leaves it empty it is green, painted there or not (the page's inpaint
+/// mask holds it always); over the picture each mask's art has its tint and the rest is clear.
+#[test]
+fn a_framed_images_tints_cover_its_frame_and_the_part_it_leaves_empty_is_green() {
+    for ellipse in [false, true] {
+        let mut app = VectorcraftApp::new(Session::new(), Services::default());
+        app.run("file.new", json!({"width": 400, "height": 300})).unwrap();
+        let picture = png(100, 50, [90, 120, 200, 255]);
+        app.run("file.place", json!({"name": "p.png", "dataBase64": vectorcraft_format::base64_encode(&picture), "link": false, "at": [200, 150]}))
+            .unwrap();
+        let image = app.session.active().unwrap().selection.objects[0].0;
+        // A quarter turn: the picture covers (175, 100) to (225, 200).
+        app.run("object.rotate", json!({"ids": [image], "angle": 90})).unwrap();
+        // The frame: (100, 50) to (300, 250), so a point of the document is at 2.56 pixels of the tints.
+        let shape = if ellipse { "shape.ellipse" } else { "shape.rectangle" };
+        let frame = app.run(shape, json!({"x": 100, "y": 50, "width": 200, "height": 200})).unwrap()["id"].as_u64().unwrap();
+        for (id, p) in [
+            ("select.set", json!({"ids": [image, frame]})),
+            ("object.clippingMask.make", json!({})),
+            ("transparency.makeOpacityMask", json!({"ids": [image], "clip": false})),
+            ("select.none", json!({})),
+            ("paint.setStroke", json!({"none": true})),
+            // Black over the picture's top and on to the empty part right of it; white over its foot.
+            ("paint.setFill", json!({"color": "#000000"})),
+            ("path.blob", json!({"points": [[200, 120], [260, 120]], "size": 20})),
+            ("select.none", json!({})),
+            ("paint.setFill", json!({"color": "#ffffff"})),
+            ("path.blob", json!({"points": [[190, 185], [210, 185]], "size": 10})),
+            ("transparency.stopEditingOpacityMask", json!({})),
+        ] {
+            app.run(id, p.clone()).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
+        }
+        let tints = mask_tints(&app.session.active().unwrap().doc, vectorcraft_doc::NodeId(image)).expect("tints");
+        assert_eq!(tints.size, [512, 512], "the frame, whole");
+        let at = |x: f64, y: f64| tints.pixels[((y - 50.0) * 2.56) as usize * 512 + ((x - 100.0) * 2.56) as usize];
+        let green = |c: egui::Color32| c.a() > 0 && c.g() > c.r();
+        assert!(green(at(200.0, 120.0)), "painted on the picture: {:?}", at(200.0, 120.0));
+        assert!(green(at(250.0, 120.0)), "painted where the frame is empty: {:?}", at(250.0, 120.0));
+        assert!(green(at(140.0, 150.0)), "empty and not painted: {:?}", at(140.0, 150.0));
+        assert!(at(200.0, 185.0).r() > at(200.0, 185.0).g(), "the preserve mask: {:?}", at(200.0, 185.0));
+        assert_eq!(at(200.0, 150.0).a(), 0, "the rest of the picture is clear");
+        assert_eq!(at(104.0, 54.0).a() == 0, ellipse, "the frame's corner is outside an ellipse alone: {:?}", at(104.0, 54.0));
+    }
+}
+
 /// A press just past the box's edge, inside the image, is the tool's: the Selection tool drags the
 /// image, and the page hears nothing. Only the box's inside and its corners take the pointer.
 #[test]
