@@ -9,7 +9,7 @@ use serde_json::json;
 use vectorcraft_engine::Session;
 
 use super::taskbar::on_canvas;
-use crate::host_region::{box_on_screen, clear_masks, clear_region, dragged, mask_tints, set_masks, set_region};
+use crate::host_region::{box_on_screen, clear_masks, clear_region, dragged, mask_tints, set_masks, set_region, tints_shown};
 use crate::{Services, VectorcraftApp};
 
 fn png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
@@ -509,6 +509,40 @@ fn a_framed_images_tints_cover_its_frame_and_the_part_it_leaves_empty_is_green()
         assert_eq!(at(200.0, 150.0).a(), 0, "the rest of the picture is clear");
         assert_eq!(at(104.0, 54.0).a() == 0, ellipse, "the frame's corner is outside an ellipse alone: {:?}", at(104.0, 54.0));
     }
+}
+
+/// While a gesture moves a picture within its frame, the tints made before it would be over the
+/// wrong places: they are hidden until it ends. A gesture that moves the frame with its picture, or
+/// turns a picture that has no frame, carries them.
+#[test]
+fn tints_a_gesture_leaves_behind_are_hidden_until_it_ends() {
+    let ctx = egui::Context::default();
+    let shown = |app: &VectorcraftApp| tints_shown(app, &ctx);
+    let (mut app, image, _) = framed_picture("shape.rectangle");
+    set_masks(&mut app, image).unwrap();
+    let group = app.session.active().unwrap().doc.parent_of(vectorcraft_doc::NodeId(image)).unwrap().0;
+    let still = shown(&app).expect("shown");
+    app.session.begin_interaction("Move").unwrap();
+    app.session.preview("object.move", &json!({"ids": [group], "dx": 30, "dy": 0})).unwrap();
+    let carried = shown(&app).expect("moved with their frame");
+    assert_eq!(carried.0, still.0, "the same picture of the tints");
+    assert!(carried.1[0].x > still.1[0].x, "over where the frame is now: {carried:?} {still:?}");
+    app.session.preview("object.move", &json!({"ids": [image], "dx": 30, "dy": 0})).unwrap();
+    assert!(shown(&app).is_none(), "the picture left them behind");
+    app.session.commit_interaction().unwrap();
+    assert!(shown(&app).is_some(), "made again");
+
+    let (mut app, image) = picture_with_region();
+    run_all(
+        &mut app,
+        &[("transparency.makeOpacityMask", json!({"ids": [image], "clip": false})), ("transparency.stopEditingOpacityMask", json!({}))],
+    );
+    set_masks(&mut app, image).unwrap();
+    let still = shown(&app).expect("shown");
+    app.session.begin_interaction("Rotate").unwrap();
+    app.session.preview("object.rotate", &json!({"ids": [image], "angle": 30})).unwrap();
+    let turned = shown(&app).expect("turned with their picture");
+    assert!(turned.0 == still.0 && turned.1 != still.1, "{turned:?} {still:?}");
 }
 
 /// A press just past the box's edge, inside the image, is the tool's: the Selection tool drags the

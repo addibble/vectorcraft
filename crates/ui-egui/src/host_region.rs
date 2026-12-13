@@ -305,25 +305,66 @@ pub fn mask_tints(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<egui
     Some(egui::ColorImage::from_rgba_unmultiplied([usize::from(w), usize::from(h)], &pixels))
 }
 
-/// The tinted mask, over the image's frame (or its quad, with none). Its texture is made again only
-/// when the document changes, and not during a drag or a stroke (the last one stays until it ends).
-fn draw_masks(app: &VectorcraftApp, ui: &Ui, painter: &egui::Painter, view: &CanvasView) {
-    let Some((doc, image)) = app.ui.host_region.masks else { return };
-    let Some(st) = app.session.active().filter(|st| st.uid == doc) else { return };
-    let Some(corners) = TintArea::of(&st.doc, image).map(|area| area.corners()) else { return };
+/// Where the tints of an image's mask go in the document: the corners of what they cover
+/// ([`TintArea`]) and of the picture in it.
+#[derive(Clone, Copy)]
+struct Layout {
+    area: [Point; 4],
+    picture: [Point; 4],
+}
+
+impl Layout {
+    fn of(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<Layout> {
+        Some(Layout { area: TintArea::of(doc, image)?.corners(), picture: doc.node(image)?.image_corners()? })
+    }
+
+    /// Whether tints made for `was` are still over the right places here: a picture's own, with no
+    /// frame, go wherever it goes; a frame's only when it and its picture moved together.
+    fn carries(&self, was: &Layout) -> bool {
+        let by = self.area[0] - was.area[0];
+        let moved = |now: &[Point; 4], was: &[Point; 4]| now.iter().zip(was).all(|(now, was)| now.distance(*was + by) < 1e-6);
+        (self.area == self.picture && was.area == was.picture) || (moved(&self.area, &was.area) && moved(&self.picture, &was.picture))
+    }
+}
+
+/// The tints' texture and where it goes, kept while the document is as it was.
+#[derive(Clone)]
+struct Tinted {
+    /// The document and the image.
+    key: (u64, u64),
+    revision: u64,
+    /// None when there is nothing to draw.
+    shown: Option<(Layout, egui::TextureHandle)>,
+}
+
+/// The tinted mask the canvas draws now: its texture, and the corners in the document it goes to.
+/// The texture is made again only when the document changes, and not during a drag or a stroke:
+/// the last one stays until it ends, unless what the gesture moves leaves it over the wrong places
+/// ([`Layout::carries`]).
+pub(crate) fn tints_shown(app: &VectorcraftApp, ctx: &egui::Context) -> Option<(egui::TextureId, [Point; 4])> {
+    let (doc, image) = app.ui.host_region.masks?;
+    let st = app.session.active().filter(|st| st.uid == doc)?;
     let (slot, key) = (egui::Id::unique("host-masks"), (st.uid, image.0));
     let busy = st.interaction.is_some() || app.session.tool_busy();
-    let cached: Option<((u64, u64), u64, Option<egui::TextureHandle>)> = ui.ctx().data(|d| d.get_temp(slot));
-    let texture = match cached {
-        Some((k, rev, tex)) if k == key && (rev == st.revision || busy) => tex,
-        _ => {
-            let tex = mask_tints(&st.doc, image).map(|img| ui.ctx().load_texture("host-masks", img, egui::TextureOptions::LINEAR));
-            ui.ctx().data_mut(|d| d.insert_temp(slot, (key, st.revision, tex.clone())));
-            tex
-        }
-    };
-    let Some(texture) = texture else { return };
-    let mut mesh = egui::Mesh::with_texture(texture.id());
+    let cached: Option<Tinted> = ctx.data(|d| d.get_temp(slot));
+    if let Some(tinted) = cached.filter(|t| t.key == key && (t.revision == st.revision || busy)) {
+        let (was, texture) = tinted.shown?;
+        let now = if tinted.revision == st.revision { was } else { Layout::of(&st.doc, image).filter(|now| now.carries(&was))? };
+        return Some((texture.id(), now.area));
+    }
+    let shown = Layout::of(&st.doc, image).and_then(|layout| {
+        let tints = mask_tints(&st.doc, image)?;
+        Some((layout, ctx.load_texture("host-masks", tints, egui::TextureOptions::LINEAR)))
+    });
+    let drawn = shown.as_ref().map(|(layout, texture)| (texture.id(), layout.area));
+    ctx.data_mut(|d| d.insert_temp(slot, Tinted { key, revision: st.revision, shown }));
+    drawn
+}
+
+/// The tinted mask, over the image's frame (or its quad, with none).
+fn draw_masks(app: &VectorcraftApp, ui: &Ui, painter: &egui::Painter, view: &CanvasView) {
+    let Some((texture, corners)) = tints_shown(app, ui.ctx()) else { return };
+    let mut mesh = egui::Mesh::with_texture(texture);
     let uv = [egui::pos2(0.0, 0.0), egui::pos2(1.0, 0.0), egui::pos2(1.0, 1.0), egui::pos2(0.0, 1.0)];
     for (corner, uv) in corners.into_iter().zip(uv) {
         mesh.vertices.push(egui::epaint::Vertex { pos: view.to_screen(corner), uv, color: Color32::WHITE });
