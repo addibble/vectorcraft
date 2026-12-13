@@ -270,7 +270,6 @@ pub fn mask_tints(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<egui
     if !det.is_finite() || det.abs() < 1e-12 {
         return None;
     }
-    let (iw, ih) = (f64::from(im.width.max(1)), f64::from(im.height.max(1)));
     let side = f64::from(TINT_SIDE);
     let area = TintArea::of(doc, image)?;
     // The tint picture's size, and the document onto it. A frame is in points, so its tints are
@@ -287,13 +286,13 @@ pub fn mask_tints(doc: &vectorcraft_doc::Document, image: NodeId) -> Option<egui
     let mut pixels = draw(art)?.to_straight();
     if let TintArea::Frame { outline, rule, .. } = &area {
         let inside = draw(silhouette(outline, *rule))?.to_straight();
-        // A pixel of the tints in the image's own pixels.
-        let to_image = im.xf.inverse() * view.inverse();
+        // The picture as drawn, its distortion included, and a pixel of the tints in the document.
+        let picture = node.image_frame()?;
+        let to_document = view.inverse();
         let empty = INPAINT_TINT.map(|c| (c * 255.0).round() as u8);
         for (i, (px, through)) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(inside.as_chunks::<4>().0).enumerate() {
             let (x, y) = (i % usize::from(w), i / usize::from(w));
-            let p = to_image * Point::new(x as f64 + 0.5, y as f64 + 0.5);
-            if !(0.0..=iw).contains(&p.x) || !(0.0..=ih).contains(&p.y) {
+            if !picture.contains(to_document * Point::new(x as f64 + 0.5, y as f64 + 0.5)) {
                 *px = [empty[0], empty[1], empty[2], 255];
             }
             px[3] = (u16::from(px[3]) * u16::from(through[3]) / 255) as u8;

@@ -511,6 +511,34 @@ fn a_framed_images_tints_cover_its_frame_and_the_part_it_leaves_empty_is_green()
     }
 }
 
+/// A frame is empty where the picture as drawn leaves it, a distortion counted, not where the
+/// picture's undistorted rectangle would.
+#[test]
+fn a_distorted_pictures_frame_is_green_only_where_the_drawn_picture_is_not() {
+    let mut app = VectorcraftApp::new(Session::new(), Services::default());
+    app.run("file.new", json!({"width": 400, "height": 300})).unwrap();
+    let picture = png(100, 50, [90, 120, 200, 255]);
+    // Covering (150, 125) to (250, 175), then its right end lifted: down to (250, 150) and up to (250, 80).
+    app.run("file.place", json!({"name": "p.png", "dataBase64": vectorcraft_format::base64_encode(&picture), "link": false, "at": [200, 150]}))
+        .unwrap();
+    let image = app.session.active().unwrap().selection.objects[0].0;
+    app.run("object.distort", json!({"ids": [image], "corners": [[150, 125], [250, 80], [250, 150], [150, 175]]})).unwrap();
+    let frame = app.run("shape.rectangle", json!({"x": 100, "y": 50, "width": 200, "height": 200})).unwrap()["id"].as_u64().unwrap();
+    run_all(
+        &mut app,
+        &[
+            ("select.set", json!({"ids": [image, frame]})),
+            ("object.clippingMask.make", json!({})),
+            ("transparency.makeOpacityMask", json!({"ids": [image], "clip": false})),
+            ("transparency.stopEditingOpacityMask", json!({})),
+        ],
+    );
+    let tints = tints_of(&app, image);
+    let (lifted, left) = (framed_tint(&tints, 240.0, 95.0), framed_tint(&tints, 240.0, 165.0));
+    assert_eq!(lifted.a(), 0, "on the drawn picture, above its rectangle: {lifted:?}");
+    assert!(left.a() > 0 && left.g() > left.r(), "in its rectangle, left empty by the drawn picture: {left:?}");
+}
+
 /// While a gesture moves a picture within its frame, the tints made before it would be over the
 /// wrong places: they are hidden until it ends. A gesture that moves the frame with its picture, or
 /// turns a picture that has no frame, carries them.
