@@ -1,10 +1,11 @@
 //! The rules of the messages VectorCraft adds to the host contract (`host`, `channel`,
 //! `docs/web-embed.md`), kept free of browser types so they are tested natively: what a
 //! `vectorcraft:open`'s `title`, a `vectorcraft:configure`, a `vectorcraft:saved`, a
-//! `vectorcraft:recoveryEntries`, a `vectorcraft:taskBar`, a `vectorcraft:panel`, a `vectorcraft:region` and a
-//! `vectorcraft:masks` must carry. The contract's own messages (who is heard, a file's
+//! `vectorcraft:recoveryEntries`, a `vectorcraft:taskBar`, a `vectorcraft:panel`, a `vectorcraft:region`, a
+//! `vectorcraft:masks` and a `vectorcraft:artboardBadges` must carry. The contract's own messages (who is heard, a file's
 //! name and bytes) are `craft-web-host`'s.
 
+use vectorcraft_ui_egui::host_badges::HostBadge;
 use vectorcraft_ui_egui::host_panels::{HostButton, HostItem, HostListItem, HostPanel, HostPanelAnchor, Tone};
 use vectorcraft_ui_egui::{HostTaskBarAction, HostTaskBarWhen};
 
@@ -647,6 +648,52 @@ pub fn masks(clear: Field<bool>, image: Field<f64>) -> Result<MasksMessage, Stri
     }
 }
 
+/// The most badges a page puts on artboards (the most artboards a document has), and the longest
+/// tooltip.
+pub const MAX_BADGES: usize = 1000;
+pub const MAX_BADGE_TOOLTIP_CHARS: usize = 500;
+
+/// A `vectorcraft:artboardBadges` badge's fields as the page sent them.
+#[derive(Debug, Default)]
+pub struct BadgeFields {
+    pub artboard: Field<f64>,
+    pub icon: Field<String>,
+    pub tooltip: Field<String>,
+}
+
+/// Check a `vectorcraft:artboardBadges` the bridge accepted: `badges` is an array (`None`: not one,
+/// or longer than [`MAX_BADGES`]) of `{ artboard, icon?, tooltip }`: `artboard` an artboard's id,
+/// each named once, `icon` at most [`MAX_ACTION_ICON_CHARS`] characters, `tooltip` 1 to
+/// [`MAX_BADGE_TOOLTIP_CHARS`]. The list replaces the page's last whole; an empty one clears it.
+/// The error is the text of the `vectorcraft:failed` reply, and nothing changes.
+pub fn artboard_badges(badges: Option<Vec<BadgeFields>>) -> Result<Vec<HostBadge>, String> {
+    let Some(badges) = badges.filter(|b| b.len() <= MAX_BADGES) else {
+        return Err(format!("vectorcraft:artboardBadges needs `badges`, an array of at most {MAX_BADGES} {{ artboard, icon?, tooltip }}"));
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(badges.len());
+    for (i, f) in badges.into_iter().enumerate() {
+        let artboard = match f.artboard {
+            Field::Given(n) if n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&n) => n as u32,
+            _ => return Err(format!("vectorcraft:artboardBadges' badge {i} needs `artboard`, an artboard's id (a whole number)")),
+        };
+        if !seen.insert(artboard) {
+            return Err(format!("vectorcraft:artboardBadges: artboard {artboard} is there twice"));
+        }
+        let icon = match f.icon {
+            Field::Absent => None,
+            Field::Given(v) if v.chars().count() <= MAX_ACTION_ICON_CHARS => Some(v).filter(|v| !v.trim().is_empty()),
+            _ => return Err(format!("vectorcraft:artboardBadges' badge {i}: `icon` is a string of at most {MAX_ACTION_ICON_CHARS} characters")),
+        };
+        let tooltip = match f.tooltip {
+            Field::Given(v) if !v.trim().is_empty() && v.chars().count() <= MAX_BADGE_TOOLTIP_CHARS => v,
+            _ => return Err(format!("vectorcraft:artboardBadges' badge {i} needs `tooltip`, a string of 1 to {MAX_BADGE_TOOLTIP_CHARS} characters")),
+        };
+        out.push(HostBadge { artboard, icon, tooltip });
+    }
+    Ok(out)
+}
+
 /// The `vectorcraft:failed` error a `fonts` message replaced before the app took it is answered
 /// with: waiting here ([`FontsInbox`]), or handed on and still fetching or read (`crate::fonts`).
 /// It starts `fonts:`, as the contract's errors about a `fonts` message do.
@@ -1150,6 +1197,26 @@ mod tests {
         assert!(masks(Field::Wrong, Field::Given(12.0)).unwrap_err().contains("`clear`"));
         for image in [Field::Absent, Field::Wrong, Field::Given(1.5), Field::Given(-1.0), Field::Given(f64::NAN)] {
             assert!(masks(Field::Absent, image).unwrap_err().contains("`image`"));
+        }
+    }
+
+    #[test]
+    fn reads_artboard_badges_and_refuses_the_wrong_shape() {
+        let badge = |artboard: Field<f64>, icon: Field<String>, tooltip: Field<String>| BadgeFields { artboard, icon, tooltip };
+        let good = || badge(Field::Given(7.0), Field::Given("sparkles".into()), Field::Given("Queued".into()));
+        assert_eq!(artboard_badges(Some(vec![])), Ok(vec![]), "an empty list clears them");
+        assert_eq!(artboard_badges(Some(vec![good()])), Ok(vec![HostBadge { artboard: 7, icon: Some("sparkles".into()), tooltip: "Queued".into() }]));
+        assert!(artboard_badges(None).unwrap_err().contains("`badges`"));
+        assert!(artboard_badges(Some((0..=MAX_BADGES).map(|_| good()).collect())).unwrap_err().contains("at most"));
+        assert!(artboard_badges(Some(vec![good(), good()])).unwrap_err().contains("twice"));
+        for n in [Field::Absent, Field::Wrong, Field::Given(1.5), Field::Given(-1.0), Field::Given(f64::NAN), Field::Given(f64::INFINITY)] {
+            assert!(artboard_badges(Some(vec![badge(n, Field::Absent, Field::Given("Queued".into()))])).unwrap_err().contains("`artboard`"));
+        }
+        for icon in [Field::Wrong, Field::Given("i".repeat(MAX_ACTION_ICON_CHARS + 1))] {
+            assert!(artboard_badges(Some(vec![badge(Field::Given(7.0), icon, Field::Given("Queued".into()))])).unwrap_err().contains("`icon`"));
+        }
+        for tip in [Field::Absent, Field::Wrong, Field::Given(" ".into()), Field::Given("t".repeat(MAX_BADGE_TOOLTIP_CHARS + 1))] {
+            assert!(artboard_badges(Some(vec![badge(Field::Given(7.0), Field::Absent, tip)])).unwrap_err().contains("`tooltip`"));
         }
     }
 

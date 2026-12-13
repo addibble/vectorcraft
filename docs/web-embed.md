@@ -62,6 +62,7 @@ The contract's messages are `craft-web-host`'s; VectorCraft adds a few of its ow
 | `vectorcraft:region` | host → app | `image`, `rect` (`{left, top, right, bottom}`), `overlay` (PNG bytes, optional), `editable` (optional); or `clear: true` | host-only: a box (and a picture over the image) the host page marks on an image |
 | `vectorcraft:regionChanged` | app → host | `image`, `rect` | host-only: the user let the region's box go here |
 | `vectorcraft:masks` | host → app | `image`; or `clear: true` | host-only: the image's opacity mask shown as two tints over it, its white art red and the rest green, with the part of its frame it leaves empty |
+| `vectorcraft:artboardBadges` | host → app | `badges` (array of `{artboard, icon?, tooltip}`) | host-only: a small icon on each artboard named, its tooltip on hover |
 | `vectorcraft:selection` | app → host | `ids` (array of numbers) | the selected objects changed (the active document's; none with no document open) |
 
 - **Opening.** `bytes` is an `ArrayBuffer` or a `Uint8Array`. VectorCraft reads bytes, so `ready`
@@ -244,6 +245,12 @@ Both are drawn through the image's own placement, over the art and under the sel
 While the image (or the clip group holding it) is selected with the Selection or Direct Selection tool, an editable box's inside drags it and its corners resize it, before the tool sees the pointer; it stays inside the image and at least 5% of it on each side. Letting go posts **`vectorcraft:regionChanged`** `{ image, rect }` once; Escape during a drag puts the box back and posts nothing. None of it is the document's: no undo step, nothing saved, the document not marked changed.
 
 **`vectorcraft:masks`** `{ image }` shows that image's opacity mask as two tints over it, drawn from the mask as it is now: the mask's white art red and its other art green, the rest clear. When the image is in a clip group, the tints cover the whole frame, inside its clip path, and the part the image leaves empty is green whatever the mask has there. A host page uses it for a mask that doesn't clip, whose white and black art are two masks of its own: what to keep, and what to generate, which is always wherever the frame has no picture. There is one at a time; `{ clear: true }` takes it away; an `image` that isn't an image of the active document is refused. Nothing is the document's.
+
+### Badges on artboards (host-only)
+
+**`vectorcraft:artboardBadges`** `{ badges: [{ artboard, icon?, tooltip }] }` puts a small icon in the top right corner of each artboard it names, whose tooltip says what the host page has under way there. `artboard` is the artboard's id, each named once, `icon` is one of the app's icons by name (a plain one when it is left out or the app has no such icon), and `tooltip` is a string of 1 to 500 characters, already in the user's language. A message holds the whole set, at most 1,000: it replaces the last one, and `[]` takes every badge away. Like a region, it is applied once a frame.
+
+Artboard ids are each document's own, so badges belong to the document active when the message is applied: they aren't drawn while another document is active, they come back with theirs, and they are gone once it closes (a document opened again is a new one: the host sends them again). A message with badges and no document open is refused with `vectorcraft:failed`; one naming an artboard the document hasn't got is taken, and that badge isn't drawn. A badge takes no click or drag from the tool under it, and is left out of Presentation Mode. Nothing is the document's.
 
 ## An example host
 

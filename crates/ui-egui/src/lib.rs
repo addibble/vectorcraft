@@ -53,6 +53,7 @@ mod frame_rate;
 mod free_transform;
 pub mod graphics;
 pub mod hang_beacon;
+pub mod host_badges;
 pub mod host_panels;
 pub mod host_region;
 pub mod i18n;

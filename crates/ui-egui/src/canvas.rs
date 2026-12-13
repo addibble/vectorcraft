@@ -44,7 +44,7 @@ pub(crate) mod rulers;
 pub(crate) mod selection;
 mod selection_widgets;
 pub(crate) mod task_bar;
-mod tool_adapter;
+pub(crate) mod tool_adapter;
 mod widgets;
 
 pub(crate) use artboards::shows_transparency_grid;
@@ -501,6 +501,9 @@ fn show_body(
     if live {
         let painter = ui.painter().clone();
         crate::host_region::draw(app, ui, &painter, &space.view);
+        if app.ui.screen_mode < 3 {
+            crate::host_badges::show(app, ui, space);
+        }
     }
     // The hollow Live Corners, the selection's marks, and the bounding box, Live Corners and shape widgets paint here
     // in that order, under the 3D handles and the bars. All of them are display only and are drawn after the tool host

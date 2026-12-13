@@ -67,6 +67,9 @@
 //! - `vectorcraft:masks` (from the host, host-only): `{ image }`, that image's opacity mask shown as
 //!   two tints (its white art red, the rest green), or `{ clear: true }` (`protocol::masks`,
 //!   `vectorcraft_ui_egui::host_region`).
+//! - `vectorcraft:artboardBadges` (from the host, host-only): `{ badges: [{ artboard, icon?, tooltip }] }`,
+//!   an icon on each artboard named, its tooltip on hover (`protocol::artboard_badges`,
+//!   `vectorcraft_ui_egui::host_badges`).
 //! - `vectorcraft:taskBarAction` (to the host): `{ id, selection }`, one of the page's actions
 //!   clicked, with the objects selected when it was.
 //! - `vectorcraft:selection` (to the host): `{ ids }` whenever the selected objects change.
@@ -114,6 +117,7 @@ mod bridge {
 
     use craft_web_host::web::{BytesRefused, FileData, FontIndexView, Host, Message};
     use craft_web_host::{FontIndex, Mode, cleaned_name, file_name};
+    use vectorcraft_ui_egui::host_badges::HostBadge;
     use vectorcraft_ui_egui::unsaved::{HostAnswer, PostedSave};
     use vectorcraft_ui_egui::{HostTaskBarAction, OpenArrival, VectorcraftApp};
     use wasm_bindgen::JsValue;
@@ -157,6 +161,8 @@ mod bridge {
         region: RefCell<Option<protocol::RegionMessage>>,
         /// The last `vectorcraft:masks` heard, until the next frame applies it.
         masks: RefCell<Option<protocol::MasksMessage>>,
+        /// The last `vectorcraft:artboardBadges` heard, until the next frame applies it.
+        badges: RefCell<Option<Vec<HostBadge>>>,
         /// The `vectorcraft:panel` messages heard, until the next frame applies them in order.
         panels: RefCell<Vec<protocol::PanelMessage>>,
         /// The document in front when the selection was last reported: the same ids in another
@@ -210,9 +216,10 @@ mod bridge {
             // VectorCraft's messages first: its read of `open` (the `title`) comes before the
             // contract's, which opens the file, since both hear the same event in this order.
             let bridge = self.clone();
-            self.channel().listen(&["open", "configure", "saved", "recoveryEntries", "taskBar", "panel", "region", "masks"], move |kind, data| {
-                bridge.hear(kind, data)
-            });
+            self.channel().listen(
+                &["open", "configure", "saved", "recoveryEntries", "taskBar", "panel", "region", "masks", "artboardBadges"],
+                move |kind, data| bridge.hear(kind, data),
+            );
             let bridge = self.clone();
             self.host().listen(move |message| match message {
                 Message::Open { name, data } => bridge.open(name.as_deref(), &data),
@@ -252,6 +259,7 @@ mod bridge {
                 "panel" => self.hear_panel(data),
                 "region" => self.hear_region(data),
                 "masks" => self.hear_masks(data),
+                "artboardBadges" => self.hear_badges(data),
                 _ => self.hear_recovery_entries(data),
             };
             match heard {
@@ -354,6 +362,11 @@ mod bridge {
 
         fn hear_masks(&self, data: &JsValue) -> Result<(), String> {
             *self.state.masks.borrow_mut() = Some(protocol::masks(boolean(data, "clear"), number(data, "image"))?);
+            Ok(())
+        }
+
+        fn hear_badges(&self, data: &JsValue) -> Result<(), String> {
+            *self.state.badges.borrow_mut() = Some(protocol::artboard_badges(badges(data))?);
             Ok(())
         }
 
@@ -485,14 +498,15 @@ mod bridge {
             }
         }
 
-        /// After the app's logic (once it has opened what came in): the host's region and tinted
-        /// mask, so one marked on a document the same messages opened lands on that document.
+        /// After the app's logic (once it has opened what came in): the host's region, tinted
+        /// mask and artboard badges, so one marked on a document the same messages opened lands on that document.
         pub(crate) fn mark(&self, app: &mut VectorcraftApp) {
             // Taken first, the borrows dropped before anything is posted: `post_failed` dispatches
             // at once in page mode, and a host answering with another region or masks message from
             // inside its listener would otherwise borrow a cell this holds.
             let region = self.state.region.borrow_mut().take();
             let masks = self.state.masks.borrow_mut().take();
+            let badges = self.state.badges.borrow_mut().take();
             match region {
                 Some(protocol::RegionMessage::Set { image, rect, overlay, editable }) => {
                     if let Err(error) = vectorcraft_ui_egui::host_region::set_region(app, image, rect, overlay.as_deref(), editable) {
@@ -510,6 +524,11 @@ mod bridge {
                 }
                 Some(protocol::MasksMessage::Clear) => vectorcraft_ui_egui::host_region::clear_masks(app),
                 None => {}
+            }
+            if let Some(badges) = badges
+                && let Err(error) = vectorcraft_ui_egui::host_badges::set_badges(app, badges)
+            {
+                self.post_failed(&error);
             }
         }
 
@@ -791,6 +810,25 @@ mod bridge {
                     enabled: boolean(&a, "enabled"),
                     panel: field(&a, "panel"),
                 })
+                .collect(),
+        )
+    }
+
+    /// A `vectorcraft:artboardBadges` message's `badges`: none when it is no array, or one longer than
+    /// [`protocol::MAX_BADGES`], whose items are then never read.
+    fn badges(data: &JsValue) -> Option<Vec<protocol::BadgeFields>> {
+        let v = js_sys::Reflect::get(data, &JsValue::from_str("badges")).ok()?;
+        if !js_sys::Array::is_array(&v) {
+            return None;
+        }
+        let array = js_sys::Array::from(&v);
+        if array.length() as usize > protocol::MAX_BADGES {
+            return None;
+        }
+        Some(
+            array
+                .iter()
+                .map(|b| protocol::BadgeFields { artboard: number(&b, "artboard"), icon: field(&b, "icon"), tooltip: field(&b, "tooltip") })
                 .collect(),
         )
     }
