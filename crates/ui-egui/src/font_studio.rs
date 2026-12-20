@@ -542,7 +542,7 @@ impl Studio {
         if app.files_host().files().browser_saves() {
             let mut specimen_sizes = None;
             let (bytes, warnings) = if ext == "png" {
-                let bytes = export(letters, &self.family, &self.pairs, "ttf")?;
+                let bytes = vectorcraft_engine::font_export::export_for_session(&app.session, letters, &self.family, &self.pairs, "ttf")?;
                 let sample = if self.sample.is_empty() { &self.mapped } else { &self.sample };
                 let image = vectorcraft_engine::font_export::proof_sample(&bytes, sample, letters, &self.features)?;
                 (image.encode_png().map_err(|e| e.to_string())?, Vec::new())
@@ -552,9 +552,9 @@ impl Studio {
                 (pdf.bytes, Vec::new())
             } else if ext == "web" {
                 let sample = if self.sample.is_empty() { &self.mapped } else { &self.sample };
-                (web_package(letters, &self.family, &self.pairs, sample)?, Vec::new())
+                (web_package(&app.session, letters, &self.family, &self.pairs, sample)?, Vec::new())
             } else {
-                vectorcraft_engine::font_export::export_with_warnings(letters, &self.family, &self.pairs, ext)?
+                vectorcraft_engine::font_export::export_for_session_with_warnings(&app.session, letters, &self.family, &self.pairs, ext)?
             };
             let uid = self.uid;
             // The bytes are already built, so the save does not depend on the active drawing.

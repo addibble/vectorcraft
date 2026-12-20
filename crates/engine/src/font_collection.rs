@@ -82,7 +82,7 @@ pub fn export_collection(session: &crate::Session, format: &str, documents: Opti
         .zip(&styles)
         .map(|(&index, style)| {
             // The style goes in the detail line, after the message that is translated when shown.
-            export_saved(&session.documents()[index].doc, face_format).map_err(|error| {
+            export_saved(session, &session.documents()[index].doc, face_format).map_err(|error| {
                 let separator = if error.contains('\n') { ' ' } else { '\n' };
                 format!("{error}{separator}{}", face_detail(*style))
             })
