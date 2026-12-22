@@ -1,14 +1,14 @@
 //! Colour management: working spaces, RGB ↔ CMYK ↔ Lab conversions with rendering intents,
 //! gamut checks and soft-proof transforms.
 //!
-//! * **RGB working spaces** are ICC matrix/shaper profiles via [`moxcms`] (sRGB, Wide Gamut RGB
+//! * **RGB working spaces** are ICC matrix/shaper profiles via [`craft_cms`] (sRGB, Wide Gamut RGB
 //!   (1998 primaries), Display P3, ProPhoto RGB) or user `.icc` files. Display output is sRGB;
 //!   the desktop canvas converts it into the display's own profile last, in the app.
 //! * **CMYK spaces:** [`GENERIC_CMYK`] is our own documented parametric press model
 //!   ([`generic`]); [`FOGRA51_CMYK`] and [`FOGRA52_CMYK`] are the same model computed from
 //!   Fogra's published characterization data ([`measured`]); [`DEVICE_CMYK`] is the old
 //!   profile-free formula (kept for exact legacy numbers);
-//!   any CMYK `.icc` the user loads goes through `moxcms` (LUT-based profiles).
+//!   any CMYK `.icc` the user loads goes through `craft-cms` (LUT-based profiles).
 //! * **Installed profiles:** the RGB and CMYK profiles in the operating system's color profile
 //!   folders are listed with the others once the app names the folders ([`installed`]).
 //! * The **active settings** are process-wide: the working settings (Edit → Color Settings), with
@@ -676,6 +676,13 @@ pub fn profiles_generation() -> u64 {
     PROFILES_GENERATION.load(Ordering::Relaxed)
 }
 
+/// Whether ICC files `a` and `b` are one CMYK profile: the same bytes, or both the profile of one
+/// built-in press, which versions of the app pack differently. Inks need no conversion between them.
+pub fn same_cmyk_profile(a: &[u8], b: &[u8]) -> bool {
+    let press = |bytes| IccProfile::from_bytes(None, bytes).ok()?.builtin_cmyk();
+    a == b || press(a).is_some_and(|name| press(b) == Some(name))
+}
+
 /// Profile `name` as an ICC file to embed in an export: any RGB or CMYK profile of [`profiles`]
 /// (by its current or legacy name), or [`GRAY`]. Built-in profiles are written in code from the
 /// CMS: the RGB spaces from their primaries, the CMYK spaces as lookup tables sampled from their
@@ -698,7 +705,7 @@ fn builtin_icc_bytes(name: &str) -> Result<Arc<[u8]>, CmsError> {
         return Ok(b.clone());
     }
     let bytes: Arc<[u8]> = if name == GRAY {
-        icc::encode(&icc::gray_profile(name))?
+        icc::encode(&icc::gray_profile(name))
     } else if BUILTIN_CMYK.contains(&name) {
         // The perceptual and saturation tables map the shadows with black-point compensation; the
         // colorimetric table is the inverse of the CMYK → Lab table, without it.
@@ -714,7 +721,7 @@ fn builtin_icc_bytes(name: &str) -> Result<Arc<[u8]>, CmsError> {
         };
         let to_lab = |c| cms.cmyk_to_lab(c);
         let shadows = |l| mapped.lab_to_cmyk(l, Intent::RelativeColorimetric);
-        icc::encode(&icc::cmyk_profile(name, paper, &copyright, to_lab, shadows, |l| cms.lab_to_cmyk(l, Intent::RelativeColorimetric)))?
+        icc::encode(&icc::cmyk_profile(name, paper, &copyright, to_lab, shadows, |l| cms.lab_to_cmyk(l, Intent::RelativeColorimetric))?)
     } else {
         icc::builtin_rgb_bytes(name)?
     }
@@ -779,7 +786,7 @@ impl Cms {
         })
     }
 
-    /// Whether two contexts retain the same source bytes for one color model.
+    /// Whether two contexts retain the same source profile for one color model.
     pub fn same_source_profile(&self, other: &Self, kind: ProfileKind) -> bool {
         let same = |a: &Arc<IccProfile>, b: &Arc<IccProfile>| Arc::ptr_eq(a, b) || a.identity() == b.identity();
         match kind {
@@ -891,6 +898,53 @@ impl Cms {
     /// Whether these RGB numbers already use the ICC profile held by this context.
     pub fn uses_rgb_icc(&self, profile: &IccProfile) -> bool {
         matches!(&self.rgb, RgbSpace::Icc(own) if own.identity() == profile.identity())
+    }
+
+    /// Convert tagged device values to the destination RGB space with its conversion options.
+    pub fn tagged_to_rgb(&self, source: &IccProfile, values: &[f32]) -> Option<[f32; 3]> {
+        let destination = match &self.rgb {
+            RgbSpace::Srgb => builtin_rgb_cache(SRGB)?,
+            RgbSpace::Icc(profile) => Arc::clone(profile),
+        };
+        source.to_rgb_of(&destination, values, self.settings.intent, self.settings.bpc)
+    }
+
+    /// Convert inks from a carried CMYK profile into this context's CMYK space with its conversion
+    /// options. Inks already in that space stay as they are. `None` when the profile has no
+    /// transform for the rendering intent.
+    pub fn tagged_cmyk(&self, profile: &Arc<IccProfile>, values: [f32; 4]) -> Option<Color> {
+        let matches_destination = match &self.cmyk {
+            CmykSpace::Icc(own) => {
+                Arc::ptr_eq(own, profile)
+                    || own.identity() == profile.identity()
+                    || own.builtin_cmyk().is_some_and(|name| profile.is_builtin_cmyk(name))
+            }
+            CmykSpace::Device | CmykSpace::Generic(_) => profile.is_builtin_cmyk(&self.settings.cmyk),
+        };
+        if matches_destination {
+            let [c, m, y, k] = values;
+            return Some(Color::cmyk(c, m, y, k));
+        }
+        let (intent, bpc) = (self.settings.intent, self.settings.bpc);
+        let inks = values.map(|v| v.clamp(0.0, 1.0));
+        // A built-in press separates the profile's own Lab, so inks outside sRGB keep their color.
+        let [c, m, y, k] = match &self.cmyk {
+            CmykSpace::Generic(press) => {
+                profile.to_d50_lab(&inks, intent, bpc).map(|(lab, bpc_skipped)| press.from_lab(lab, intent, bpc && !bpc_skipped))
+            }
+            // A profile without an inverse has no measurable black: it converts uncompensated.
+            CmykSpace::Device => builtin_rgb_cache(SRGB)
+                .and_then(|srgb| profile.to_rgb_of(&srgb, &inks, intent, bpc).or_else(|| profile.to_rgb_of(&srgb, &inks, intent, false)))
+                .map(naive_rgb_to_cmyk),
+            CmykSpace::Icc(dest) => profile.to_cmyk_of(dest, &inks, intent, bpc),
+        }?;
+        Some(Color::cmyk(c, m, y, k))
+    }
+
+    /// Convert untagged sRGB values to the destination RGB space as the same values tagged sRGB
+    /// convert ([`Self::tagged_to_rgb`]).
+    pub fn assumed_srgb_to_rgb(&self, srgb: [f32; 3]) -> Option<[f32; 3]> {
+        self.tagged_to_rgb(builtin_rgb_cache(SRGB)?.as_ref(), &srgb)
     }
 
     /// Pin a named proof device once for a table or render operation, including a failed

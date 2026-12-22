@@ -8769,7 +8769,6 @@ dependencies = [
  "craft-color-ui",
  "craft-theme",
  "kurbo 0.13.1",
- "moxcms",
  "proptest",
  "rustix 1.1.6",
  "schemars",
