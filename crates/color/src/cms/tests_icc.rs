@@ -993,6 +993,44 @@ fn a_builtin_space_file_of_an_earlier_version_is_that_space() {
     assert_eq!(a, b);
 }
 
+/// The Wide Gamut RGB working space of versions up to 0.25, byte for byte.
+const EARLIER_WORKING_SPACE: &str = "0000021800000000044000006d6e74725247422058595a2007ea0001000100000000000061637370000000000000000000000000000000\
+    000000000000000000000000000000f6c3000100000000d323000000000000000000000000000000000000000000000000000000000000\
+    0000000000000000000000000000000000000000000a7258595a000000fc000000146758595a00000110000000146258595a0000012400\
+    00001463686164000001380000002c72545243000001640000000e67545243000001740000000e62545243000001840000000e77747074\
+    000001940000001464657363000001a80000003863707274000001e00000003658595a200000000000009c0f00004fa0000004fd58595a\
+    2000000000000034950000a03200000f9858595a2000000000000026320000102e0000beab73663332000000000000e52500004433ffff\
+    d6aeffff3ff30001b6a800000965000009f5ffffee77000107946375727600000000000000010233000063757276000000000000000102\
+    3300006375727600000000000000010233000058595a20000000000000f33d00010000000116986d6c756300000000000000010000000c\
+    656e55530000001c0000001c00410064006f006200650020005200470042002000310039003900386d6c75630000000000000001000000\
+    0c656e55530000001a0000001c005000750062006c0069006300200044006f006d00610069006e0000";
+
+/// #13965: a built-in working space's exported file is that space, and so is the file earlier
+/// versions held it as, which keeps its name. Other primaries under the space's name are not.
+#[test]
+fn a_builtin_working_space_is_the_space_of_its_files() {
+    let read = |file: &[u8]| IccProfile::from_bytes(None, file).unwrap();
+    let working = |name: &str| Cms::new(&ColorSettings { rgb: name.into(), ..ColorSettings::default() }).unwrap();
+    for name in [DISPLAY_P3, PROPHOTO_RGB, WIDE_GAMUT_RGB] {
+        let mut file = icc_bytes(name).unwrap().to_vec();
+        for other in [DISPLAY_P3, PROPHOTO_RGB, WIDE_GAMUT_RGB] {
+            assert_eq!(working(other).uses_rgb_icc(&read(&file)), name == other, "{name} in {other}");
+        }
+        let tags = file[132..].as_chunks::<12>().0;
+        let red = tags.iter().find(|tag| tag.starts_with(b"rXYZ")).unwrap();
+        let at = u32::from_be_bytes(red[4..8].try_into().unwrap()) as usize;
+        file[at + 10] ^= 1;
+        let changed = read(&file);
+        assert_eq!(changed.name, name);
+        assert!(!working(name).uses_rgb_icc(&changed), "{name} with another red");
+    }
+    let digits = EARLIER_WORKING_SPACE.as_bytes().as_chunks::<2>().0;
+    let file: Vec<u8> = digits.iter().map(|d| u8::from_str_radix(std::str::from_utf8(d).unwrap(), 16).unwrap()).collect();
+    let earlier = read(&file);
+    assert!(working(WIDE_GAMUT_RGB).uses_rgb_icc(&earlier));
+    assert_eq!((earlier.name.as_str(), earlier.bytes().unwrap()), ("Adobe RGB 1998", file));
+}
+
 /// An image in a press's inks matches a fill of the same inks, also where a channel is near 0 and
 /// a table over the whole conversion would be several steps off.
 #[test]
