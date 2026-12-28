@@ -10,6 +10,7 @@ mod naming;
 pub(crate) mod pngtext;
 pub(crate) mod ppi;
 pub(crate) mod progress;
+mod regions;
 mod save;
 mod screens;
 mod tests;

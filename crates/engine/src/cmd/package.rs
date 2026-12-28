@@ -4,7 +4,7 @@
 //! report). The packaged document links to the copies (Relink); the open document doesn't change.
 //! Without a folder (the web, agents) the same files come back as a zip archive.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Package",
         [],
         None,
-        "{folder?, name?: (default: \"<document> Folder\"), copyLinks?: true, linksFolder?: true (the linked files go in Links/, else next to the document), relink?: true (the packaged document links to the copies), copyFonts?: true (the fonts its type uses go in Fonts/; fonts whose licence doesn't allow embedding are left out, and so is a font used from a document's own Fonts folder when its file is outside the automation read roots), report?: true (<document> Report.txt)} copy the saved document as it is now into folder/name as <document>.vectorcraft with its linked files and fonts; the open document doesn't change → {folder, files: [paths relative to folder/name], links, fonts (counts copied), missingLinks: [file names not found], skippedFonts: [{font, reason}], warnings: [nested files copied unchanged or cycles/depth stopped]}; no folder → the same with {name: \"<name>.zip\", dataBase64} (a zip of the files in <name>/) instead of folder. The warnings and the report name a file outside the automation read roots by its file name. Under automation read roots, the package is refused, before any file is written, while the document, or a linked native document or a linked PDF, .ai or EPS file's native document, links a JavaScript file outside them (svgInteractivity; a URL is not checked), or while a linked native document, or a linked PDF, .ai or EPS file that carries one, can't be read to check it (a damaged file, or a PDF that needs a password to open); a PDF or EPS file without editing data is copied",
+        "{folder?, name?: (default: \"<document> Folder\"), copyLinks?: true, linksFolder?: true (linked files and their XMP sidecars go in Links/, else next to the document. Pictures get numbered names to avoid sidecar conflicts, including old sidecars in the destination), relink?: true (the packaged document links to the copies), copyFonts?: true (the fonts its type uses go in Fonts/; fonts whose licence doesn't allow embedding are left out, and so is a font used from a document's own Fonts folder when its file is outside the automation read roots), report?: true (<document> Report.txt)} copy the saved document as it is now into folder/name as <document>.vectorcraft with its linked files and fonts; the open document doesn't change → {folder, files: [paths relative to folder/name], links, fonts (counts copied), missingLinks: [file names not found], skippedFonts: [{font, reason}], warnings: [nested files copied unchanged or cycles/depth stopped]}; no folder → the same with {name: \"<name>.zip\", dataBase64} (a zip of the files in <name>/) instead of folder. The warnings and the report name a file outside the automation read roots by its file name. Under automation read roots, the package is refused, before any file is written, while the document, or a linked native document or a linked PDF, .ai or EPS file's native document, links a JavaScript file outside them (svgInteractivity; a URL is not checked), or while a linked native document, or a linked PDF, .ai or EPS file that carries one, can't be read to check it (a damaged file, or a PDF that needs a password to open); a PDF or EPS file without editing data is copied",
         has_doc,
         package
     )]
@@ -40,10 +40,15 @@ type Entry = (String, Arc<Vec<u8>>);
 /// `name`, else the first free `stem 2.ext`, `stem 3.ext`… (compared without case, as most
 /// desktop file systems do); the name is taken.
 pub(crate) fn free_name(name: &str, taken: &mut HashSet<String>) -> String {
+    free_name_unless(name, taken, |_| false)
+}
+
+/// [`free_name`], passing over the stems that `refused` refuses.
+fn free_name_unless(name: &str, taken: &mut HashSet<String>, refused: impl Fn(&str) -> bool) -> String {
     let p = Path::new(name);
     let stem = p.file_stem().map_or_else(|| name.to_string(), |s| s.to_string_lossy().into_owned());
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    let out = unique_name(&stem, |s| taken.contains(&format!("{s}{ext}").to_lowercase())) + &ext;
+    let out = unique_name(&stem, |s| taken.contains(&format!("{s}{ext}").to_lowercase()) || refused(s)) + &ext;
     taken.insert(out.to_lowercase());
     out
 }
@@ -295,6 +300,11 @@ struct Collector<'a> {
     entries: Vec<Entry>,
     /// The files copied, by [`copy_source`].
     copies: BTreeMap<CopySource, Copied>,
+    /// All sidecar sources to protect, including those whose copies share a file.
+    sidecars: Vec<String>,
+    /// Each stem that pictures were copied under, in lower case, with the sidecar they have there, if any: `photo.png`
+    /// and `photo.jpg` share `photo.xmp`, so one that another picture's sidecar isn't for takes another name.
+    stems: HashMap<String, Option<Entry>>,
     /// Where the links of the packaged document that Relink set to copies lead now.
     relinked: BTreeSet<LinkPlace>,
     visiting: BTreeMap<String, String>,
@@ -320,6 +330,8 @@ impl<'a> Collector<'a> {
             root,
             entries: Vec::new(),
             copies: BTreeMap::new(),
+            sidecars: vec![],
+            stems: HashMap::new(),
             relinked: BTreeSet::new(),
             visiting: BTreeMap::new(),
             taken,
@@ -382,6 +394,47 @@ impl<'a> Collector<'a> {
             }
         };
         Ok(&self.entries[index].0)
+    }
+
+    /// Reserve a destination name and collect its sidecar once, protecting each original.
+    fn reserve_link(&mut self, name: &str, source: Option<&str>, picture: bool) -> String {
+        let dir = if self.opts.links_folder { "Links/" } else { "" };
+        let name = safe_asset_name(name);
+        let sidecar_file = source.filter(|_| picture).and_then(super::links::sidecar_path);
+        let sidecar = sidecar_file.as_deref().and_then(|path| super::fileio::read_file(path).ok()).map(share_file);
+        let taken = if self.opts.links_folder { &mut self.link_names } else { &mut self.taken };
+        // Two copies can share a sidecar only when its name also matches on a
+        // case-sensitive disk. An earlier package may have left a sidecar behind.
+        let unique = free_name_unless(&name, taken, |stem| {
+            if !picture {
+                return false;
+            }
+            if let Some(other) = self.stems.get(&stem.to_lowercase()) {
+                match (other, &sidecar) {
+                    (Some((name, a)), Some(b)) => return name != stem || a != b,
+                    // Only the current spelling may have a stale sidecar on disk.
+                    (None, None) => {}
+                    _ => return true,
+                }
+            }
+            sidecar.is_none()
+                && self.root.as_ref().is_some_and(|root| {
+                    let folder = root.join(dir);
+                    crate::file_access::check_write_unguarded(&folder.to_string_lossy()).is_ok()
+                        && folder.join(format!("{stem}.xmp")).symlink_metadata().is_ok()
+                })
+        });
+        let stem = Path::new(&unique).with_extension("").to_string_lossy().into_owned();
+        let first = picture && self.stems.insert(stem.to_lowercase(), sidecar.clone().map(|bytes| (stem, bytes))).is_none();
+        let destination_file = format!("{dir}{unique}");
+        if let (Some(path), Some(data)) = (sidecar_file, sidecar) {
+            self.sidecars.push(path);
+            if first {
+                let target = Path::new(&destination_file).with_extension("xmp");
+                self.entries.push((target.to_string_lossy().into_owned(), data));
+            }
+        }
+        destination_file
     }
 
     /// Collects the files `doc` links. `by_name`: `doc` is a placed `.ai` or EPS file's editing
@@ -467,10 +520,8 @@ impl<'a> Collector<'a> {
                 if self.copies.len() >= 10_000 {
                     return Err(bad(C, "more than 10000 linked files: package dependencies in smaller parts"));
                 }
-                let dir = if self.opts.links_folder { "Links/" } else { "" };
-                let name = safe_asset_name(&file.name);
-                let unique = free_name(&name, if self.opts.links_folder { &mut self.link_names } else { &mut self.taken });
-                let destination_file = format!("{dir}{unique}");
+                let picture = pages.is_none() && super::fileio::is_raster_image(&bytes);
+                let destination_file = self.reserve_link(&file.name, file.found_path.as_deref(), picture);
                 if by_name {
                     self.renamed(&mut lines, source, &shown, &file.name, &destination_file);
                 }
@@ -586,6 +637,7 @@ impl<'a> Collector<'a> {
                         link.size = copy.size;
                         link.hash = copy.hash.clone();
                         link.modified = None;
+                        link.sidecar = None;
                     }
                 })
             });
@@ -830,7 +882,7 @@ fn collect_and_write(
     let warnings = std::mem::take(&mut collector.warnings);
     let fonts = collector.fonts;
     let links = collector.copies.len();
-    let copied_sources: Vec<String> = collector.copies.keys().map(|(path, _)| path.clone()).collect();
+    let copied_sources: Vec<String> = collector.copies.keys().map(|(path, _)| path.clone()).chain(collector.sidecars).collect();
 
     // The report.
     if let Some(info) = info {
@@ -930,6 +982,18 @@ pub(crate) fn zip(files: &[(String, &[u8])]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_stem_still_checks_the_sidecar_of_each_spelling() {
+        let dir = crate::tests::links::Folder::new("package-spelling");
+        let options = Options { copy_links: true, links_folder: false, relink: true, copy_fonts: false, report: false };
+        let mut collector = Collector::new(&options, Some(dir.0.clone()), "doc.vectorcraft");
+        assert_eq!(collector.reserve_link("photo.png", None, true), "photo.png");
+        // Simulate a case-sensitive destination where only the second spelling has a stale sidecar.
+        std::fs::write(dir.file("Photo.xmp"), b"old subject").unwrap();
+        let name = collector.reserve_link("Photo.jpg", None, true);
+        assert!(!dir.0.join(name).with_extension("xmp").exists());
+    }
 
     /// A font read from a file without a font extension (one a font manager keeps, for example) is
     /// packaged with the extension its data calls for.

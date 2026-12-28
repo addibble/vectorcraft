@@ -22674,7 +22674,8 @@ don't fit. The image decoder reads gray BigTIFFs with extra channels within the 
 reduced size"; the document keeps the whole file) or, when it can't be read that way or has more pixels than the
 allowance has bytes, drawn as a crossed gray box on the canvas and left out of exports ("too large to draw", with the memory it needs and the allowance, or without them for a TIFF refused for how it is laid out, such as one of more than 2,097,152 strips or tiles); `document.open` and `file.place` say the same in their `warnings`, which also count a TIFF's extra channels that aren't shown: those besides one alpha channel, but return an error for a TIFF file refused for its layout; an image of at most 134,217,728 pixels, 33,554,432 in the web app, never has a `note` in `links.list`, also when its TIFF is refused for its layout). `links.info {id?}` is the Link Info: `image.info`'s fields plus
 `status`, `format`, the file's `ppi` and the `effectivePpi`, `scale` (% of 100%), `rotation` (degrees,
-counter-clockwise), `placement` and, for a linked file, `fileName`, `location`, `fileSize`, `created`, `modified`.
+counter-clockwise), `placement` and, for a linked file, `fileName`, `location`, `fileSize`, `created`, `modified`, and
+`subject` when the file names its main subject (below).
 With automation read roots, a file outside them has no `path` or `found` in `links.list` and `links.check`, and no
 `link`, `path`, `location`, `fileSize` or `modified` in `links.info`; its row keeps the file's name.
 An image placed from a DCS file has the `format` `DCS`. `links.list {dcsTransparency: true}` (the panel menu's Show
@@ -22709,11 +22710,36 @@ the files the call wrote are removed and the document does not change. A folder 
 no embedded image are errors. The Links
 panel menu's Unembed… with several embedded images selected asks for one folder and runs this form (on the web it
 downloads each image instead and links none).
-`links.placementOptions {ids?, preserve?: transforms|bounds|fileDimensions|fit|fill, align?: topLeft…bottomRight,
-clip?}` decides how a relinked or updated file takes an image's place (default `bounds`: stretched into the old
-bounds; `clip` puts it in a clip group of the old bounds when it is larger). Without options it returns
-`{ids, placement, mixed?}`: the first image's options, and in `mixed` the names of the options that differ between the
-images.
+`links.placementOptions {ids?, preserve?: transforms|bounds|fileDimensions|fit|fill|subject, align?: topLeft…bottomRight,
+clip?, target?, key?}` decides how a relinked or updated file takes an image's place (default `bounds`: stretched into
+the old bounds; `clip` puts it in a clip group of its own, clipped to the old bounds, when it is larger), and applies it
+at once to each linked image and placed document from the file it already shows, reading nothing: `fit` and `fill` put a
+stretched or sheared image back in proportion, `fileDimensions` at its file's 100% size, unrotated, `bounds` and
+`transforms` move nothing. Embedded images, images changed by Perspective Distort or Free Distort, and objects outside
+the layers (in symbols, patterns or opacity masks) keep their place. Art the clip group already holds is placed in its
+rectangle (`transforms` keeps it where it is), and without `clip` it leaves the group; a clip group the user made is
+never reshaped. Options set as they were, with nothing to move, change nothing (no undo step). It returns
+`{ids, placement, applied, embedded?, previewing?}`: `applied` holds the ids that moved, changed size, or were clipped or
+let out of their clip, and `previewing` the linked images `fileDimensions` left in place because only their preview is
+loaded, which doesn't keep the file's resolution. Without options it returns `{ids, placement, mixed?}`: the first
+image's options, and in `mixed` the names of the options that differ between the images.
+`subject` places by what the picture shows: a linked file's main subject is the IPTC image region with the role
+`mainSubjectArea` (IPTC Photo Metadata's Image Region, in XMP as `Iptc4xmpExt:ImageRegion`; a rectangle, circle or
+polygon, in relative or pixel units, read as the rectangle around it) in its XMP sidecar (`<name>.xmp` beside it) or,
+without one, in its own XMP (JPEG APP1, PNG `iTXt`, WebP `XMP `), read whenever the file is and kept with the link. A
+relinked or updated file is scaled uniformly so its subject (all of it, when it names none) fits inside the old file's
+subject, at `align`. On OK each subject fits inside `target` (`{x, y, width, height}` in the document), or, with `key`
+(an object id; by default the selection's key object, as the Align panel takes it, when it is one of `ids`), in the
+place the key's subject has in the frame clipping the key, scaled to each image's frame, else in the frame clipping the
+image (a clip group around it, turned with it; with nothing clipping it, the subject stays where it is); with `clip`, art
+fitted to a `target` is clipped to the target. A region is in the file's stored pixels (its EXIF orientation not applied,
+as IPTC says): a photo turned upright by its orientation has its subject turned with it. A changed sidecar shows the link
+as modified; Relink with `copy` copies the sidecar beside the copy. It tries the next numbered name if the
+sidecar belongs to another picture, and reuses a file only if its sidecar matches too.
+`file.package` with `copyLinks` includes readable XMP sidecars beside their pictures; a picture that would take
+another's sidecar (`photo.jpg` beside `photo.png` and its `photo.xmp`) gets a numbered name.
+Each spelling of the name is checked for a sidecar left by an earlier package in the same folder. Pictures share a
+sidecar only when both its contents and its name, including case, match. The reply lists them in `files` and counts only the linked files in `links`.
 MCP clients must reopen the Placement Options dialog (`ui.placementOptionsDialog`) before confirming again after
 Undo, Redo, a canceled edit that put back an earlier state, or a revert in the document where it opened.
 `ui.dialog.confirm` refuses an `align` outside the integer range 0 to 8 and leaves the dialog open unless `preserve` is
@@ -22740,6 +22766,7 @@ Draft #5804 adds a local, native-picker-only raster editor override when Use Sys
 ```json
 {"name":"run_command","arguments":{"command":"links.list","params":{"show":"missing"}}}
 {"name":"run_command","arguments":{"command":"links.placementOptions","params":{"ids":[12],"preserve":"fit","align":"top"}}}
+{"name":"run_command","arguments":{"command":"links.placementOptions","params":{"ids":[12,13,14],"preserve":"subject","key":12}}}
 {"name":"run_command","arguments":{"command":"links.unembed","params":{"id":14,"path":"/tmp/logo.png"}}}
 {"name":"run_command","arguments":{"command":"links.unembed","params":{"ids":[14,15],"folder":"/tmp/images"}}}
 ```

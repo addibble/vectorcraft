@@ -73,6 +73,7 @@ mod pdfimport;
 pub mod progress;
 mod psdinfo;
 mod reader;
+pub mod regions;
 mod save;
 mod screens;
 mod svg;
