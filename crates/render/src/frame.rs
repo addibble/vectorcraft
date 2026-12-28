@@ -228,8 +228,8 @@ pub(crate) struct FxArtWarnings {
 
 /// What symbol art placed by [`Renderer::placed_art`] or [`Renderer::sliced_art`] is kept under:
 /// the art's address, the bits of the transform's coefficients, the bits of what its strokes scale
-/// by (`None` when they keep their weights), and the stain ([`stain_bits`]).
-pub(crate) type PlacedKey = (usize, [u64; 6], Option<u64>, [u32; 6]);
+/// by (`None` when they keep their weights), and the stain ([`crate::node_checks::stain_key`]).
+pub(crate) type PlacedKey = (usize, [u64; 6], Option<u64>, crate::node_checks::StainKey);
 
 /// Symbol art placed by [`Renderer::placed_art`] or [`Renderer::sliced_art`].
 pub(crate) struct PlacedEntry {

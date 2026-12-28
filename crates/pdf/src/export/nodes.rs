@@ -3688,16 +3688,20 @@ type SharedArtKey = (SharedArt, String, Option<u32>);
 
 /// The name of the stain instance `n` puts on its symbol's art
 /// ([`vectorcraft_doc::symbol_overrides::stain`]), as far as it decides which of the symbol's paints
-/// are white: one name for every stain that leaves no white, nor a color close to white, and the
-/// color and amount of another one. A color close to white can round to white where an instance in
+/// are white. Share a name only when even the lightest mix stays away from white.
+/// A white spot ink can still overprint at a nonzero tint.
+/// A color close to white can round to white where an instance in
 /// the symbol's art stains with it in turn.
 fn stain_name(n: &Node) -> Option<String> {
     use vectorcraft_color::Color;
-    let (color, amount) = vectorcraft_doc::symbol_overrides::stain(n)?;
+    let (paint, amount) = vectorcraft_doc::symbol_overrides::staining_fill(n)?;
+    let color = paint.color()?;
     let amount = amount.clamp(0.0, 1.0);
     let whites = [Color::WHITE, Color::cmyk(0.0, 0.0, 0.0, 0.0), Color::gray(0.0), Color::lab(100.0, 0.0, 0.0)];
-    let stays = whites.iter().any(|w| w.lerp(&color, amount).to_rgb().iter().all(|&v| v > 0.99));
-    Some(if stays { format!("{color:?} {amount}") } else { "tints".into() })
+    // Lab has signed channels. Mixing with the opposite hue can produce a lighter
+    // result than mixing with white, so keep the actual paint and amount in that case.
+    let distinct = matches!(color, Color::Lab { .. }) || whites.iter().any(|w| w.lerp_keep_model(&color, amount).to_rgb().iter().all(|&v| v > 0.99));
+    Some(if distinct { format!("{paint:?} {amount}") } else { "tints".into() })
 }
 
 /// A search for the brushed strokes drawing an object draws, whose brush art can hold many more
@@ -4805,6 +4809,62 @@ mod tests {
             assert!(!search.node(n, true, 0), "{case}");
             assert_eq!(search.mixes, *mixes, "{case}");
         }
+    }
+
+    /// Equal parts of two opposing Lab colors at L=100 can give paper white even when
+    /// neither color would stain a white object white.
+    #[test]
+    fn a_lab_stain_that_cancels_the_art_does_not_hide_a_later_overprint() {
+        use vectorcraft_color::Color;
+
+        let mut d = Document::new(20.0, 20.0);
+        let page = Rect::new(0.0, 0.0, 20.0, 20.0);
+        let paint = |a| Paint::solid(Color::lab(100.0, a, 0.0));
+        let mut art = Node::path(NodeId(0), shapes::rectangle(page), Appearance::basic(paint(40.0), Paint::None, 0.0));
+        art.appearance.fill_mut().unwrap().overprint = true;
+        d.symbols.push(Symbol { dynamic: true, name: "Mark".into(), art: Arc::new(art) });
+        let instance = |a| {
+            let mut n = Node::new(NodeId(0), NodeKind::SymbolInstance { symbol: "Mark".into(), xf: Affine::IDENTITY });
+            n.appearance.set_fill(paint(a));
+            n.appearance.fill_mut().unwrap().opacity = 0.5;
+            n
+        };
+        let below = Node::path(NodeId(0), shapes::rectangle(page), Appearance::default_art());
+        let (paper, color) = (instance(-40.0), instance(20.0));
+        let symbols = d.symbol_boxes();
+        let brushes = vectorcraft_brush::BrushLookup::default();
+        let search = BrushSearch { overprints: true, ..BrushSearch::new(&symbols, &brushes) };
+        let elements = [&below, &paper, &color].map(|n| (n, Measured { bounds: Some(page), members: vec![] }));
+        let masks = knockout_masks(search, &elements).unwrap();
+        assert!(!masks.mixes[1]);
+        assert_eq!(masks.above[1], [2]);
+    }
+
+    #[test]
+    fn a_white_spot_stain_knocks_out_after_a_paper_white_stain() {
+        use vectorcraft_color::{Color, Swatch};
+
+        let mut d = Document::new(20.0, 20.0);
+        let page = Rect::new(0.0, 0.0, 20.0, 20.0);
+        let mut art = Node::path(NodeId(0), shapes::rectangle(page), Appearance::basic(Paint::solid(Color::BLACK), Paint::None, 0.0));
+        art.appearance.fill_mut().unwrap().overprint = true;
+        d.symbols.push(Symbol { dynamic: true, name: "Mark".into(), art: Arc::new(art) });
+        d.swatches.push(Swatch { name: "Varnish".into(), paint: Paint::solid(Color::WHITE), global: true, spot: true });
+        let instance = |paint| {
+            let mut n = Node::new(NodeId(0), NodeKind::SymbolInstance { symbol: "Mark".into(), xf: Affine::IDENTITY });
+            n.appearance.set_fill(paint);
+            n
+        };
+        let below = Node::path(NodeId(0), shapes::rectangle(page), Appearance::default_art());
+        let paper = instance(Paint::solid(Color::WHITE));
+        let ink = instance(Paint::Solid { color: Color::WHITE, swatch: Some("Varnish".into()), tint: 1.0 });
+        let symbols = d.symbol_boxes();
+        let brushes = vectorcraft_brush::BrushLookup::default();
+        let search = BrushSearch { overprints: true, ..BrushSearch::new(&symbols, &brushes) };
+        let elements = [&below, &paper, &ink].map(|n| (n, Measured { bounds: Some(page), members: vec![] }));
+        let masks = knockout_masks(search, &elements).unwrap();
+        assert!(!masks.mixes[1]);
+        assert_eq!(masks.above[1], [2], "the varnish overprints, so its shape must knock out the element below");
     }
 
     /// An object that isolates blending is written in a group when something in it blends, or overprints

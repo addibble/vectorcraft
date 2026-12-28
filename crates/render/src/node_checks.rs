@@ -536,18 +536,24 @@ fn any_art(doc: &Document, holds: impl Fn(&Node) -> bool) -> bool {
         || vectorcraft_brush::library(doc).iter().any(|b| b.art().into_iter().any(&holds))
 }
 
-/// A symbol instance's stain ([`vectorcraft_brush::stain`]) as bits for a cache key: its color
-/// model, the color's components and the amount (all 0 without a stain).
-pub(crate) fn stain_bits(stain: Option<(vectorcraft_color::Color, f32)>) -> [u32; 6] {
-    use vectorcraft_color::Color;
-    let Some((color, amount)) = stain else { return [0; 6] };
-    let (model, [p, q, r, s]) = match color {
+/// A symbol instance's stain ([`vectorcraft_doc::symbol_overrides::staining_fill`]) for a cache key:
+/// its color model, the color's components, the amount and the tint as bits, and the swatch it is
+/// linked to, which stained art can keep. All 0 and no swatch without a stain.
+pub(crate) type StainKey = ([u32; 7], Option<String>);
+
+/// The [`StainKey`] of instance `inst`.
+pub(crate) fn stain_key(inst: Option<&Node>) -> StainKey {
+    use vectorcraft_color::{Color, Paint};
+    let Some((Paint::Solid { color, swatch, tint }, amount)) = inst.and_then(vectorcraft_doc::symbol_overrides::staining_fill) else {
+        return ([0; 7], None);
+    };
+    let (model, [p, q, r, s]) = match *color {
         Color::Rgb { r, g, b } => (1, [r, g, b, 0.0]),
         Color::Cmyk { c, m, y, k } => (2, [c, m, y, k]),
         Color::Gray { k } => (3, [k, 0.0, 0.0, 0.0]),
         Color::Lab { l, a, b } => (4, [l, a, b, 0.0]),
     };
-    [model, p.to_bits(), q.to_bits(), r.to_bits(), s.to_bits(), amount.to_bits()]
+    ([model, p.to_bits(), q.to_bits(), r.to_bits(), s.to_bits(), amount.to_bits(), tint.to_bits()], swatch.clone())
 }
 
 #[cfg(test)]
@@ -555,6 +561,24 @@ mod tests {
     use vectorcraft_color::{Color, Paint};
 
     use super::*;
+
+    /// A stain linked to a swatch keeps that link on the art (a spot color's plate), so its key
+    /// tells it from the same color without a link and from the swatch at another tint.
+    #[test]
+    fn the_stain_key_holds_the_link_and_tint() {
+        let ink = Color::cmyk(0.0, 1.0, 1.0, 0.0);
+        let linked = |tint: f32| Paint::Solid { color: ink, swatch: Some("Ink".into()), tint };
+        let key = |fill: Paint| {
+            let kind = NodeKind::SymbolInstance { symbol: "S".into(), xf: craft_geom::Affine::IDENTITY };
+            let mut inst = Node::new(vectorcraft_doc::NodeId(1), kind);
+            inst.appearance.set_fill(fill);
+            stain_key(Some(&inst))
+        };
+        assert_ne!(key(linked(1.0)), key(Paint::solid(ink)), "linked and not");
+        assert_ne!(key(linked(1.0)), key(linked(0.5)), "the same color at another tint");
+        assert_eq!(key(linked(1.0)), key(linked(1.0)));
+        assert_eq!(stain_key(None), key(Paint::None), "no stain");
+    }
 
     /// Area type whose type path has a 3D effect holds 3D art for culling, directly and in a group,
     /// and not when it has no 3D effect or is in perspective, where the type path doesn't draw.

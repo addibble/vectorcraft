@@ -4419,3 +4419,80 @@ fn current_symbol_is_the_current_symbol_list_answers() {
     store(&mut s, json!("C"));
     check(&mut s, Some("C"), "a stored name that is last");
 }
+
+/// A document with symbol Dot, a square in spot color Spot, and an instance of it (the id returned),
+/// selected and stained by `stain` at `opacity`.
+fn stained_dot(stain: vectorcraft_color::Paint, opacity: f32) -> (Session, NodeId) {
+    use vectorcraft_color::{Paint, Swatch};
+    use vectorcraft_doc::{Appearance, Symbol};
+    let mut s = session();
+    let d = Arc::make_mut(&mut s.doc_mut().unwrap().doc);
+    let full = Paint::solid(vectorcraft_color::Color::cmyk(1.0, 0.7, 0.0, 0.4));
+    d.swatches.push(Swatch { name: "Spot".into(), paint: full, global: true, spot: true });
+    let square = craft_geom::shapes::rectangle(Rect::new(0.0, 0.0, 40.0, 40.0));
+    let art = Node::path(d.alloc_id(), square, Appearance::basic(spot_tint(1.0), Paint::None, 0.0));
+    let art = Node::group(d.alloc_id(), vec![Arc::new(art)]);
+    d.symbols.push(Symbol { dynamic: false, name: "Dot".into(), art: Arc::new(art) });
+    let kind = NodeKind::SymbolInstance { symbol: "Dot".into(), xf: craft_geom::Affine::translate((50.0, 50.0)) };
+    let mut inst = Node::new(d.alloc_id(), kind);
+    inst.appearance = Appearance::basic(stain, Paint::None, 0.0).into();
+    if let Some(f) = inst.appearance.fill_mut() {
+        f.opacity = opacity;
+    }
+    let (id, layer) = (inst.id, d.layers[0].id);
+    d.insert(Some(layer), 0, inst).unwrap();
+    s.execute("select.set", &json!({"ids": [id.0]})).unwrap();
+    (s, id)
+}
+
+/// Swatch Spot of [`stained_dot`] at `tint`.
+fn spot_tint(tint: f32) -> vectorcraft_color::Paint {
+    let color = vectorcraft_color::Color::cmyk(1.0, 0.7, 0.0, 0.4).tinted(tint);
+    vectorcraft_color::Paint::Solid { color, swatch: Some("Spot".into()), tint }
+}
+
+/// Object › Expand and Break Link leave the inks that a stained instance shows: a spot color stained
+/// by its own swatch stays on its plate at the tint between, and a full Registration stain is
+/// Registration, not a process color.
+#[test]
+fn expanding_a_stained_instance_keeps_its_inks() {
+    use vectorcraft_color::Paint;
+    for command in ["object.expand", "symbol.breakLink"] {
+        for (stain, opacity, tint) in [(spot_tint(0.2), 0.5, Some(0.6)), (Paint::registration(), 1.0, None)] {
+            let (mut s, _) = stained_dot(stain.clone(), opacity);
+            s.execute(command, &json!({})).unwrap_or_else(|e| panic!("{command}: {e}"));
+            let mut paints = vec![];
+            s.doc().unwrap().doc.walk(|n| {
+                if matches!(n.kind, NodeKind::Path { .. }) {
+                    paints.push(n.appearance.fill_paint());
+                }
+            });
+            let [paint] = paints.as_slice() else { panic!("{command}: one path, got {paints:?}") };
+            let Some(tint) = tint else {
+                assert_eq!(*paint, stain, "{command}: the full stain is that ink");
+                continue;
+            };
+            let Paint::Solid { swatch, tint: got, .. } = paint else { panic!("{command}: {paint:?}") };
+            assert_eq!(swatch.as_deref(), Some("Spot"), "{command}: the link is kept");
+            assert!((got - tint).abs() < 1e-6, "{command}: at the tint between, got {got}");
+        }
+    }
+}
+
+/// A stained instance exports in the ink of its stain: in full by a spot color or by Registration, its
+/// art is in that ink in PDF, not a process mix.
+#[test]
+fn a_stained_instance_exports_spot_and_registration_stains_in_their_ink() {
+    for (stain, ink) in [(spot_tint(0.5), "/Spot"), (vectorcraft_color::Paint::registration(), "/All")] {
+        let (mut s, _) = stained_dot(stain, 1.0);
+        // Without the symbol's own spot paint, only the stain can put the ink in the file.
+        let d = Arc::make_mut(&mut s.doc_mut().unwrap().doc);
+        let art = Arc::make_mut(&mut d.symbols[0].art);
+        let square = Arc::make_mut(&mut art.children_mut().unwrap()[0]);
+        square.appearance.set_fill(vectorcraft_color::Paint::solid(vectorcraft_color::Color::rgb(1.0, 0.0, 0.0)));
+        let r = s.execute("document.export", &json!({"format": "pdf", "preserveEditing": false})).unwrap();
+        let bytes = vectorcraft_format::base64_decode(r["dataBase64"].as_str().unwrap()).unwrap();
+        let has = |what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+        assert!(has("/Separation") && has(ink), "the art is in {ink}");
+    }
+}

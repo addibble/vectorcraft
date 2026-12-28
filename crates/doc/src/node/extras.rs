@@ -321,8 +321,8 @@ pub struct NodeExtras {
     /// The source fill paints of this instance's overrides, in the same order, while drawing
     /// a separation plate, for the color glyphs in its art.
     pub plate_override_fills: Option<Box<[Option<vectorcraft_color::Paint>]>>,
-    /// The source stain for Separations Preview. When it matches the instance's fill, a full stain
-    /// keeps its swatch on visible solid paints. On another key of a blend this holds the source
+    /// The source stain for Separations Preview, which the kept source paints of the art mix
+    /// towards. On another key of a blend this holds the source
     /// fill, which mixes into the stain of its steps.
     pub plate_stain: Option<Box<vectorcraft_color::Paint>>,
     /// The source [`Self::repeater_color`] when this instance's colors have been separated for a
