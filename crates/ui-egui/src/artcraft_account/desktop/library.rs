@@ -30,7 +30,7 @@ use craft::ui::contract::{Show as _, ShowContainer as _};
 use craft::ui::notices::{Notice, NoticeAction, NoticeIcon, NoticeLayout};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::access::Role;
-use craft::ui::runtime::egui::access::{Declared, NodeKey, name};
+use craft::ui::runtime::egui::access::{AccessTree, Declared, NodeKey, name};
 use craft::ui::runtime::windows::WindowHost;
 use craft::ui::sections::Panel;
 use egui::accesskit::Role as NodeRole;
@@ -548,6 +548,54 @@ pub(crate) enum Reach {
     Refused(String),
 }
 
+/// Tells whether automation is not told of a control of the main window's access tree `tree`: it belongs to the shown
+/// panel, or, `with_generate`, to the Generate Image panel. `None` when the tree holds neither.
+pub(crate) fn hidden_in<'a>(
+    app: &'a VectorcraftApp,
+    ctx: &'a Context,
+    tree: &'a AccessTree,
+    with_generate: bool,
+) -> Option<impl Fn(NodeKey) -> bool + 'a> {
+    let is_in_generate = if with_generate { crate::artcraft_generate::hidden_in(app, tree) } else { None };
+    let in_library = is_in_tree(app);
+    if !in_library && is_in_generate.is_none() {
+        return None;
+    }
+    let lies_in = move |key: NodeKey| tree.bounds_of(key).is_some_and(|rect| lies_in_panel(app, ctx, rect.center()));
+    let is_part = move |key: NodeKey| {
+        // A picture that is scrolled out of view lies outside the panel, in a list that lies in it.
+        let body = app.artcraft_account.library.body.map(|(_, body)| body.expand(1.0));
+        let holds = move |above: NodeKey| lies_in(above) && tree.bounds_of(above).zip(body).is_some_and(|(rect, body)| body.contains_rect(rect));
+        lies_in(key) || std::iter::successors(tree.parent_of_key(key), |above| tree.parent_of_key(*above)).take(DEEPEST).any(holds)
+    };
+    // The open Show menu lies over other parts of the window. The control that opened it names it in the tree.
+    let opened = tree.update().nodes.iter().map(|(id, node)| (NodeKey::from_raw(id.0), node));
+    let opened = opened.filter(|(key, _)| tree.expanded_of(*key) == Some(true) && is_part(*key));
+    let mut pending: Vec<NodeKey> = opened.flat_map(|(_, node)| node.controls()).map(|id| NodeKey::from_raw(id.0)).collect();
+    let mut menu = HashSet::new();
+    while let Some(key) = pending.pop() {
+        if menu.insert(key) {
+            pending.extend(tree.children_of(key));
+        }
+    }
+    // Another panel can lie over this one, whose words then stay in the tree.
+    let is_below =
+        move |key: NodeKey| app.artcraft_account.library.body.zip(tree.bounds_of(key)).is_some_and(|((_, body), rect)| body.contains(rect.center()));
+    // A tooltip of the panel can reach past its edge. It shows for the control under the pointer or the one with the focus.
+    let has_tooltip = ctx.input(|input| input.pointer.hover_pos()).is_some_and(|at| lies_in_panel(app, ctx, at))
+        || ctx.memory(|memory| memory.focused()).is_some_and(|id| is_part(NodeKey::from_raw(id.accesskit_id().0)));
+    let in_tooltip = move |key: NodeKey| {
+        let is_tooltip = |key: NodeKey| tree.role_of(key) == Some(Role::Node(NodeRole::Tooltip));
+        std::iter::successors(Some(key), |above| tree.parent_of_key(*above)).take(DEEPEST).any(is_tooltip)
+    };
+    let shows_library = move |key: NodeKey| is_below(key) || (has_tooltip && in_tooltip(key));
+    // A control elsewhere can have the name of a picture or of the account by chance.
+    let names_own = move |name: &str| names_account(app, name) || is_listed(app, name);
+    let is_of_library =
+        move |key: NodeKey| is_part(key) || menu.contains(&key) || name(tree, key).is_some_and(|name| names_own(name) && shows_library(key));
+    Some(move |key: NodeKey| (in_library && is_of_library(key)) || is_in_generate.as_ref().is_some_and(|is_in| is_in(key)))
+}
+
 /// How the request `method` of automation that names a control with `target` (`name`, `role`, `within` and `index`, or
 /// `label` or `id`) is answered, so that it neither reaches a hidden control nor tells that there is one. The controls of
 /// the shown panel are hidden, and for `ui.find` also those of the Generate Image panel. `None` when no hidden control
@@ -564,43 +612,7 @@ pub(crate) fn reach(app: &VectorcraftApp, ctx: &Context, target: &Value, method:
     // The lookup refuses a wrong field, such as an index past its limit, whatever matches.
     let index = if target["name"].is_null() { None } else { Target::from_params(target).ok()?.index };
     let tree = WindowHost::of(ctx).access_tree(egui::ViewportId::ROOT)?;
-    let is_in_generate = if finds { crate::artcraft_generate::hidden_in(app, &tree) } else { None };
-    if !in_library && is_in_generate.is_none() {
-        return None;
-    }
-    let lies_in = |key: NodeKey| tree.bounds_of(key).is_some_and(|rect| lies_in_panel(app, ctx, rect.center()));
-    let is_part = |key: NodeKey| {
-        // A picture that is scrolled out of view lies outside the panel, in a list that lies in it.
-        let body = app.artcraft_account.library.body.map(|(_, body)| body.expand(1.0));
-        let holds = |above: NodeKey| lies_in(above) && tree.bounds_of(above).zip(body).is_some_and(|(rect, body)| body.contains_rect(rect));
-        lies_in(key) || std::iter::successors(tree.parent_of_key(key), |above| tree.parent_of_key(*above)).take(DEEPEST).any(holds)
-    };
-    // The open Show menu lies over other parts of the window. The control that opened it names it in the tree.
-    let opened = tree.update().nodes.iter().map(|(id, node)| (NodeKey::from_raw(id.0), node));
-    let opened = opened.filter(|(key, _)| tree.expanded_of(*key) == Some(true) && is_part(*key));
-    let mut pending: Vec<NodeKey> = opened.flat_map(|(_, node)| node.controls()).map(|id| NodeKey::from_raw(id.0)).collect();
-    let mut menu = HashSet::new();
-    while let Some(key) = pending.pop() {
-        if menu.insert(key) {
-            pending.extend(tree.children_of(key));
-        }
-    }
-    // Another panel can lie over this one, whose words then stay in the tree.
-    let is_below =
-        |key: NodeKey| app.artcraft_account.library.body.zip(tree.bounds_of(key)).is_some_and(|((_, body), rect)| body.contains(rect.center()));
-    // A tooltip of the panel can reach past its edge. It shows for the control under the pointer or the one with the focus.
-    let has_tooltip = ctx.input(|input| input.pointer.hover_pos()).is_some_and(|at| lies_in_panel(app, ctx, at))
-        || ctx.memory(|memory| memory.focused()).is_some_and(|id| is_part(NodeKey::from_raw(id.accesskit_id().0)));
-    let in_tooltip = |key: NodeKey| {
-        let is_tooltip = |key: NodeKey| tree.role_of(key) == Some(Role::Node(NodeRole::Tooltip));
-        std::iter::successors(Some(key), |above| tree.parent_of_key(*above)).take(DEEPEST).any(is_tooltip)
-    };
-    let shows_library = |key: NodeKey| is_below(key) || (has_tooltip && in_tooltip(key));
-    // A control elsewhere can have the name of a picture or of the account by chance.
-    let names_own = |name: &str| names_account(app, name) || is_listed(app, name);
-    let is_of_library =
-        |key: NodeKey| is_part(key) || menu.contains(&key) || name(&tree, key).is_some_and(|name| names_own(name) && shows_library(key));
-    let is_hidden = |key: NodeKey| (in_library && is_of_library(key)) || is_in_generate.as_ref().is_some_and(|is_in| is_in(key));
+    let is_hidden = hidden_in(app, ctx, &tree, finds)?;
     let text = |field: &str| target[field].as_str();
     let is_named = |key: NodeKey, wanted: &str| name(&tree, key).is_some_and(|name| plain(name) == plain(wanted));
     let has_role =

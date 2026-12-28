@@ -1043,6 +1043,18 @@ fn automation_does_not_find_the_pictures_in_the_panel() {
 }
 
 #[test]
+fn automation_lists_the_window_without_the_controls_of_the_panel() {
+    let mut rig = Rig::library(1);
+    rig.settle();
+    assert!(rig.says("Lake 1"));
+    let mut lists = |params: Value| rig.agent_asks_now("ui.widgets", params)["result"]["count"].as_u64();
+    for own in ["Lake 1", "Refresh"] {
+        assert_eq!(lists(json!({"query": own})), Some(0), "{own}");
+    }
+    assert!(lists(json!({})) > Some(0), "the rest of the window is listed");
+}
+
+#[test]
 fn automation_finds_an_option_outside_the_panel_with_the_name_of_a_folder_while_the_show_menu_is_open() {
     let mut rig = Rig::with_lakes(1);
     let drawn = rig.app.run("shape.rectangle", json!({"x": 0, "y": 0, "width": 50, "height": 50})).unwrap();

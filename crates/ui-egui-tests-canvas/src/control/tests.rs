@@ -948,3 +948,96 @@ fn a_frame_with_a_key_records_one_input_span() {
     let reasons = perf["discardReasons"].as_array().unwrap_or_else(|| panic!("discardReasons is a list: {perf}"));
     assert!(reasons.len() == 1 && reasons[0].as_str().is_some_and(|r| r.ends_with(" app commands ran")), "{perf}");
 }
+
+/// An app with a document in a window that keeps no access tree yet, after a frame, and what draws the next.
+fn without_access_tree() -> (VectorcraftApp, egui::Context, impl Fn(&mut VectorcraftApp, &egui::Context)) {
+    let ctx = crate::testing::ui_context();
+    let mut app = crate::testing::windowed_in(VectorcraftApp::new(Session::new(), Services::default()), &ctx);
+    app.run("file.new", json!({"width": 200, "height": 200})).unwrap();
+    let frame = |app: &mut VectorcraftApp, ctx: &egui::Context| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
+        let time = ctx.input(|i| i.time) + 0.05;
+        crate::testing::app_frame(app, ctx, egui::RawInput { time: Some(time), focused: true, screen_rect: Some(screen), ..Default::default() });
+    };
+    frame(&mut app, &ctx);
+    (app, ctx, frame)
+}
+
+/// `method` with `params`, answered in the window of `ctx`.
+fn request_in(app: &mut VectorcraftApp, ctx: &egui::Context, method: &str, params: Value) -> Value {
+    let (request, _answer) = ControlRequest::new(method, params);
+    match handle(app, ctx, &request) {
+        Reply::Done(reply) => reply,
+        _ => panic!("`{method}` is answered later"),
+    }
+}
+
+/// The widgets that `ui.widgets` lists for `params`.
+fn widgets_in(app: &mut VectorcraftApp, ctx: &egui::Context, params: Value) -> Vec<Value> {
+    let reply = request_in(app, ctx, "ui.widgets", params);
+    reply["result"]["widgets"].as_array().unwrap_or_else(|| panic!("{reply}")).clone()
+}
+
+/// The first `ui.widgets` in a window without an access tree is answered at once, and turns the tree on for the next.
+#[test]
+fn ui_widgets_lists_the_window_from_the_frame_after_the_first_request() {
+    let (mut app, ctx, frame) = without_access_tree();
+    let first = request_in(&mut app, &ctx, "ui.widgets", json!({}));
+    assert_eq!((&first["ok"], &first["result"]["pending"]), (&json!(true), &json!(true)), "{first}");
+    frame(&mut app, &ctx);
+    let all = request_in(&mut app, &ctx, "ui.widgets", json!({"limit": 100_000}))["result"].take();
+    assert_eq!(all["pending"], Value::Null);
+    assert_eq!((all["count"].as_u64(), &all["truncated"]), (all["widgets"].as_array().map(|w| w.len() as u64), &json!(false)));
+    // A press in the middle of a widget's rect reaches it: its corners are in window points.
+    assert_ne!(app.session.tool_id(), "directSelection");
+    let tools = widgets_in(&mut app, &ctx, json!({"query": "Direct Selection"}));
+    let tool = tools.iter().find(|widget| widget["clickable"] == true).unwrap_or_else(|| panic!("no button for the tool: {tools:?} in {all}"));
+    let at: Vec<f64> = tool["rect"].as_array().unwrap().iter().filter_map(Value::as_f64).collect();
+    let (click, _answer) = ControlRequest::new("ui.click", json!({"x": (at[0] + at[2]) / 2.0, "y": (at[1] + at[3]) / 2.0}));
+    handle(&mut app, &ctx, &click);
+    for _ in 0..4 {
+        frame(&mut app, &ctx);
+    }
+    assert_eq!(app.session.tool_id(), "directSelection");
+}
+
+/// `limit` cuts the list and not the count, and a param that the listing does not have is refused.
+#[test]
+fn ui_widgets_counts_the_widgets_past_its_limit_and_refuses_other_params() {
+    let (mut app, ctx, frame) = without_access_tree();
+    request_in(&mut app, &ctx, "ui.widgets", Value::Null);
+    frame(&mut app, &ctx);
+    let few = request_in(&mut app, &ctx, "ui.widgets", json!({"limit": 2}))["result"].take();
+    assert_eq!((few["widgets"].as_array().map(Vec::len), &few["truncated"]), (Some(2), &json!(true)));
+    assert!(few["count"].as_u64() > Some(2), "{few}");
+    for refused in [json!({"limit": "2"}), json!({"limit": -1}), json!({"label": "File"}), json!([])] {
+        assert_eq!(request_in(&mut app, &ctx, "ui.widgets", refused.clone())["ok"], false, "{refused}");
+    }
+}
+
+/// Under a read root the Home screen's recent files outside it are not listed, and those inside it are.
+#[test]
+fn ui_widgets_leaves_out_the_recent_files_outside_the_read_root() {
+    let (mut app, ctx, frame) = without_access_tree();
+    let folder = crate::tests_folder::Folder::new("widgets-recent");
+    for sub in ["in", "outside"] {
+        std::fs::create_dir_all(folder.as_path().join(sub)).unwrap();
+    }
+    let files = ["in/shown-poster.vectorcraft", "outside/secret-poster.vectorcraft"].map(|name| folder.as_path().join(name));
+    for file in &files {
+        std::fs::write(file, "").unwrap();
+    }
+    app.ui.recent_files = files.iter().map(|file| file.to_string_lossy().into_owned()).collect();
+    app.run("app.home", json!({})).unwrap();
+    request_in(&mut app, &ctx, "ui.widgets", json!({}));
+    for _ in 0..2 {
+        frame(&mut app, &ctx);
+    }
+    let all = json!({"limit": 100_000});
+    let names = |widgets: Vec<Value>, name: &str| widgets.iter().any(|widget| widget.to_string().contains(name));
+    let everything = widgets_in(&mut app, &ctx, all.clone());
+    assert!(names(everything.clone(), "shown-poster") && names(everything, "secret-poster"), "Home lists both");
+    let roots = vectorcraft_engine::file_access::AutomationRoots::new(&[folder.as_path().join("in").as_path()], &[]).unwrap();
+    let confined = vectorcraft_engine::file_access::confine(roots.as_ref(), || widgets_in(&mut app, &ctx, all));
+    assert!(names(confined.clone(), "shown-poster") && !names(confined, "secret-poster"));
+}

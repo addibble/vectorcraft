@@ -16,6 +16,7 @@
 //!   `ui.capsLock`: real input queued on the window host ([`synthetic::input_method`]), answered
 //!   once it was processed; `ui.drag {x, y, toX, toY, steps?}` is a held click, moves and a release
 //! - `ui.find`: the controls of the window's access tree that match a name or role
+//! - `ui.widgets {query?, role?, focused?, limit?}`: every widget of the main window's access tree ([`widgets::list`])
 //! - `ui.set {brightness?, panel?, dockTab?, rulers?, outline?, …}`
 //! - `ui.dialog.set` / `ui.dialog.confirm` / `ui.dialog.cancel`: answered by
 //!   `craft::automation::dialogs::dialog_reply` for the dialog asked for (`dialog`, default `"top"`), and by
@@ -1645,6 +1646,7 @@ fn dispatch_known(app: &mut VectorcraftApp, ctx: &egui::Context, method: &str, p
             synthetic_input(app, ctx, method, &input_params(method, p))
         }
         "ui.find" => find_control(ctx, method, p),
+        "ui.widgets" => wrap(widgets::list(app, ctx, p)),
         "ui.set" => set_ui(app, p),
         "ui.dialog.set" | "ui.dialog.confirm" | "ui.dialog.cancel" => {
             // Create Object Mosaic and Width Point convert against the selection as it is now, and Transform Each limits its
@@ -2032,6 +2034,8 @@ fn with_data(mut result: Value, png: Option<&[u8]>) -> Value {
     }
     result
 }
+
+mod widgets;
 
 #[cfg(test)]
 mod tests;
