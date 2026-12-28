@@ -3,6 +3,7 @@
 
 use serde_json::json;
 use vectorcraft_doc::{Node, NodeKind};
+use vectorcraft_render::effects;
 
 use crate::*;
 
@@ -195,4 +196,209 @@ fn adjustments_survive_the_native_file() {
     let e = found.expect("the effect is kept");
     assert_eq!(e.id, "adjust.curves");
     assert_eq!(e.params["points"], "0,0 64,32 255,255");
+}
+
+/// `d` drawn at 400 × 400.
+fn drawn(d: &vectorcraft_doc::Document) -> Vec<u8> {
+    vectorcraft_render::Renderer::new().render(d, 400, 400, craft_geom::Affine::IDENTITY, &Default::default()).pixels
+}
+
+/// How many channels of two drawings differ visibly.
+fn differ(a: &[u8], b: &[u8]) -> usize {
+    a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 8).count()
+}
+
+/// The effects that shade or replace what `d`'s layers draw, still live in them.
+fn live_effects(d: &vectorcraft_doc::Document) -> Vec<String> {
+    let mut live = vec![];
+    for layer in &d.layers {
+        layer.walk(&mut |n| {
+            let items = n.appearance.items.iter().flat_map(|i| i.effects());
+            let all = n.appearance.effects.iter().chain(items).filter(|e| e.visible);
+            let shades = |id: &str| effects::is_three_d(id) || effects::is_adjustment(id) || id == effects::VECTOR_BEVEL;
+            live.extend(all.filter(|e| shades(&e.id)).map(|e| e.id.clone()));
+        });
+    }
+    live
+}
+
+/// A 400 pt document with `what` (a path, type, a group of two paths or a symbol instance), selected.
+fn subject(what: &str) -> Session {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    s.execute("paint.setFill", &json!({"color": "#3366cc"})).unwrap();
+    s.execute("paint.setStroke", &json!({"none": true})).unwrap();
+    if what == "type" {
+        let id = s.execute("text.create", &json!({"x": 100, "y": 220, "text": "Kw", "size": 90, "color": "#3366cc"})).unwrap()["id"].clone();
+        s.execute("select.set", &json!({"ids": [id]})).unwrap();
+        return s;
+    }
+    let id = s.execute("path.create", &json!({"d": "M100 100L240 100L240 240L100 240Z"})).unwrap()["id"].clone();
+    s.execute("select.set", &json!({"ids": [id]})).unwrap();
+    if what == "group" {
+        let b = s.execute("path.create", &json!({"d": "M250 120L300 120L300 180L250 180Z"})).unwrap()["id"].clone();
+        s.execute("select.set", &json!({"ids": [id, b]})).unwrap();
+        s.execute("object.group", &json!({})).unwrap();
+    } else if what == "symbol" {
+        s.execute("symbol.new", &json!({"name": "Mark"})).unwrap();
+    }
+    s
+}
+
+fn apply(s: &mut Session, effect: &str, params: serde_json::Value) {
+    s.execute("effect.apply", &json!({"effect": effect, "item": null, "params": params})).unwrap_or_else(|e| panic!("{effect}: {e}"));
+}
+
+/// The export of `s` and what Expand Appearance leaves draw as the canvas does, with no effect left
+/// that would shade or recolor the art again. `plain` is drawn without the adjustment.
+fn exports_and_expands_as_drawn(s: &mut Session, plain: &[u8], what: &str) {
+    let doc = s.doc().unwrap().doc.clone();
+    let canvas = drawn(&doc);
+    let shown = differ(&canvas, plain);
+    assert!(shown > 0, "{what}: the canvas shows the adjustment");
+    // Edges between faces, and the bands that Expand cuts Revolve into, can differ a little.
+    let few = shown / 10;
+    let baked = effects::bake_document(&doc).unwrap();
+    assert_eq!(live_effects(&baked), Vec::<String>::new(), "{what}: exported");
+    let n = differ(&canvas, &drawn(&baked));
+    assert!(n < few, "{what}: exported, {n} channels differ");
+    s.execute("effect.expandAppearance", &json!({})).unwrap();
+    let doc = &s.doc().unwrap().doc;
+    assert_eq!(live_effects(doc), Vec::<String>::new(), "{what}: expanded");
+    let n = differ(&canvas, &drawn(doc));
+    assert!(n < few, "{what}: expanded, {n} channels differ");
+}
+
+/// Brightness and contrast that give another result before shading than after it.
+fn brighter() -> serde_json::Value {
+    json!({"brightness": 60, "contrast": 60})
+}
+
+/// A color adjustment recolors the shaded faces of a 3D effect, before it or after it in the list, in
+/// exports and in Expand Appearance as on the canvas.
+#[test]
+fn an_adjustment_recolors_the_shaded_faces_of_a_3d_effect_everywhere() {
+    for what in ["path", "type", "group", "symbol"] {
+        for first in [false, true] {
+            let mut s = subject(what);
+            let extrude = |s: &mut Session| apply(s, "threeD.extrude", json!({"depth": 30.0}));
+            if first {
+                apply(&mut s, "adjust.brightnessContrast", brighter());
+                extrude(&mut s);
+            } else {
+                extrude(&mut s);
+                apply(&mut s, "adjust.brightnessContrast", brighter());
+            }
+            let mut plain = subject(what);
+            extrude(&mut plain);
+            let plain = drawn(&plain.doc().unwrap().doc);
+            exports_and_expands_as_drawn(&mut s, &plain, &format!("{what}, adjusted first: {first}"));
+        }
+    }
+}
+
+/// The same with Revolve, and with copies that a Transform effect makes of the solids.
+#[test]
+fn an_adjustment_recolors_revolved_and_copied_solids_everywhere() {
+    for copies in [false, true] {
+        let build = |adjusted: bool| {
+            let mut s = subject("path");
+            apply(&mut s, if copies { "threeD.extrude" } else { "threeD.revolve" }, json!({}));
+            if copies {
+                apply(&mut s, "distort.transform", json!({"moveH": 60.0, "copies": 1}));
+            }
+            if adjusted {
+                apply(&mut s, "adjust.brightnessContrast", brighter());
+            }
+            s
+        };
+        let plain = drawn(&build(false).doc().unwrap().doc);
+        exports_and_expands_as_drawn(&mut build(true), &plain, &format!("copies: {copies}"));
+    }
+}
+
+/// A color adjustment recolors the facets of Vector Bevel, before it or after it in the list.
+#[test]
+fn an_adjustment_recolors_the_facets_of_a_vector_bevel_everywhere() {
+    for first in [false, true] {
+        let mut s = subject("path");
+        if first {
+            apply(&mut s, "adjust.brightnessContrast", brighter());
+        }
+        apply(&mut s, effects::VECTOR_BEVEL, json!({}));
+        let plain = {
+            let mut s = subject("path");
+            apply(&mut s, effects::VECTOR_BEVEL, json!({}));
+            drawn(&s.doc().unwrap().doc)
+        };
+        if !first {
+            apply(&mut s, "adjust.brightnessContrast", brighter());
+        }
+        exports_and_expands_as_drawn(&mut s, &plain, &format!("adjusted first: {first}"));
+    }
+}
+
+/// Vector Halftone too fine to make dots of the object leaves its color adjustment on, with and
+/// without a 3D effect, on the canvas and in exports.
+#[test]
+fn an_adjustment_shows_beside_a_halftone_too_fine_to_draw() {
+    for solid in [false, true] {
+        let build = |adjusted: bool| {
+            let mut s = subject("path");
+            if solid {
+                apply(&mut s, "threeD.extrude", json!({"depth": 30.0}));
+            }
+            apply(&mut s, effects::addons::halftone::HALFTONE, json!({"frequency": 300.0}));
+            if adjusted {
+                apply(&mut s, "adjust.brightnessContrast", brighter());
+            }
+            s.doc().unwrap().doc.clone()
+        };
+        let (plain, adjusted) = (drawn(&build(false)), build(true));
+        let canvas = drawn(&adjusted);
+        let shown = differ(&canvas, &plain);
+        assert!(shown > 0, "3D: {solid}: the canvas shows the adjustment");
+        let n = differ(&canvas, &drawn(&effects::bake_document(&adjusted).unwrap()));
+        assert!(n < shown / 10, "3D: {solid}: exported, {n} channels differ");
+    }
+}
+
+/// A color adjustment on one of the object's fills, or on a member of its group, recolors the paint that
+/// the faces of a 3D effect or Vector Bevel are shaded from, on the canvas and everywhere else.
+#[test]
+fn an_adjustment_inside_the_object_recolors_its_shaded_faces_everywhere() {
+    for what in ["path", "type", "group"] {
+        for effect in [effects::VECTOR_BEVEL, "threeD.extrude", "threeD.revolve"] {
+            let build = |adjusted: bool| {
+                let mut s = subject(what);
+                if adjusted {
+                    let id = s.doc().unwrap().selection.objects[0];
+                    let adjust = vectorcraft_doc::Effect { id: "adjust.hueSaturation".into(), params: json!({"hue": 120}), visible: true };
+                    s.edit("Adjust", |d, _| {
+                        let n = d.node_mut(id).unwrap();
+                        if what == "group" {
+                            for c in n.children_mut().unwrap() {
+                                std::sync::Arc::make_mut(c).appearance.effects.push(adjust.clone());
+                            }
+                        } else {
+                            // Type is painted by its characters until it has a fill of its own.
+                            if n.appearance.items.is_empty() {
+                                let blue = vectorcraft_doc::color::Color::rgb8(0x33, 0x66, 0xcc);
+                                let own = vectorcraft_doc::color::Paint::solid(blue);
+                                n.appearance.items = vectorcraft_doc::Appearance::basic(own, vectorcraft_doc::color::Paint::None, 0.0).items;
+                            }
+                            let fill = n.appearance.items.iter_mut().find(|i| matches!(i, vectorcraft_doc::AppearanceItem::Fill(_)));
+                            fill.unwrap().effects_mut().push(adjust);
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+                apply(&mut s, effect, json!({}));
+                s
+            };
+            let plain = drawn(&build(false).doc().unwrap().doc);
+            exports_and_expands_as_drawn(&mut build(true), &plain, &format!("{what}, {effect}"));
+        }
+    }
 }

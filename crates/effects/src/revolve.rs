@@ -1370,6 +1370,7 @@ pub(crate) fn art_reporting(doc: Option<&Document>, n: &Node, expand: bool, buil
         return None;
     }
     let object = n;
+    let n = &*crate::adjust::adjusted_inside(doc, n);
     let n = &*match resolve_for(doc, n, "Revolve", None) {
         Ok(n) => n,
         Err(error) => {
@@ -1380,6 +1381,8 @@ pub(crate) fn art_reporting(doc: Option<&Document>, n: &Node, expand: bool, buil
             return None;
         }
     };
+    // The art a symbol or a live object resolved to can hold adjustments too.
+    let n = &*crate::adjust::adjusted_inside(doc, n);
     if is_container(n) {
         return group_art(doc, n, expand, build, warning).map(|art| without_instance_pathfinder(object, art));
     }

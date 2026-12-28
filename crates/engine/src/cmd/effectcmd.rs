@@ -2150,6 +2150,16 @@ impl RasterBudget {
         self.try_complete(|raster| raster.with_render_allowance(evaluate)).and_then(std::result::Result::ok)
     }
 
+    /// [`Self::try_complete`] for `evaluate`, which recolors images when `recolors` ([`Self::recolor`]).
+    fn try_recolor<T>(&mut self, recolors: bool, evaluate: impl FnOnce() -> T) -> Option<T> {
+        self.try_complete(|raster| raster.recolor(recolors, evaluate)).and_then(std::result::Result::ok)
+    }
+
+    /// Run `evaluate`, within the remaining render budget when it recolors images (`recolors`).
+    fn recolor<T>(&mut self, recolors: bool, evaluate: impl FnOnce() -> T) -> std::result::Result<T, OverBudget> {
+        if recolors { self.with_render_allowance(evaluate) } else { Ok(evaluate()) }
+    }
+
     /// Charge nested image work and count one object when a render refuses an image.
     fn with_render_allowance<T>(&mut self, evaluate: impl FnOnce() -> T) -> std::result::Result<T, OverBudget> {
         use effects::render_allowance::{Allowance, with_allowance};
@@ -2752,15 +2762,15 @@ fn copies_carrying_raster(
     let art = effects::drawing_three_d_members(false, || {
         let d = within.as_mut().unwrap_or(d);
         if !copies {
-            effects::expand_carrying_solids(d, n)
+            raster.recolor(effects::has_adjustment(n), || effects::expand_carrying_solids(d, n))
         } else if container {
-            effects::evaluate_container(Some(&*d), n)
+            Ok(effects::evaluate_container(Some(&*d), n))
         } else {
             // The brushed strokes of a placed file name it, so that `needs_placed_resources` finds them.
             let _brushes = vectorcraft_doc::placed_document::BrushOwners::name();
-            effects::expand_outlined(Some(&*d), n, None)
+            Ok(effects::expand_outlined(Some(&*d), n, None))
         }
-    });
+    })?;
     let Some(mut m) = art else { return Ok(CopiedArt::Unchanged) };
     if live {
         if needs_placed_resources(d, &m) {
@@ -3233,6 +3243,12 @@ pub(super) fn draws_solids(d: &Document, n: &Node) -> bool {
         || (effects::has_solid(n) && (effects::solid_art_in(Some(d), n).is_some() || effects::solid_art_drawn_in(Some(d), n).is_some()))
 }
 
+/// Does the canvas draw shaded faces for `n`, those of Vector Bevel or of the solids of its 3D effects?
+fn draws_faces(d: &Document, n: &Node) -> bool {
+    let three_d = effects::has_solid(n) || effects::has_revolve(n);
+    effects::vector_bevel_art(d, n).is_some() || (three_d && draws_solids(solids_document(d, n).as_ref().unwrap_or(d), n))
+}
+
 /// Does `n`, or an object in it, in their opacity masks or in the art of the symbols they show, have a
 /// 3D effect? The geometry effects of a group or layer reshape the 3D art of its members
 /// ([`effects::drawing_three_d_members`]).
@@ -3341,12 +3357,9 @@ fn expanded_art(
     let id = n.id;
     // What `out` held before `n`: an object left as it is lists nothing.
     let listed_before = out.len();
-    // Colour adjustments: the colours inside become the adjusted ones (an embedded image a
-    // recoloured copy), then the rest of the appearance expands.
     let mut changed = false;
     // Is `n` in `out` yet?
     let mut listed_n = false;
-    let symbol_art = adjusted_symbol_art(d, &n);
     // If expansion leaves `n` as it is, discard the images made for it and its pieces.
     let images_before = (effects::has_adjustment(&n)
         || !rasterfx::raster_fx(&n).is_empty()
@@ -3375,7 +3388,12 @@ fn expanded_art(
         (raster.images, raster.pixels, raster.blends_lost) = budget_before;
         raster.leave_parent(left_before);
     };
-    if effects::has_adjustment(&n) {
+    // Colour adjustments: the colours inside become the adjusted ones (an embedded image a
+    // recoloured copy), then the rest of the appearance expands. They recolor the shaded faces of
+    // Vector Bevel and 3D effects once these are made instead ([`effects::recolored_art`]).
+    let recolors_faces = effects::has_adjustment(&n) && draws_faces(d, &n);
+    if effects::has_adjustment(&n) && !recolors_faces {
+        let symbol_art = adjusted_symbol_art(d, &n);
         let Some(adjusted) = raster.try_render(|| effects::adjust_in_document(d, &n, symbol_art)) else {
             leave(d, out, raster);
             return None;
@@ -3399,7 +3417,7 @@ fn expanded_art(
     }
     // Vector Bevel: the object becomes its shaded bevel facet group with fresh ids of its own.
     // Wrapped in `try_complete` so unavailable preceding plug-in effects leave the object untouched.
-    let Some(bevel) = raster.try_complete(|_| effects::vector_bevel_art(d, &n)) else {
+    let Some(bevel) = raster.try_recolor(recolors_faces, || effects::vector_bevel_art(d, &n).map(|m| effects::recolored_art(d, &n, m))) else {
         leave(d, out, raster);
         return None;
     };
@@ -3509,7 +3527,7 @@ fn expanded_art(
                 if solids {
                     // A 3D effect on a group or layer, type, a symbol instance or a live object: the
                     // shaded faces of its solids.
-                    Ok::<_, OverBudget>(effects::expand_leaf(within.as_mut().unwrap_or(d), &v, &mut stroke_art))
+                    raster.recolor(recolors_faces, || effects::expand_leaf(within.as_mut().unwrap_or(d), &v, &mut stroke_art))
                 } else if (container || matches!(n.kind, NodeKind::Text(_))) && (effects::has_solid(&v) || effects::has_revolve(&v)) {
                     // One that draws no solids leaves a group's members to expand on their own.
                     Ok(None)
@@ -3529,11 +3547,10 @@ fn expanded_art(
                         })
                         .transpose()
                 } else if matches!(n.kind, NodeKind::Path { .. } | NodeKind::Compound { .. })
-                    && !effects::has_transform_art(&v)
-                    && !effects::has_transform_copies(&v)
+                    && (recolors_faces || (!effects::has_transform_art(&v) && !effects::has_transform_copies(&v)))
                 {
                     let blends = splits && !rasterfx::raster_fx(&n).iter().all(effects::RasterFx::is_below) && rasterfx::splits_for_blends(&n);
-                    Ok(rasterfx::expand_split_path(d, &v, &mut stroke_art, blends))
+                    raster.recolor(recolors_faces, || rasterfx::expand_split_path(d, &v, &mut stroke_art, blends))
                 } else {
                     // Type, images, symbol instances, live objects (and paths whose Transform effect copies
                     // them, each copy an object of its own, or changes their fills and strokes): through

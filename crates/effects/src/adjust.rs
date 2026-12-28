@@ -528,6 +528,66 @@ fn adjust_rows(n: &Node, m: &mut Option<Node>, swatches: &SwatchKinds) {
     }
 }
 
+/// `n` with the colour adjustments inside it applied: those of its members and of its fills and strokes,
+/// for the shaded faces that a 3D effect or Vector Bevel of `n` makes from their paints. Its own stay,
+/// for the faces themselves. `None` when there are none.
+///
+/// A fill or stroke with a 3D effect of its own keeps its adjustments, after that effect: they recolour
+/// its faces. So do a symbol instance and a member that holds an image or makes faces, which are
+/// recoloured as they are drawn.
+pub(crate) fn adjusted_inside<'a>(doc: Option<&Document>, n: &'a Node) -> std::borrow::Cow<'a, Node> {
+    fn makes_faces(n: &Node) -> bool {
+        crate::has_solid(n) || crate::has_revolve(n) || crate::has_vector_bevel(n)
+    }
+    fn member(n: &Node, swatches: &SwatchKinds) -> Option<Node> {
+        let mut apart = false;
+        n.walk(&mut |c| apart |= matches!(c.kind, NodeKind::Image(_) | NodeKind::SymbolInstance { .. }) || makes_faces(c));
+        if apart { inside(n, swatches) } else { adjust(n, None, swatches, &mut |_, _| None, &|_| false) }
+    }
+    fn inside(n: &Node, swatches: &SwatchKinds) -> Option<Node> {
+        let mut m: Option<Node> = None;
+        for (i, c) in n.children().into_iter().flatten().enumerate() {
+            if let Some(new) = member(c, swatches)
+                && let Some(slot) = m.get_or_insert_with(|| n.clone()).children_mut().and_then(|ch| ch.get_mut(i))
+            {
+                *slot = Arc::new(new);
+            }
+        }
+        let solid = |i: &AppearanceItem| i.effects().iter().any(|e| e.visible && crate::is_three_d(&e.id));
+        let before_solid = |i: &AppearanceItem| {
+            let three_d = i.effects().iter().rposition(|e| e.visible && crate::is_three_d(&e.id));
+            three_d.is_some_and(|at| i.effects().iter().take(at).any(visible_adjustment))
+        };
+        if n.appearance.items.iter().any(before_solid) {
+            for item in m.get_or_insert_with(|| n.clone()).appearance.items.iter_mut().filter(|i| before_solid(i)) {
+                // A stable sort: the adjustments last, each part in its order.
+                item.effects_mut().sort_by_key(|e| is_adjustment(&e.id));
+            }
+        }
+        if n.appearance.items.iter().any(|i| !solid(i) && i.effects().iter().any(visible_adjustment)) {
+            let mut rows = m.unwrap_or_else(|| n.clone());
+            let own: Vec<_> = rows.appearance.items.iter().map(|i| solid(i).then(|| i.clone())).collect();
+            let mut adjusted = None;
+            adjust_rows(&rows, &mut adjusted, swatches);
+            rows = adjusted.unwrap_or(rows);
+            for (item, own) in rows.appearance.items.iter_mut().zip(own) {
+                if let Some(own) = own {
+                    *item = own;
+                }
+            }
+            m = Some(rows);
+        }
+        m
+    }
+    let mut any = false;
+    n.walk(&mut |c| any |= has_adjustment(c));
+    if !any {
+        return std::borrow::Cow::Borrowed(n);
+    }
+    let swatches = |name: &str| doc.and_then(|d| crate::addons::duotone::swatch_kind(d, name));
+    inside(n, &swatches).map_or(std::borrow::Cow::Borrowed(n), std::borrow::Cow::Owned)
+}
+
 /// Whether `n` is an image that [`recolor_node`] recolours (embedded or linked, not colorized,
 /// without pixels of its own) with a color mask made from its pixels.
 fn recoloured_with_mask(n: &Node) -> bool {

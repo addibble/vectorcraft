@@ -1903,9 +1903,15 @@ impl Renderer {
         let mut steps = false;
         let marked = effects::crop_marks_art(Some(doc), a);
         let marks_around = marked.is_some();
+        // Whether the art is Vector Halftone's dots.
+        let mut dots = false;
         let art = match marked
             .or_else(|| effects::vector_bevel_art(doc, a))
-            .or_else(|| crate::addons::halftone::drafted_art(doc, a, self.three_d_draft))
+            .or_else(|| {
+                let art = crate::addons::halftone::drafted_art(doc, a, self.three_d_draft);
+                dots = art.is_some();
+                art
+            })
             .or_else(|| {
                 let art = if self.three_d_draft {
                     effects::revolve_art_draft_in(Some(doc), a).or_else(|| effects::solid_art_draft_in(Some(doc), a))
@@ -1947,7 +1953,8 @@ impl Renderer {
             art
         } else {
             // Vector Halftone samples the object with its colour adjustments: its dots keep their inks.
-            let outer = if effects::addons::halftone::has_halftone(a) { None } else { effects::color_map(&a.appearance.effects) };
+            // An object that it makes no dots of is recoloured as without it.
+            let outer = if dots { None } else { effects::color_map(&a.appearance.effects) };
             self.adjusted_art(doc, art, outer.as_ref())
         };
         // A path's geometry effects still apply when it is drawn, its Transform effects about the

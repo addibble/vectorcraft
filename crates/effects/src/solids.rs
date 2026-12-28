@@ -3129,7 +3129,10 @@ pub(crate) fn solid_art_reporting(doc: Option<&Document>, n: &Node, build: Build
         return None;
     }
     let object = n;
+    let n = &*crate::adjust::adjusted_inside(doc, n);
     let n = &*resolve(doc, n, "").ok()?;
+    // The art a symbol or a live object resolved to can hold adjustments too.
+    let n = &*crate::adjust::adjusted_inside(doc, n);
     if is_container(n) {
         return group_solid_art(doc, n, build, warning).map(|art| without_instance_pathfinder(object, art));
     }

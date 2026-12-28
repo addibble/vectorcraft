@@ -197,6 +197,7 @@ pub fn profile_points(profile: &str, steps: usize) -> Vec<(f64, f64)> {
 /// Pathfinder effects, except with a 3D effect.
 pub fn vector_bevel_art(d: &Document, n: &Node) -> Option<Node> {
     let at = n.appearance.effects.iter().rposition(|e| e.visible && e.id == VECTOR_BEVEL)?;
+    let n = &*crate::adjust::adjusted_inside(Some(d), n);
     let fx = &n.appearance.effects[at];
     let opts = VectorBevel::from_params(&fx.params);
     let before_refs: Vec<&Effect> = n.appearance.effects[..at].iter().filter(|e| e.visible && crate::is_geometry(&e.id)).collect();

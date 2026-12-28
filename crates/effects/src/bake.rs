@@ -2840,25 +2840,32 @@ fn bake_object(d: &mut Document, n: &Node) -> Option<Node> {
             Err(RepeaterRefused) => blend_steps_refused = true,
         }
     }
+    // Crop marks: the object and its marks. The effects around it leave its 3D effect as it is
+    // ([`crate::has_paths_only_effects_around`]), so `faces` is not for it, nor for a Vector Halftone.
+    if let Some(m) = made::made(n, || crop_marks_art(Some(d), n)) {
+        return Some(bake_crop_marks(d, n, m, place.0));
+    }
+    // Vector Bevel: the object as shaded facets.
+    if let Some(m) = made::made(n, || crate::vector_bevel_art(d, n)) {
+        let m = recolored_art(d, n, m);
+        return Some(bake_pieces(d, m));
+    }
+    // Vector Halftone: the object as dots, sampled from it with its color adjustments.
+    if let Some(m) = made::made(n, || crate::addons::halftone::halftone_art(d, n)) {
+        return Some(bake_pieces(d, m));
+    }
+    let build = if faces { crate::solids::Build::Vector } else { crate::solids::Build::Draw };
+    if let Some(m) = made::made(n, || crate::rendered::three_d_art(Some(d), n, build)) {
+        return Some(bake_solids(d, n, m));
+    }
+    // Color adjustments recolor the art of the effects above. Without any, the object is recolored
+    // (inside it too) and then baked as it is.
     if has_adjustment(n) {
         match bake_adjustment(d, n, place.0, (faces, own_three_d), blend_steps_refused) {
             Ok(Some(baked)) => return Some(baked),
             Err(InstanceArtRefused) => return None,
             Ok(None) => {}
         }
-    }
-    // Crop marks: the object and its marks. The effects around it leave its 3D effect as it is
-    // ([`crate::has_paths_only_effects_around`]), so `faces` is not for it, nor for a Vector Halftone.
-    if let Some(m) = made::made(n, || crop_marks_art(Some(d), n)) {
-        return Some(bake_crop_marks(d, n, m, place.0));
-    }
-    // Vector Bevel or Vector Halftone: the object as generated vector art.
-    if let Some(m) = made::made(n, || crate::vector_bevel_art(d, n).or_else(|| crate::addons::halftone::halftone_art(d, n))) {
-        return Some(bake_pieces(d, m));
-    }
-    let build = if faces { crate::solids::Build::Vector } else { crate::solids::Build::Draw };
-    if let Some(m) = made::made(n, || crate::rendered::three_d_art(Some(d), n, build)) {
-        return Some(bake_solids(d, n, m));
     }
     // Type, images, symbol instances and live objects: reshaped through their outlines, and so are
     // type whose own fills or strokes have geometry effects and images whose own fills or strokes
@@ -4205,9 +4212,22 @@ fn bake_leaf(d: &mut Document, n: &Node) -> Option<Node> {
     Some(m)
 }
 
-/// `art`, the solids that the 3D effects of `n` draw, baked.
+/// `art`, the shaded faces that Vector Bevel or the 3D effects of `n` make of it, recolored by the
+/// color adjustments of `n`, wherever these are among its effects, as the canvas recolors the faces.
+/// The recolored copies of embedded images join `d`.
+pub fn recolored_art(d: &mut Document, n: &Node, mut art: Node) -> Node {
+    if !has_adjustment(n) {
+        return art;
+    }
+    art.appearance.effects.retain(|e| !crate::is_adjustment(&e.id));
+    art.appearance.effects.extend(n.appearance.effects.iter().filter(|e| crate::is_adjustment(&e.id)).cloned());
+    copies::adjusted(d, &art, None).unwrap_or(art)
+}
+
+/// `art`, the solids that the 3D effects of `n` draw, recolored ([`recolored_art`]) and baked.
 fn bake_solids(d: &mut Document, n: &Node, art: Node) -> Node {
     let art = evaluate_container(Some(d), &art).unwrap_or(art);
+    let art = recolored_art(d, n, art);
     bake_pieces(d, solids_as_drawn(n, art))
 }
 
@@ -4250,6 +4270,7 @@ pub type StrokeArt<'a> = &'a mut dyn FnMut(&mut Document, &PathData, FillRule, &
 /// `None` for other kinds of objects.
 pub fn expand_leaf(d: &mut Document, n: &Node, stroke_art: StrokeArt) -> Option<Node> {
     if let Some(m) = crate::vector_bevel_art(d, n) {
+        let m = recolored_art(d, n, m);
         return Some(bake_pieces(d, m));
     }
     if let Some(m) = crate::revolve::expand_revolve_art_in(Some(d), n).or_else(|| crate::solid_art_drawn_in(Some(d), n)) {

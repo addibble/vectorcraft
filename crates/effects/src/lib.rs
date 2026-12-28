@@ -99,8 +99,8 @@ pub use bake::{
     drawn_patterns, draws_members, evaluating_before_raster, expand_art, expand_carrying_solids, expand_finding_undistorted, expand_leaf,
     expand_with_undistorted_copies, fresh_ids, fresh_ids_with, group_effects_left_out, hoists_blend, holds_distorted_repeater, in_faces,
     incomplete_in_isolated_document, is_undistorted_group, keep_knockout_element, keeping_failed_outlines, keeping_spot_blends, needs_bake,
-    needs_reshaping, separate_type_path, settle_object_pieces, settle_object_pieces_in, take_group_effects, take_live_effects, try_bake_appearance,
-    with_copied_anchor_limit, written_anchors,
+    needs_reshaping, recolored_art, separate_type_path, settle_object_pieces, settle_object_pieces_in, take_group_effects, take_live_effects,
+    try_bake_appearance, with_copied_anchor_limit, written_anchors,
 };
 pub use brush_box::{BrushBox, brush_art_box};
 pub use clip::{
