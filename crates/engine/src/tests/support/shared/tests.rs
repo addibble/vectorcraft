@@ -21,12 +21,20 @@ pub fn unapply_typing(s: &mut Session) {
 /// → whether this is that child. For a test that changes process-wide state the tests running
 /// beside it read, such as the active color settings.
 pub fn in_own_process(path: &str) -> bool {
+    in_own_process_without_env(path, &[])
+}
+
+/// [`in_own_process`], with each variable of `unset` left out of the child's environment.
+pub fn in_own_process_without_env(path: &str, unset: &[&str]) -> bool {
     const CHILD: &str = "VECTORCRAFT_TEST_OWN_PROCESS";
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
-    let output =
-        std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", path, "--nocapture"]).env(CHILD, "1").output().unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    unset.iter().for_each(|name| {
+        command.env_remove(name);
+    });
+    let output = command.args(["--exact", path, "--nocapture"]).env(CHILD, "1").output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed;"),

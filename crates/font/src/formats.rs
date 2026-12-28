@@ -25,13 +25,19 @@ impl Letters {
     }
 }
 
-/// The font file in `format`, as [`export_with_warnings`] writes it. A warning is an error here.
-pub fn export(letters: &Letters, family: &str, pairs: &str, format: &str) -> Result<Vec<u8>, String> {
-    let (bytes, warnings) = export_with_warnings(letters, family, pairs, format)?;
+/// The font file in `format`, as [`export_with_warnings_at`] writes it. A warning is an error here.
+pub fn export_at(letters: &Letters, family: &str, pairs: &str, format: &str, timestamp: Option<i64>) -> Result<Vec<u8>, String> {
+    let (bytes, warnings) = export_with_warnings_at(letters, family, pairs, format, timestamp)?;
     if let Some(warning) = warnings.first() {
         return Err((*warning).to_owned());
     }
     Ok(bytes)
+}
+
+/// [`export_at`] without a date, for the tests of what a font holds.
+#[cfg(test)]
+pub(crate) fn export(letters: &Letters, family: &str, pairs: &str, format: &str) -> Result<Vec<u8>, String> {
+    export_at(letters, family, pairs, format, None)
 }
 
 /// The font that a proof or a preview is drawn from: the TTF file without the SVG glyphs, which proofs do not read.
@@ -52,19 +58,26 @@ fn check_glyphs(letters: &Letters, format: &str) -> Result<(), String> {
 }
 
 /// The font file in `format`, with a warning for the metrics and the localized names that the format cannot hold and
-/// that were left out. A font feature that the format would lose is an error.
-pub fn export_with_warnings(letters: &Letters, family: &str, pairs: &str, format: &str) -> Result<(Vec<u8>, Vec<&'static str>), String> {
+/// that were left out. A font feature that the format would lose is an error. `timestamp` is the date of an OpenType
+/// font in Unix seconds, which the caller reads: a host without a clock has none, and the font then has the Unix epoch.
+pub fn export_with_warnings_at(
+    letters: &Letters,
+    family: &str,
+    pairs: &str,
+    format: &str,
+    timestamp: Option<i64>,
+) -> Result<(Vec<u8>, Vec<&'static str>), String> {
     check_glyphs(letters, format)?;
     let family = family.trim();
     let mut warnings = Vec::new();
     let bytes = match format {
-        "ttf" => compile(letters, family, pairs),
-        "woff2" => crate::design::compile_woff2(letters, family, pairs),
-        "woff" => woff(&compile(letters, family, pairs)?, letters.plan.metadata.version_parts()?),
+        "ttf" => compile(letters, family, pairs, timestamp),
+        "woff2" => crate::design::compile_woff2(letters, family, pairs, timestamp),
+        "woff" => woff(&compile(letters, family, pairs, timestamp)?, letters.plan.metadata.version_parts()?),
         "otf" if !letters.plan.is_variable() && letters.len() + letters.named_glyphs.len() > 64609 => {
             Err("Use at most 64,609 mapped glyphs for OTF export.".into())
         }
-        "otf" => crate::design::compile_otf(letters, family, pairs),
+        "otf" => crate::design::compile_otf(letters, family, pairs, timestamp),
         "svg" | "ufoz" => {
             crate::design::validate_settings(letters, family, pairs)?;
             source(letters, family, pairs, format, &mut warnings)
@@ -85,10 +98,10 @@ pub struct WebFonts {
 }
 
 /// Compiles the TTF once and wraps it as WOFF, and compiles the WOFF2 file.
-pub fn web_fonts(letters: &Letters, family: &str, pairs: &str) -> Result<WebFonts, String> {
-    let ttf = export(letters, family, pairs, "ttf")?;
+pub fn web_fonts(letters: &Letters, family: &str, pairs: &str, timestamp: Option<i64>) -> Result<WebFonts, String> {
+    let ttf = export_at(letters, family, pairs, "ttf", timestamp)?;
     let woff = woff(&ttf, letters.plan.metadata.version_parts()?)?;
-    let woff2 = crate::design::compile_woff2(letters, family.trim(), pairs)?;
+    let woff2 = crate::design::compile_woff2(letters, family.trim(), pairs, timestamp)?;
     Ok(WebFonts { ttf, woff2, woff })
 }
 
@@ -762,7 +775,7 @@ mod tests {
         let svg = String::from_utf8(export(&letters, "Proof", "", "svg")?).map_err(|error| error.to_string())?;
         assert!(svg.contains("localizedNames") && svg.contains("Sous &lt;licence&gt;"));
 
-        let (ufoz, warnings) = export_with_warnings(&letters, "Proof", "", "ufoz")?;
+        let (ufoz, warnings) = export_with_warnings_at(&letters, "Proof", "", "ufoz", None)?;
         assert_eq!(warnings, ["UFOZ omits localized names in languages without a Windows language ID."]);
         let files = vectorcraft_zip::Archive::open(&ufoz, 20).map_err(|error| format!("{error:?}"))?;
         let info = files.read("Proof.ufo/fontinfo.plist", 8192).map_err(|error| format!("{error:?}"))?.ok_or("Missing font information")?;
@@ -1151,7 +1164,7 @@ mod tests {
         large.quad_to((250., 110_000.), (500., 0.));
         large.close_path();
         let letters = Letters::from([('A', (large, 600))]);
-        let (ufo, warnings) = export_with_warnings(&letters, "Metrics", "", "ufoz")?;
+        let (ufo, warnings) = export_with_warnings_at(&letters, "Metrics", "", "ufoz", None)?;
         let files = vectorcraft_zip::Archive::open(&ufo, 20).map_err(|error| format!("{error:?}"))?;
         let info = files.read("Metrics.ufo/fontinfo.plist", 8192).map_err(|error| format!("{error:?}"))?.ok_or("Missing font information.")?;
         assert!(!String::from_utf8_lossy(&info).contains("openTypeOS2WinAscent"));

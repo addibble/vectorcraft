@@ -36,7 +36,6 @@ vectorcraft-color = { workspace = true }
 vectorcraft-svg = { workspace = true }
 vectorcraft-text = { workspace = true }
 vectorcraft-zip = { workspace = true }
-web-time = "1"
 write-fonts = "0.48.1"
 
 [dev-dependencies]

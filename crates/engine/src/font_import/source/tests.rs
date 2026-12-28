@@ -63,7 +63,7 @@ fn outline(source: &FontSource, ch: char) -> Result<(BezPath, f64), String> {
 
 /// The bounds and the advance of the glyph of `ch` in a font source that the drawing exports.
 fn exported(doc: &Document, ch: char) -> Result<(Rect, f64), String> {
-    let source = from_archive(&export_saved(doc, "ufoz")?).ok_or("The export was not recognized.")??;
+    let source = from_archive(&export_saved(doc, "ufoz", None)?).ok_or("The export was not recognized.")??;
     let (path, advance) = outline(&source.font, ch)?;
     Ok((path.bounding_box().round(), advance))
 }
@@ -132,7 +132,7 @@ fn a_source_keeps_its_localized_names() -> Result<(), String> {
     let expected = expected.map(|(language, field, text)| LocalizedName { language: language.into(), field, text: text.into() });
     assert_eq!(saved(&doc)?.1.metadata.localized_names, expected);
 
-    let exported = from_archive(&export_saved(&doc, "ufoz")?).ok_or("The export was not recognized.")??;
+    let exported = from_archive(&export_saved(&doc, "ufoz", None)?).ok_or("The export was not recognized.")??;
     assert_eq!(metadata(&exported.font.font_info).localized_names, expected, "the drawing exports the names that it read");
 
     // All 16 descriptions fit only because the short encoding 10 record counts instead of the first one.
@@ -243,7 +243,7 @@ fn a_rounded_component_offset_keeps_the_vertical_origin() -> Result<(), String> 
     assert_eq!(features.components, "B=A@0:100");
     // The source top of 450.8 rounds to 451. The recipe top of 450.4 rounds to 450.
     assert_eq!(features.vertical_writing.glyph_metrics[&'B'].top_bearing, 450);
-    let bytes = export_saved(&doc, "otf")?;
+    let bytes = export_saved(&doc, "otf", None)?;
     let face = ttf_parser::Face::parse(&bytes, 0).map_err(|error| error.to_string())?;
     assert_eq!(face.glyph_y_origin(face.glyph_index('B').ok_or("Missing B")?), Some(900));
     Ok(())
@@ -323,7 +323,7 @@ fn components_that_cut_into_each_other_keep_the_outline_of_the_source() -> Resul
     let cut = "<component base='A'/><component base='B'/>";
     let doc = import(&read(&font(&[("A", "0041", BOX), ("B", "0042", inner), ("C", "0043", cut)], &[]))?, "ABC", &[])?;
     assert_eq!(saved(&doc)?.1.components, "");
-    let source = from_archive(&export_saved(&doc, "ufoz")?).ok_or("The export was not recognized.")??;
+    let source = from_archive(&export_saved(&doc, "ufoz", None)?).ok_or("The export was not recognized.")??;
     assert_eq!(outline(&source.font, 'C')?.0.area().abs().round(), 60_000., "the counter stays open");
     Ok(())
 }
@@ -338,7 +338,7 @@ fn overlapping_contours_can_cancel_even_when_the_components_have_the_same_area_s
     assert_eq!(outline(&source, 'A')?.0.area().signum(), outline(&source, 'B')?.0.area().signum());
     let doc = import(&source, "ABC", &[])?;
     assert!(saved(&doc)?.1.components.is_empty());
-    let exported = from_archive(&export_saved(&doc, "ufoz")?).ok_or("The export was not recognized.")??;
+    let exported = from_archive(&export_saved(&doc, "ufoz", None)?).ok_or("The export was not recognized.")??;
     assert_eq!(outline(&exported.font, 'C')?.0.area().abs().round(), 130_000.);
     Ok(())
 }
@@ -670,7 +670,7 @@ fn commands_read_archives_and_check_the_glyph_names() -> Result<(), String> {
     let coverage = session.execute("document.fontFileCoverage", &input).map_err(|error| error.to_string())?;
     let hash = craft_font_store::sha256_hex(&ufoz);
     assert_eq!(coverage, json!({"faceIndex": 0, "characters": "A", "glyphs": ["A.alt"], "coveragePartial": false, "sourceSha256": hash}));
-    let ttf = export_saved(&import(&read(&font(&[("A", "0041", BOX)], &[]))?, "A", &[])?, "ttf")?;
+    let ttf = export_saved(&import(&read(&font(&[("A", "0041", BOX)], &[]))?, "A", &[])?, "ttf", None)?;
     let standalone =
         session.execute("document.fontFileCoverage", &json!({"name": "Test.ttf", "dataBase64": data(&ttf)})).map_err(|error| error.to_string())?;
     assert!(standalone.get("sourceSha256").is_none());

@@ -117,8 +117,8 @@ fn most_common<T: Ord + Copy>(values: impl Iterator<Item = T>) -> Option<T> {
 mod tests {
     use super::super::{Font, draw_one, face, source};
     use super::*;
+    use crate::font_export::export;
     use crate::font_export::{Features, KEY, Letters, export_saved};
-    use crate::font_formats::export;
     use craft_geom::{Rect, Shape as _};
     use vectorcraft_doc::Document;
 
@@ -205,7 +205,7 @@ mod tests {
             read.origin = read.origin.or(doc.unknown[KEY]["baseline"].as_i64().map(|baseline| baseline as i16));
             assert_eq!(read, settings(), "{format}");
             // The drawing exports the metrics it read.
-            assert_eq!(saved(&import(&export_saved(&doc, "ttf")?, "ABC")?)?, saved(&doc)?, "{format}");
+            assert_eq!(saved(&import(&export_saved(&doc, "ttf", None)?, "ABC")?)?, saved(&doc)?, "{format}");
         }
         Ok(())
     }
