@@ -356,7 +356,7 @@ fn make(s: &mut Session, p: &Value) -> Result<Value> {
 fn release(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = masked_targets(s, p)?;
     let editing = s.doc()?.doc.mask_edit.is_some();
-    s.edit("Release Opacity Mask", |d, sel| {
+    super::symboledit::edit_out(s, editing, "Release Opacity Mask", |d, sel| {
         // Leave mask editing first: its art goes back into the mask, which is released below.
         finish(d, sel);
         let (mut out, mut brought) = (vec![], vec![]);
