@@ -16,6 +16,9 @@
 //!   `vectorcraft:failed` before it is copied, and so is one the app hasn't the memory to copy or
 //!   whose bytes it couldn't read (`craft_web_host`'s `FileData::bytes`). An `ArrayBuffer` the
 //!   page had already transferred away isn't heard at all.
+//! - `vectorcraft:fonts` (from the host) gives the font indexes of the fonts the page supplies
+//!   (RFC-0034), its whole set in place of the last; `host_fonts` reads them and fetches their faces.
+//!   A set refused changes nothing and is answered with `vectorcraft:failed`, its `error` starting `fonts:`.
 //! - `vectorcraft:save` (to the host) carries every file VectorCraft would otherwise download
 //!   (Save, Save As, exports), each under its own name; a save is done once it is posted. The
 //!   shell's downloads and the file service's page saves (`BrowserFiles::page_saves`) both send it
@@ -64,8 +67,8 @@ mod bridge {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use craft_web_host::Mode;
-    use craft_web_host::web::{BytesRefused, FileData, Host, Message};
+    use craft_web_host::web::{BytesRefused, FileData, FontIndexView, Host, Message};
+    use craft_web_host::{FontsProblem, Mode};
     use vectorcraft_ui_egui::VectorcraftApp;
 
     use super::{MAX_OPEN_BYTES, Refusal, refused_text};
@@ -103,10 +106,10 @@ mod bridge {
                 Message::AttachPdf { name, .. } => {
                     bridge.refuse(&format!("vectorcraft:attach-pdf {name}: VectorCraft opens a PDF with vectorcraft:open; it attaches no pages"))
                 }
-                // `host` (what the host supports) changes nothing. VectorCraft takes no host fonts,
-                // and the contract lets such an app ignore `fonts`. It hands nothing off and
+                Message::Fonts { indexes } => bridge.give_fonts(indexes),
+                // `host` (what the host supports) changes nothing. VectorCraft hands nothing off and
                 // sends no save ids, so no `saved` or `handoff-done` answers anything.
-                Message::Host { .. } | Message::Fonts { .. } | Message::Saved { .. } | Message::HandoffDone { .. } => {}
+                Message::Host { .. } | Message::Saved { .. } | Message::HandoffDone { .. } => {}
             });
         }
 
@@ -145,8 +148,23 @@ mod bridge {
                 }
             };
             self.inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), bytes));
+            self.wake();
+        }
+
+        /// A frame of the current runner, when there is one, to take what arrived.
+        fn wake(&self) {
             if let Some(ctx) = &*self.ctx.borrow() {
                 ctx.request_repaint();
+            }
+        }
+
+        /// The host's font indexes, for the app's next frame to list once they are read; a list the
+        /// contract refuses, or that can't be copied, leaves the installed catalog alone.
+        fn give_fonts(&self, indexes: Result<Vec<FontIndexView>, FontsProblem>) {
+            let list = indexes.and_then(|views| views.iter().map(FontIndexView::copy).collect::<Result<Vec<_>, _>>());
+            let bridge = self.clone();
+            if let Err(problem) = crate::host_fonts::give_indexes(list, move || bridge.wake()) {
+                self.refuse(&problem.to_string());
             }
         }
 

@@ -4,7 +4,8 @@
 //! both into the document font database. The interface's own faces are fetched by the font stack
 //! through [`BrowserFetcher`]. The browser checks each file against its SHA-256 (Subresource
 //! Integrity). A face that fails is logged and skipped: the app runs without it. With `WEB_FONTS`
-//! empty (built without craft-fonts) these do nothing.
+//! empty (built without craft-fonts) these do nothing. The fonts a hosting page supplies are fetched by
+//! `host_fonts`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -23,7 +24,7 @@ const STARTUP_TIMEOUT_MS: i32 = 20_000;
 /// Per background face.
 const BACKGROUND_TIMEOUT_MS: i32 = font_timeout::MIN_TIMEOUT_MS;
 /// Background fetches at once, leaving the connection to the app's own requests.
-const BACKGROUND_PARALLEL: usize = 4;
+pub(crate) const BACKGROUND_PARALLEL: usize = 4;
 const MAX_HOST_FONT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_HOST_FONT_TOTAL_BYTES: usize = 256 * 1024 * 1024;
 
@@ -212,7 +213,7 @@ async fn fetch_limited(url: &str, integrity: &str, timeout_ms: i32, limit: Optio
 }
 
 /// Account for each browser stream chunk before copying it into wasm memory.
-async fn read_limited(response: web_sys::Response, limit: usize, received: &Cell<usize>) -> Result<Vec<u8>, String> {
+pub(crate) async fn read_limited(response: web_sys::Response, limit: usize, received: &Cell<usize>) -> Result<Vec<u8>, String> {
     let stream = response.body().ok_or("empty font response")?;
     let reader: web_sys::ReadableStreamDefaultReader = stream.get_reader().dyn_into().map_err(|error| js(error.into()))?;
     let result = async {
@@ -238,6 +239,6 @@ async fn read_limited(response: web_sys::Response, limit: usize, received: &Cell
     result
 }
 
-fn js(e: wasm_bindgen::JsValue) -> String {
+pub(crate) fn js(e: wasm_bindgen::JsValue) -> String {
     format!("{e:?}")
 }

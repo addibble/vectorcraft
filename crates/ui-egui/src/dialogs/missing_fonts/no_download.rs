@@ -25,6 +25,8 @@ impl Part {
         Ok(())
     }
 
+    pub(super) fn listed(&mut self, _: &[Value]) {}
+
     pub(super) fn json(&self, _: &mut Value) {}
 
     pub(super) fn set(&mut self, _: &str, _: &Value) -> Option<Result<(), String>> {

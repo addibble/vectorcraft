@@ -56,6 +56,7 @@ Hosting is opt-in. Without either switch, nothing changes: saves and exports dow
 |---|---|---|---|
 | `vectorcraft:ready` | app → host | `version`, `appVersion`, `file: false` | the app runs: send a file now |
 | `vectorcraft:open` | host → app | `name`, `bytes` | open this file |
+| `vectorcraft:fonts` | host → app | `indexes` | the font indexes of the fonts the page supplies |
 | `vectorcraft:save` | app → host | `name`, `bytes`, `saveAs: false` | a file the app would download: store it |
 | `vectorcraft:dirty` | app → host | `dirty` | whether any open document has unsaved changes |
 | `vectorcraft:failed` | app → host | `error` | the app couldn't start or gave up on its graphics, or a message from the host was refused |
@@ -108,8 +109,20 @@ Hosting is opt-in. Without either switch, nothing changes: saves and exports dow
   stay and `ready` isn't sent again (in page mode `dirty` is, as above). If it can't start again,
   it sends `failed`, whose `error` says whether the unsaved changes are kept in the browser for a
   reload to get back.
-- **The rest of the contract.** `host`, `fonts`, `saved` and `handoff-done` change nothing
-  (session fonts use the page API below), and an
+- **Fonts.** `fonts` gives the fonts a page supplies (RFC-0034), in the contract's shape and
+  bounds: 1 to 16 font indexes in craft-font-index format, each its bytes or an https URL with the
+  index file's SHA-256. Each message gives the page's whole set in place of the one before, and the
+  last message sent wins however long its fetches take (a set replaced before it is read isn't
+  answered): a page adds an index by sending its set
+  again with it. A set is read all or nothing. One that is refused, or whose index can't be
+  fetched or read, still supersedes pending sets, keeps the installed catalog and is answered with `vectorcraft:failed`, its `error` starting
+  `fonts:`. The indexes' families are listed in the font menus at once, and browsing families or styles fetches
+  nothing. Type set in one fetches the face of exactly its style from the index's URLs, with no
+  referrer and credentials only to the page's origin, and the face joins only when it is the file
+  and font its entry says. Until then, or if it fails, the type draws in the fallback face; Missing
+  Fonts lists a face that failed, with Activate to ask for it again. Only the page gives indexes:
+  no command, script, plug-in or agent can. Fonts the page has as files can use the page API below.
+- **The rest of the contract.** `host`, `saved` and `handoff-done` change nothing, and an
   `attach-pdf` is answered with `failed` (open a PDF with `vectorcraft:open`); one missing a
   field the contract requires (`bytes`, a whole `page` from 1, three `insertion` numbers, a
   positive `width` and `height`), or carrying a `file` (even beside `bytes`), isn't heard.

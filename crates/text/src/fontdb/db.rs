@@ -255,7 +255,8 @@ impl FontDb {
     }
 
     /// Family names available (loaded, installed on the system or used from a document's own file),
-    /// sorted and deduplicated.
+    /// sorted and deduplicated. A host's family no face of which has
+    /// arrived isn't one ([`FontDb::served_families`]).
     pub fn families(&self) -> Vec<String> {
         self.family_list().to_vec()
     }
@@ -273,6 +274,9 @@ impl FontDb {
         let mut v: Vec<String> = self.read_faces().iter().map(|f| f.family.clone()).collect();
         v.extend(installed.iter().cloned());
         v.extend(self.document_faces().iter().map(|f| f.family.clone()));
+        // A host's families are available once a face of them arrives: until then only the font
+        // pickers and `text.fontList` list them ([`FontDb::served_families`]), and importers that
+        // ask whether a family is available keep a file's own glyphs and say it is missing.
         v.sort_by_key(|a| a.to_lowercase());
         v.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         let list: Arc<[String]> = v.into();
@@ -398,6 +402,7 @@ impl FontDb {
                 v.push((f.italic, f.weight, f.style.clone()));
             }
         }
+        self.add_index_styles(family, &mut v);
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
         v.dedup_by(|a, b| a.2 == b.2);
         v.into_iter().map(|t| t.2).collect()

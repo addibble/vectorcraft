@@ -38,8 +38,12 @@ mod font_timeout;
 mod fonts;
 #[cfg(any(target_arch = "wasm32", test))]
 mod host;
+#[cfg(target_arch = "wasm32")]
+mod host_fonts;
 #[cfg(any(target_arch = "wasm32", test))]
 mod keys;
+#[cfg(any(target_arch = "wasm32", test))]
+mod latest;
 #[cfg(target_arch = "wasm32")]
 mod link_sources;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -52,6 +56,8 @@ mod plugin_workers;
 mod read_budget;
 #[cfg(any(target_arch = "wasm32", test))]
 mod saved_files;
+#[cfg(any(target_arch = "wasm32", test))]
+mod settle;
 #[cfg(target_arch = "wasm32")]
 mod web;
 

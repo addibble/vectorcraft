@@ -75,6 +75,7 @@ pub mod find_font;
 pub mod font_downloads;
 pub mod font_library;
 pub mod font_menu;
+pub mod font_reasons;
 mod font_studio;
 mod frame_rate;
 mod free_transform;

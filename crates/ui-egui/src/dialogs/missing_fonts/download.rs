@@ -14,7 +14,7 @@
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Politeness, Props as _, Show as _, ShowContainer as _, clicked};
-use craft::ui::dialog::{DialogId, FieldRefusal, dialog_id};
+use craft::ui::dialog::FieldRefusal;
 use craft::ui::display::{Progress as ProgressBar, Shade, Text};
 use craft::ui::layout_components::Row;
 use craft::ui::notices::Notice;
@@ -22,7 +22,7 @@ use craft::ui::patterns::language_packs::{injected, shown, shown_error, size_tex
 use egui::Ui;
 use serde_json::{Value, json};
 
-use super::{KIND, MissingFontsDialog, POLL, State, files_for, missing_rows};
+use super::{MissingFontsDialog, POLL, State, missing_rows, set_fonts};
 use crate::VectorcraftApp;
 use crate::font_downloads::{self, Access, Caller, End, Font, Offer, Progress};
 
@@ -171,6 +171,12 @@ impl Part {
         } else {
             Some(Ask::Download(Caller::Agent))
         }
+    }
+
+    /// The dialog lists `fonts` now: they are looked up again, and those gone aren't offered.
+    pub(super) fn listed(&mut self, fonts: &[Value]) {
+        self.looked_up = false;
+        self.offers.retain(|(font, _)| fonts.iter().any(|row| font_of(row) == *font));
     }
 
     pub(super) fn check_confirm(&mut self, app: &VectorcraftApp) -> Result<(), String> {
@@ -350,18 +356,6 @@ fn start(app: &mut VectorcraftApp, state: &mut State, caller: Caller, mut wanted
     Ok(true)
 }
 
-/// Lists `fonts` in the dialog; the files found for fonts that are gone go with them.
-fn set_fonts(state: &mut State, fonts: Vec<Value>) {
-    let gone: Vec<Value> = state.fonts.iter().filter(|old| !fonts.iter().any(|new| font_of(new) == font_of(old))).cloned().collect();
-    let files = |of: &[Value], file: &Value| of.iter().any(|font| files_for(&state.found, font).contains(file));
-    let chosen: Vec<Value> = state.chosen.iter().filter(|file| !files(&gone, file) || files(&fonts, file)).cloned().collect();
-    state.chosen = chosen;
-    state.found.retain(|row| !gone.iter().any(|font| font_of(font) == font_of(row)));
-    state.download.looked_up = false;
-    state.download.offers.retain(|(font, _)| fonts.iter().any(|row| font_of(row) == *font));
-    state.fonts = fonts;
-}
-
 /// After a download ended: the open documents are laid out in the fonts it installed, as after Add Fonts, and the
 /// dialog lists the fonts still missing, or closes when none is. While a script or a plug-in holds the documents, the
 /// ended download waits.
@@ -410,22 +404,12 @@ pub(super) fn finish(app: &mut VectorcraftApp) {
             }
         }
     });
-    let ctx = app.ui_ctx.clone();
-    if let (true, Some(ctx)) = (empty, &ctx) {
-        // The answer is taken here: the next document's dialog may open in this frame.
-        dialogs.with(|h| {
-            h.cancel_by_id(ctx, own_id());
-            let _ = h.take::<MissingFontsDialog>();
-        });
-        app.ui.pending_font_answer = None;
+    if empty {
+        super::close(app);
     }
-    if let Some(ctx) = ctx {
+    if let Some(ctx) = &app.ui_ctx {
         ctx.request_repaint();
     }
-}
-
-fn own_id() -> DialogId {
-    dialog_id(KIND)
 }
 
 /// Reports the download outcome. Returns `None` when every font was downloaded and the rescan left a warning,

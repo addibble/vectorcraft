@@ -26,6 +26,11 @@
 //! Add Fonts is enabled. Starting or stopping a download or starting a search keeps the dialog open. The dialog
 //! closes if no fonts are missing by the time the download would start.
 //!
+//! A font a host's font index lists (RFC-0034; the web build) activates by itself, as Illustrator's
+//! auto-activated fonts do: while its file is on its way its row says so, and when it couldn't be
+//! loaded the row's Activate asks for it again (`text.activateFont`, the row's `activation`).
+//! A face that fails brings the dialog of each document set in it ([`source_failed`]).
+//!
 //! The dialog has no app, so what needs one (a search, a download, Find Font, adding or using the files) is
 //! the answer it finishes with; [`open_next`] runs it, and opens the dialog again when it stays open.
 // PLAN: assumed `crate::file_asks::Picked::first_path(&self) -> Option<PathBuf>` and `Owner::Document` (files-w5).
@@ -212,6 +217,8 @@ enum Act {
     Beside(ScopeHandle),
     /// Download fonts, stop doing so, or allow it, and stay open.
     Download(download::Ask),
+    /// Ask again for the host's font `family` `style` (`text.activateFont`), and stay open.
+    Activate { family: String, style: String },
 }
 
 /// How the dialog finished: what to do, and the state to open the dialog again with.
@@ -345,6 +352,19 @@ impl StackDialog for MissingFontsDialog {
                         let (note, tone) = crate::find_font::font_note(f);
                         let name = format!("{} {}{note}", f["family"].as_str().unwrap_or_default(), f["style"].as_str().unwrap_or_default());
                         Text::new(name).tone(tone).show(ui);
+                        // A host's font: on its way, or Activate to ask for it again.
+                        match f["activation"].as_str() {
+                            Some("pending") => {
+                                Text::new(tl!("Activating…")).shade(Shade::Muted).show(ui);
+                            }
+                            Some("failed") => {
+                                let (family, style) = (f["family"].as_str().unwrap_or_default(), f["style"].as_str().unwrap_or_default());
+                                if clicked(&Button::new(tl!("Activate")).id_salt(format!("activate {family} {style}")).show(ui)) {
+                                    act = Some(Act::Activate { family: family.to_string(), style: style.to_string() });
+                                }
+                            }
+                            _ => {}
+                        }
                         let files = files_for(found, f);
                         for file in files {
                             let path = file.as_str().unwrap_or_default();
@@ -431,7 +451,11 @@ fn after_open_for(app: &mut VectorcraftApp, r: &Value, web: bool) {
     let Some(st) = app.session.active() else { return };
     let uid = st.uid;
     if web {
-        let n = vectorcraft_engine::cmd::fontfiles::missing_fonts(&st.doc).len();
+        // A host's font on its way isn't counted: one that fails says so when it does.
+        let pending = |f: &vectorcraft_engine::cmd::fontfiles::MissingFont| {
+            vectorcraft_engine::cmd::fontfiles::activation(&f.family, &f.style) == Some("pending")
+        };
+        let n = vectorcraft_engine::cmd::fontfiles::missing_fonts(&st.doc).iter().filter(|f| !pending(f)).count();
         if n > 0 && r["warnings"].as_array().is_none_or(Vec::is_empty) {
             app.status(crate::i18n::msg_n(
                 n as u64,
@@ -501,7 +525,8 @@ fn missing_rows(app: &mut VectorcraftApp, uid: u64) -> Option<&[Value]> {
     let st = app.session.documents().iter().find(|d| d.uid == uid)?;
     // The generation is read first: fonts loaded while the rows are worked out leave the entry
     // under the older generation, so the next look works them out again.
-    let key = FontsKey { uid, doc: std::sync::Arc::downgrade(&st.doc), generation: vectorcraft_text::FontDb::global().generation() };
+    let db = vectorcraft_text::FontDb::global();
+    let key = FontsKey { uid, doc: std::sync::Arc::downgrade(&st.doc), generation: db.generation(), host: db.host_generation() };
     let cache = &mut app.canvas.missing_fonts;
     if let Some(i) = cache.iter().position(|c| c.key == key) {
         return Some(&cache[i].fonts);
@@ -538,6 +563,7 @@ pub(crate) fn open_next(app: &mut VectorcraftApp) {
     }
     download::finish(app);
     follow_open(app);
+    follow_activation(app);
     stop_when_closed(app);
     while !app.dialog_has_keys()
         && let Some(uid) = askable(app).first().copied()
@@ -554,9 +580,11 @@ pub(crate) fn open_next(app: &mut VectorcraftApp) {
         break;
     }
     download::follow(app);
-    // Only the documents that still wait keep their rows.
+    // Only the documents that still wait, and the open dialog's while it lists a host's font (its
+    // rows are followed as they activate), keep their rows.
+    let open = followed(app);
     let queued = &app.ui.pending_fonts;
-    app.canvas.missing_fonts.retain(|c| queued.contains(&c.key.uid));
+    app.canvas.missing_fonts.retain(|c| queued.contains(&c.key.uid) || open == Some(c.key.uid));
 }
 
 /// Run what `answer` asks, and open the dialog again when it stays open (a search or a download
@@ -574,6 +602,13 @@ fn settle(app: &mut VectorcraftApp, Answer { act, mut state }: Answer) {
         // The app asks for the folder, as Type › Find Font's Find in Folder… does; the dialog comes back
         // searching it. A question that is cancelled leaves the dialog closed.
         Act::Pick => find_in_folder_for(app, state.uid, None).map(|_| false),
+        // The dialog comes back with its rows as they are now, whether or not Activate could ask.
+        Act::Activate { family, style } => {
+            let asked = app.run("text.activateFont", json!({ "family": family, "style": style }));
+            let fonts = missing_rows(app, state.uid).map(<[Value]>::to_vec).unwrap_or_default();
+            set_fonts(&mut state, fonts);
+            asked.map(|_| true)
+        }
         Act::Stop => app.run("text.findFontFiles", json!({ "stop": true })).map(|_| {
             if let Ok(r) = app.session.execute("text.findFontFiles", &json!({})) {
                 let error = follow(&mut state, &r);
@@ -593,8 +628,74 @@ fn settle(app: &mut VectorcraftApp, Answer { act, mut state }: Answer) {
         app.status(e);
         true
     });
-    if reopen {
+    // A dialog with no rows left (the fonts arrived before Activate asked) has nothing to do.
+    if reopen && !state.fonts.is_empty() {
         show_for(app, state.uid, MissingFontsDialog::new(state));
+    }
+}
+
+/// Whether the dialog listing `fonts` follows a host's fonts (RFC-0034): it lists one a host's index
+/// lists, or one on its way or that failed. Read from the dialog's own rows, so a dialog of only
+/// other fonts is the same wherever a host gives fonts.
+fn follows(fonts: &[Value]) -> bool {
+    let db = vectorcraft_text::FontDb::global();
+    fonts.iter().any(|f| f["activation"].is_string() || f["family"].as_str().is_some_and(|family| db.is_source(family)))
+}
+
+/// The document of the open dialog, when it lists a host's fonts ([`follows`]).
+fn followed(app: &VectorcraftApp) -> Option<u64> {
+    app.dialogs()?.with(|h| h.get::<MissingFontsDialog>().filter(|d| follows(&d.state.fonts)).map(|d| d.state.uid))
+}
+
+/// The open dialog that lists a host's fonts ([`follows`]): its rows as they are now, as those fonts
+/// arrive, fail, are activated or the host gives its set again (the rows are worked out again only
+/// when the fonts or their states changed), and a frame again soon while one is on its way. Once
+/// every font it listed is there, it closes: nothing is left to do in it.
+fn follow_activation(app: &mut VectorcraftApp) {
+    let Some(dialogs) = app.dialogs() else { return };
+    let Some(uid) = followed(app) else { return };
+    let Some(fonts) = missing_rows(app, uid).map(<[Value]>::to_vec) else { return };
+    if fonts.is_empty() {
+        close(app);
+        return;
+    }
+    if fonts.iter().any(|f| f["activation"] == "pending")
+        && let Some(ctx) = &app.ui_ctx
+    {
+        ctx.request_repaint_after(POLL);
+    }
+    dialogs.with(|h| {
+        if let Some(d) = h.get_mut::<MissingFontsDialog>().filter(|d| d.state.fonts != fonts) {
+            set_fonts(&mut d.state, fonts);
+        }
+    });
+}
+
+/// Closes the open dialog, whose fonts are all there now. Its answer is taken here: the next
+/// document's dialog may open in this frame.
+fn close(app: &mut VectorcraftApp) {
+    let (Some(dialogs), Some(ctx)) = (app.dialogs(), app.ui_ctx.clone()) else { return };
+    dialogs.with(|h| {
+        h.cancel_by_id(&ctx, dialog_id(KIND));
+        let _ = h.take::<MissingFontsDialog>();
+    });
+    app.ui.pending_font_answer = None;
+}
+
+/// A face of the host's font index couldn't be loaded ([`VectorcraftApp::font_source_failed`]):
+/// each open document set in it, by any name of the family, in a style that face is, gets its
+/// Missing Fonts dialog, where Activate asks for it again, as fonts a document opened without do on
+/// the desktop. A document missing another style of the family waits for its own face.
+pub(crate) fn source_failed(app: &mut VectorcraftApp, face: &vectorcraft_text::FaceKey) {
+    let db = vectorcraft_text::FontDb::global();
+    let failed = |f: &vectorcraft_engine::cmd::fontfiles::MissingFont| db.failed_source(&f.family, &f.style).as_ref() == Some(face);
+    let uses = |d: &vectorcraft_engine::DocState| vectorcraft_engine::cmd::fontfiles::missing_fonts(&d.doc).iter().any(failed);
+    let uids: Vec<u64> = app.session.documents().iter().filter(|d| uses(d)).map(|d| d.uid).collect();
+    let open = app.dialogs().and_then(|d| d.with(|h| h.get::<MissingFontsDialog>().map(|d| d.state.uid)));
+    for uid in uids {
+        if open != Some(uid) && !app.ui.pending_fonts.contains(&uid) {
+            app.ui.pending_fonts.push(uid);
+        }
     }
 }
 
@@ -720,6 +821,18 @@ fn start_search(app: &mut VectorcraftApp, state: &mut State, folder: &str) -> Re
 /// the same family and style.
 fn files_for<'a>(found: &'a [Value], f: &Value) -> &'a [Value] {
     found.iter().find(|r| r["family"] == f["family"] && r["style"] == f["style"]).and_then(|r| r["files"].as_array()).map_or(&[], Vec::as_slice)
+}
+
+/// Lists `fonts` in the dialog; the files found for fonts that are gone go with them.
+fn set_fonts(state: &mut State, fonts: Vec<Value>) {
+    let same = |a: &Value, b: &Value| a["family"] == b["family"] && a["style"] == b["style"];
+    let gone: Vec<Value> = state.fonts.iter().filter(|old| !fonts.iter().any(|new| same(new, old))).cloned().collect();
+    let files = |of: &[Value], file: &Value| of.iter().any(|font| files_for(&state.found, font).contains(file));
+    let chosen: Vec<Value> = state.chosen.iter().filter(|file| !files(&gone, file) || files(&fonts, file)).cloned().collect();
+    state.chosen = chosen;
+    state.found.retain(|row| !gone.iter().any(|font| same(font, row)));
+    state.download.listed(&fonts);
+    state.fonts = fonts;
 }
 
 /// A search's answer `r` into the dialog. A font that gets its first file has that file chosen; a

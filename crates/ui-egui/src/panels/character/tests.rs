@@ -1770,6 +1770,32 @@ fn canceling_a_font_wheel_leaves_its_replacement_preview_open() {
     assert_eq!(undo_steps(&app), steps);
 }
 
+/// A wheel's step onto a host's family that isn't loaded previews nothing, and takes back only the run's own
+/// preview: typing in progress stays.
+#[test]
+fn a_font_wheel_onto_an_unloaded_host_family_leaves_typing_open() {
+    use vectorcraft_text::test_fonts::{IndexFile, add_host_index, host_index};
+    const FAMILY: &str = "Character Wheel Served";
+    let index = host_index(&[(FAMILY, &[IndexFile { path: "s/Regular.ttf", bytes: b"never fetched", italic: false, weight: 400 }])]);
+    let _index = add_host_index("character-wheel-served", index).unwrap();
+    let (mut app, a) = formatted_text_for_font_reset();
+    let original = app.session.active().unwrap().doc.clone();
+    let wheel = craft::behavior::GestureId::new(2);
+    font_menu::apply_family(&mut app, EditEvent::begin(wheel, Mixed::Same("Inter".into()), "Font".into(), None), None);
+    font_menu::apply_family(&mut app, EditEvent::update(wheel, "Source Serif 4".into()), None);
+    assert_eq!(story_frame(&app, a).first_style().font_family, "Source Serif 4");
+    font_menu::apply_font(&mut app, FAMILY, Some("Regular"), crate::panels::Live::Dragging);
+    assert!(!app.session.in_interaction(), "the run's own preview is taken back");
+    assert_eq!(app.session.active().unwrap().doc, original);
+
+    app.session.begin_interaction("Typing").unwrap();
+    app.session.preview("text.setRangeStyle", &json!({"id": a, "start": 0, "end": 3, "tracking": 100})).unwrap();
+    let typed = app.session.active().unwrap().doc.clone();
+    font_menu::apply_font(&mut app, FAMILY, Some("Regular"), crate::panels::Live::Dragging);
+    assert_eq!(app.session.active().and_then(|st| st.interaction.as_ref()).map(|it| it.label.as_str()), Some("Typing"));
+    assert_eq!(app.session.active().unwrap().doc, typed, "what was typed stays");
+}
+
 /// A character toggle keeps the size preview before applying to the selected characters.
 /// The scrub's later values leave both edits in place.
 #[test]

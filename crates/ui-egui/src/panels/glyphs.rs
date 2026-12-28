@@ -374,6 +374,19 @@ impl VcGlyphs {
                 Err(note) => VcGlyphs { family, style, face: None, revision: 0, fit: None, listing: None, empty: Some(note) },
             };
         }
+        // A host's font not loaded yet (RFC-0034): nothing to browse until type set in it loads it.
+        if FontDb::global().is_unloaded_host_style(&family, &style) {
+            let db = FontDb::global();
+            let note = match db.host_face_state(&family, &style) {
+                Some(vectorcraft_text::SourceState::Failed) => tl!("This font couldn't be loaded: Missing Fonts can activate it again."),
+                Some(_) => tl!("This font is loading…"),
+                // Type set in a style the index has no file of loads nothing (RFC-0034 section 2.2).
+                None if db.host_source(&family, &style).is_none() => tl!("The font has no such style: choose one it lists."),
+                None => tl!("This font isn't loaded yet: set type in it to load it."),
+            }
+            .to_string();
+            return VcGlyphs { family, style, face: None, revision: 0, fit: None, listing: None, empty: Some(note) };
+        }
         let fit = face.as_ref().map(|f| Fit::of(app, f));
         let empty = face.is_none().then(|| tl!("No fonts are available.").to_string());
         let revision = face.as_ref().map_or(0, |face| u64::from(face.id()));
@@ -438,9 +451,10 @@ impl GlyphSource for VcGlyphs {
     }
 
     fn revision(&self) -> u64 {
-        // The grid uses this for both cached cells and open glyph-ID menus. Changes
-        // elsewhere in the font catalog leave the displayed face and its glyph IDs valid.
-        self.revision
+        // The grid uses this for both cached cells and open glyph-ID menus. Changes elsewhere in
+        // the font catalog leave the displayed face and its glyph IDs valid; a host's face failing
+        // or asked for again changes the note shown for it.
+        self.revision ^ FontDb::global().host_generation().rotate_left(32)
     }
 
     fn categories(&self, _family: &str, _style: &str) -> Vec<(String, String)> {
@@ -496,14 +510,18 @@ impl GlyphSource for VcGlyphs {
 
 /// The families the font list offers: the font menus' families (`menu`, from
 /// [`FontDb::menu_family_list`]) without the composite fonts (`composites`), which have no glyphs
-/// of their own, and with `current`, the family the panel shows, at the end when the menus leave
+/// of their own, with the host's families not loaded yet (`served`), and with `current`, the family the panel shows, at the end when the menus leave
 /// it out (a hidden system family that a document uses).
-fn glyph_families<'a>(menu: &'a [String], composites: &[String], current: &str) -> Cow<'a, [String]> {
-    if composites.is_empty() && (current.is_empty() || menu.iter().any(|f| f.eq_ignore_ascii_case(current))) {
+fn glyph_families<'a>(menu: &'a [String], composites: &[String], served: &[String], current: &str) -> Cow<'a, [String]> {
+    if composites.is_empty() && served.is_empty() && (current.is_empty() || menu.iter().any(|f| f.eq_ignore_ascii_case(current))) {
         return Cow::Borrowed(menu);
     }
     let composite_names: HashSet<&str> = composites.iter().map(String::as_str).collect();
     let mut families: Vec<String> = menu.iter().filter(|f| !composite_names.contains(f.as_str())).cloned().collect();
+    if !served.is_empty() {
+        families.extend_from_slice(served);
+        families.sort_by_cached_key(|f| f.to_lowercase());
+    }
     if !current.is_empty() && !families.iter().any(|f| f.eq_ignore_ascii_case(current)) {
         families.push(current.to_string());
     }
@@ -526,7 +544,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         (family.to_string(), style.to_string())
     };
     let menu = db.menu_family_list();
-    let families = glyph_families(&menu, &db.composite_font_names(), &family);
+    let families = glyph_families(&menu, &db.composite_font_names(), &db.served_families(), &family);
     let styles = db.styles(&family);
     let can_insert = can_insert(app);
     let mut panel =

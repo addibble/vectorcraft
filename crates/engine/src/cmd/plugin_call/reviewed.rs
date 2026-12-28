@@ -848,6 +848,7 @@ pub(super) const DENIED: &[&str] = &[
     "shape.drawTrail",
     "stroke.arrowheads.edit",
     "stroke.arrowheads.list",
+    "text.activateFont",
     "text.newTypeStyle",
     "text.similarFonts",
     "threeD.bevels.edit",

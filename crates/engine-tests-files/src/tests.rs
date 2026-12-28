@@ -50,6 +50,7 @@ mod flatten_placed_type;
 mod fontfiles;
 mod fontlist;
 mod glyphbounds;
+mod host_fonts;
 mod inline;
 mod interactivity;
 mod json_patch_images;

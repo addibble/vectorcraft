@@ -11,6 +11,11 @@
 //! interaction while the row under the pointer previews, one undo step per pick); a host that only picks a font
 //! reads the pick from a [`family_picker`] over its [`PickerHold`]. [`paint_family_sample`] and [`menu_sample`] set a sample of text in a family's own
 //! face.
+//!
+//! The families of a host's font indexes (RFC-0034) are listed by name, without a sample, until a face
+//! of them arrives (the picker's served rows); browsing fetches nothing (section 2.3): a family whose
+//! face for the selected type isn't loaded is neither previewed nor drawn as a sample
+//! ([`fetches`]). Picking one sets it, and the type set in it asks for its face.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -147,8 +152,9 @@ pub(crate) fn family_picker<'a>(
     settings: Bind<'a, FontPickerSettings>,
     filters: Bind<'a, FontFilters>,
     sets: &'a [FamilySet<'a>],
+    served: &'a [String],
 ) -> FontPicker<'a> {
-    configured_picker(label, family, sets).settings(settings).filters(filters).remember_popup_size(FONT_FAMILY_POPUP)
+    configured_picker(label, family, sets).served(served).settings(settings).filters(filters).remember_popup_size(FONT_FAMILY_POPUP)
 }
 
 /// The common picker over shared preferences, for returned table-cell components.
@@ -156,9 +162,10 @@ pub(crate) fn family_picker_with_store<'a>(
     label: impl Into<Label>,
     family: Bind<'a, String>,
     store: &'a dyn FontPickerStore,
+    served: &'a [String],
     sets: &'a [FamilySet<'a>],
 ) -> FontPicker<'a> {
-    configured_picker(label, family, sets).store(store)
+    configured_picker(label, family, sets).served(served).store(store)
 }
 
 /// The filter configuration shared by the standalone family pickers.
@@ -256,8 +263,9 @@ fn show_picker(
     let out = {
         let PickerHold { settings, filters, document, recently_added, library } = &mut hold;
         let sets = family_sets(document.as_deref(), recently_added, library);
+        let served = FontDb::global().served_families();
         let samples = sample_texts(sample);
-        family_picker(label, Bind::given(family.to_owned()), Bind::bound(settings), Bind::bound(filters), &sets)
+        family_picker(label, Bind::given(family.to_owned()), Bind::bound(settings), Bind::bound(filters), &sets, &served)
             .filter_layout(FilterLayout::Chips)
             .sample_texts(&samples)
             .show(ui)
@@ -321,8 +329,19 @@ pub(crate) fn font_fields(app: &mut VectorcraftApp, ui: &mut Ui) {
 }
 
 /// Sets `family` (and `style`, else the closest the family has) on the text the font fields act on, in
-/// the phase of the gesture.
+/// the phase of the gesture. A wheel's step onto a family that would fetch is not previewed, and the
+/// step before's preview is taken back, so the type shows the font it has (typing or another edit in
+/// progress is left as it is); the run's last step is set ([`fetches`]).
 pub(crate) fn apply_font(app: &mut VectorcraftApp, family: &str, style: Option<&str>, phase: Live) {
+    if phase != Live::Released && fetches(app, Some(family), style) {
+        // A picker's own preview is the picker's to end ([`apply_preview`]).
+        let own = app.session.active().and_then(|st| st.interaction.as_ref()).is_some_and(|it| it.label == PREVIEW_LABEL);
+        if app.font_preview_owner.is_none() && own {
+            app.session.cancel_interaction().ok();
+            app.sync_views();
+        }
+        return;
+    }
     if phase == Live::Released {
         if crate::panels::character::check_panel_preview_text_range(app).is_err() || crate::panels::character::text_editing_kept(app).is_err() {
             return;
@@ -364,6 +383,7 @@ pub(crate) fn apply_preview(app: &mut VectorcraftApp, owner: egui::Id, preview: 
 /// Show a character-format preview from `owner` without writing an undo step.
 pub(crate) fn apply_style_preview(app: &mut VectorcraftApp, owner: egui::Id, preview: Preview<serde_json::Value>) {
     match preview {
+        Preview::Shows(params) if fetches(app, params["font"].as_str(), params["style"].as_str()) => cancel_preview(app),
         Preview::Shows(params) => {
             if app.font_preview_owner.is_some_and(|previous| previous.widget != owner || !previous.owns(app)) {
                 cancel_preview(app);
@@ -392,6 +412,46 @@ pub(crate) fn apply_style_preview(app: &mut VectorcraftApp, owner: egui::Id, pre
         Preview::Ended if app.font_preview_owner.is_some_and(|previous| previous.widget == owner) => cancel_preview(app),
         _ => {}
     }
+}
+
+/// Would a font preview fetch a face? A family pick keeps each run's style unless given one.
+/// A style pick in Character keeps each run's family. Like [`style_command`], check the text
+/// before any earlier preview changed the faces or reflowed a story.
+fn fetches(app: &VectorcraftApp, family: Option<&str>, style: Option<&str>) -> bool {
+    use crate::panels::character as ch;
+    let db = FontDb::global();
+    match (family, style) {
+        (None, None) => return false,
+        (Some(f), Some(s)) => return db.is_unloaded_host_style(f, s),
+        (Some(f), _) if !db.is_source(f) => return false,
+        (None, _) if db.host_families().is_empty() => return false,
+        _ => {}
+    }
+    let unloaded = |st: &vectorcraft_doc::CharStyle| db.is_unloaded_host_style(family.unwrap_or(&st.font_family), style.unwrap_or(&st.font_style));
+    let Some(doc) = ch::preview_base(app) else { return false };
+    let (ids, range) = if let Some(story) = ch::text_story(app) {
+        (story, None)
+    } else if let Some((id, a, b)) = ch::text_editing_for_preview(app) {
+        (vec![id], (b > a).then_some(a..b))
+    } else {
+        (ch::selected_stories(app), None)
+    };
+    let mut found = false;
+    for id in ids {
+        let Some(vectorcraft_doc::NodeKind::Text(t)) = doc.node(id).map(|n| &n.kind) else { continue };
+        let mut at = 0;
+        for run in &t.runs {
+            let end = at + run.text.len();
+            if range.as_ref().is_none_or(|r| at < r.end && end > r.start) {
+                found = true;
+                if unloaded(&run.style) {
+                    return true;
+                }
+            }
+            at = end;
+        }
+    }
+    !found && ch::char_style(app).as_ref().is_some_and(unloaded)
 }
 
 /// Ends the preview of a picker that stopped showing (`FrameOutput::ended_previews`).
@@ -472,7 +532,7 @@ pub(crate) fn document_family_set(app: &mut VectorcraftApp) -> Arc<[String]> {
     let db = FontDb::global();
     let Some(state) = app.session.active() else { return Arc::from(Vec::new()) };
     let doc = state.interaction.as_ref().map_or(&state.doc, |interaction| &interaction.doc);
-    let key = FontsKey { uid: state.uid, doc: Arc::downgrade(doc), generation: db.generation() };
+    let key = FontsKey { uid: state.uid, doc: Arc::downgrade(doc), generation: db.generation(), host: db.host_generation() };
     if let Some((held, families)) = &app.canvas.document_families
         && *held == key
     {
@@ -545,6 +605,10 @@ fn sample_face_bytes(face: &FontFace) -> FaceBytes {
 /// colour. Nothing is painted until the face is ready.
 pub(crate) fn paint_family_sample(cx: &ContentPainterCx, rect: Rect, family: &str, style: &str, text: Option<&str>, on_white: bool) {
     let db = FontDb::global();
+    // A host's family not loaded yet has no sample (RFC-0034 section 2.3), rather than the fallback's.
+    if db.is_unloaded_host_style(family, style) {
+        return;
+    }
     let catalog = db.catalog();
     let state = match catalog.resolve(family, style) {
         Some((face, _)) => cx.document_face(&format!("font-sample/{}/{}", face.family, face.style), || {
