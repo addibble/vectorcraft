@@ -2052,8 +2052,8 @@ impl Renderer {
     }
 
     /// `art` with the colour adjustments inside it applied, then `outer` (its object's own) on
-    /// everything ([`effects::adjust`]), with `doc`'s swatches. Embedded images become recoloured
-    /// copies, cached with the decoded images under a key naming the adjustment.
+    /// everything ([`effects::adjust`]), with `doc`'s swatches. Images become recoloured copies, cached
+    /// with the decoded images under a key naming the adjustment.
     fn adjusted_art(&mut self, doc: &vectorcraft_doc::Document, mut art: Node, outer: Option<&effects::ColorMap>) -> Node {
         art.appearance.effects.retain(|e| !effects::is_adjustment(&e.id));
         let mut wanted: Vec<(String, String, u64, effects::ColorMap)> = vec![];
@@ -2065,8 +2065,14 @@ impl Renderer {
             outer,
             &swatches,
             &mut |key, map| {
+                // A link showing the missing-file placeholder looks broken whatever adjusts it.
+                if doc.images.get(key).is_some_and(|b| b.is_missing_placeholder()) {
+                    return None;
+                }
                 let mut h = std::hash::DefaultHasher::new();
-                std::hash::Hash::hash(&format!("{map:?}"), &mut h);
+                // The pixel cache holds one adjustment hash. Include the
+                // source key, which carries any adjustments inside this one.
+                std::hash::Hash::hash(&(key, format!("{map:?}")), &mut h);
                 let hash = std::hash::Hasher::finish(&h);
                 let derived = format!("{key}\u{0}adjust\u{0}{hash:016x}");
                 wanted.push((key.to_string(), derived.clone(), hash, map.clone()));

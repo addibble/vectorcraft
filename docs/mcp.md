@@ -29110,13 +29110,16 @@ Disable and Continue can't save the plug-in it turns off, this launch skips it a
 ## Colour adjustments
 
 Effect → Color Adjustments holds live effects that recolour what an object paints
-with (fills and strokes, gradient stops, type, gradient meshes, embedded images; on a group or layer every member),
+with (fills and strokes, gradient stops, type, gradient meshes, images, linked ones too; on a group or layer every member),
 each colour keeping its colour model: `adjust.brightnessContrast`, `adjust.curves` (`points` as `"x,y x,y …"` or
 `[[x, y], …]`, 0–255), `adjust.levels`, `adjust.hueSaturation`, `adjust.shiftToColor` and `adjust.temperatureTint`
 (`effect.list` documents their parameters). Apply them with `effect.apply` like any effect, or with `item` to recolour
 one fill or stroke; they stay editable (`effect.setParams`), export with the adjusted colours (an adjusted image as a
-recoloured copy) and become permanent with `effect.expandAppearance`. Patterns and the shadows and glows of raster
-effects keep their colours.
+recoloured copy, embedded: a linked image's no longer shows its file) and become permanent with
+`effect.expandAppearance`. The link itself stays as it is, and so does its file. A linked image whose file isn't loaded,
+only its preview, shows the preview recolored, exports as without the adjustment, and stops `effect.expandAppearance` with
+an error; one showing the missing-file placeholder keeps the placeholder's colors. Patterns and the shadows and glows of
+raster effects keep their colours. Edit Colors, an edit, leaves linked images alone.
 
 ## Vector halftone
 
@@ -32310,7 +32313,7 @@ With several tones the inks overprint: the result is the CMYK mix of their tints
 leave of the paper. An RGB or Lab tone has the inks `edit.colors.toCMYK` gives it, and a CMYK or gray one has its own.
 RGB black (`#000000`) is black ink alone here, since a tone stands for an ink.
 A colour links to one swatch at one tint, so a mix of several spot inks becomes process colour.
-Gradient stops, type, gradient meshes and embedded images are recoloured as by the other adjustments.
+Gradient stops, type, gradient meshes and images are recoloured as by the other adjustments.
 
 ```json
 {"name":"run_command","arguments":{"command":"effect.apply","params":{"effect":"addon.color.duotone","params":{"tones":[{"color":"#000000"},{"color":{"model":"cmyk","c":0,"m":0.5,"y":1,"k":0},"swatch":"Orange","curve":"0,0 50,70 100,100"}]}}}}

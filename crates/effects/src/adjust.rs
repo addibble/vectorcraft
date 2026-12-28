@@ -2,11 +2,11 @@
 //! Hue/Saturation, Shift to Color and Temperature/Tint.
 //!
 //! They recolour what an object paints with, non-destructively: its fills and strokes (solid
-//! colours and gradient stops), type, gradient meshes, embedded images and, on a group or layer,
-//! every member — through the colour visitor the Edit Colors commands use
+//! colours and gradient stops), type, gradient meshes, images (linked ones too) and, on a group or
+//! layer, every member — through the colour visitor the Edit Colors commands use
 //! ([`vectorcraft_doc::recolor`]). Each colour keeps its colour model. An effect on one fill or
 //! stroke recolours that paint only. [`adjust`] evaluates them, innermost first and each list in
-//! stack order; the renderer draws the result (caching recoloured copies of embedded images) and
+//! stack order; the renderer draws the result (caching recoloured copies of images) and
 //! [`crate::bake_document`] writes it for export, recoloured images as new embedded images.
 //! Pattern tiles, and the shadows and glows of raster effects, keep their colours.
 
@@ -403,15 +403,16 @@ fn from_hsl([h, s, l]: [f32; 3]) -> [f32; 3] {
     [hue(h + 1.0 / 3.0), hue(h), hue(h - 1.0 / 3.0)]
 }
 
-/// Gives the key of an embedded image recoloured by a map (`None`: leave it as it is).
+/// Gives the key of an image recoloured by a map (`None`: leave it as it is).
 pub type ImageHook<'a> = dyn FnMut(&str, &ColorMap) -> Option<String> + 'a;
 
 /// The live visitor: every colour through `map` (paints with their swatch links, the document's
-/// swatches being `swatches`), embedded images through the hook.
+/// swatches being `swatches`), images through the hook.
 struct Live<'a, 'b> {
     map: &'a ColorMap,
     swatches: &'a SwatchKinds<'b>,
     images: &'a mut ImageHook<'b>,
+    embed: bool,
 }
 
 /// `p`'s colours through `map` with their swatch links ([`ColorMap::apply_link`]).
@@ -430,13 +431,20 @@ impl ColorVisitor for Live<'_, '_> {
     fn image(&mut self, key: &str, _embedded_profile: bool, _masked: bool) -> Option<String> {
         (self.images)(key, self.map)
     }
+    fn linked_image(&mut self, im: &mut vectorcraft_doc::ImageObject) -> Option<String> {
+        let key = (self.images)(&im.key, self.map)?;
+        if self.embed {
+            im.link = None;
+        }
+        Some(key)
+    }
 }
 
 /// `n` with the colour adjustments in it applied, `None` when it has none: its members' first,
 /// then those of its fills and strokes on their paints, then its own followed by `outer` (the
 /// adjustments of an object `n` is the art of) on everything it paints, the crop marks that copies
 /// in it carry excepted ([`crate::marks::keeping_marks`]). The adjustment effects are gone from the
-/// result; embedded images take the keys `images` gives. `swatches` tells the document's global and
+/// result; images take the keys `images` gives. `swatches` tells the document's global and
 /// spot swatches apart ([`crate::addons::duotone::swatch_kind`]).
 /// `has_image` tells whether the document holds an image: an image whose color mask's pixels are
 /// missing is recoloured from its own pixels, as it is drawn without the adjustment.
@@ -447,10 +455,23 @@ pub fn adjust(
     images: &mut ImageHook<'_>,
     has_image: &dyn Fn(&str) -> bool,
 ) -> Option<Node> {
+    adjust_with(n, outer, swatches, images, has_image, false)
+}
+
+// The live drawing keeps links for the renderer. Expansion embeds each changed image
+// when its key changes, even when an unchanged neighbor already shows that key.
+fn adjust_with(
+    n: &Node,
+    outer: Option<&ColorMap>,
+    swatches: &SwatchKinds,
+    images: &mut ImageHook<'_>,
+    has_image: &dyn Fn(&str) -> bool,
+    embed: bool,
+) -> Option<Node> {
     let mut m: Option<Node> = None;
     if let Some(ch) = n.children() {
         for (i, c) in ch.iter().enumerate() {
-            if let Some(new) = adjust(c, None, swatches, images, has_image)
+            if let Some(new) = adjust_with(c, None, swatches, images, has_image, embed)
                 && let Some(slot) = m.get_or_insert_with(|| n.clone()).children_mut().and_then(|ch| ch.get_mut(i))
             {
                 *slot = Arc::new(new);
@@ -468,7 +489,7 @@ pub fn adjust(
         mm.appearance.effects.retain(|e| !is_adjustment(&e.id));
         show_color_masks(mm, has_image);
         crate::marks::keeping_marks(mm, |mm| {
-            recolor_node(mm, Reach::ALL, &mut Live { map: &map, swatches, images });
+            recolor_node(mm, Reach::ALL, &mut Live { map: &map, swatches, images, embed });
         });
     }
     m
@@ -501,11 +522,11 @@ fn adjust_rows(n: &Node, m: &mut Option<Node>, swatches: &SwatchKinds) {
     }
 }
 
-/// Whether `n` is an image that [`recolor_node`] recolours (embedded, not colorized, without
-/// pixels of its own) with a color mask made from its pixels.
+/// Whether `n` is an image that [`recolor_node`] recolours (embedded or linked, not colorized,
+/// without pixels of its own) with a color mask made from its pixels.
 fn recoloured_with_mask(n: &Node) -> bool {
     match (&n.kind, Document::color_mask_of(n)) {
-        (NodeKind::Image(im), Some(m)) => im.link.is_none() && n.extras().colorize.is_none() && m.made_for(im),
+        (NodeKind::Image(im), Some(m)) => n.extras().colorize.is_none() && m.made_for(im),
         _ => false,
     }
 }
@@ -517,7 +538,8 @@ fn holds_recoloured_with_mask(n: &Node) -> bool {
 
 /// Give each image in `n` that [`recoloured_with_mask`] counts its masked pixels as its own,
 /// without the mask, so [`recolor_node`] recolours the pixels it shows and the colors the mask
-/// hides stay hidden. An image whose masked pixels the document does not hold (`has_image`) is
+/// hides stay hidden. The masked pixels link to no file, as [`Document::shown_image`] draws them. An
+/// image whose mask hides nothing or whose masked pixels the document does not hold (`has_image`) is
 /// drawn from its own pixels ([`Document::shown_image`]): it keeps its key and loses the mask, so
 /// the recoloured copy is drawn the same way.
 fn show_color_masks(n: &mut Node, has_image: &dyn Fn(&str) -> bool) {
@@ -525,9 +547,11 @@ fn show_color_masks(n: &mut Node, has_image: &dyn Fn(&str) -> bool) {
         && let Some(masked) = Document::color_mask_of(n).map(|m| m.key.clone())
     {
         if let NodeKind::Image(im) = &mut n.kind
+            && masked != im.key
             && has_image(&masked)
         {
             im.key = masked;
+            im.link = None;
         }
         n.extras_mut().color_mask = None;
     }
@@ -546,8 +570,10 @@ fn color_mask_keys<'a>(n: &'a Node, out: &mut Vec<&'a str>) {
     }
 }
 
-/// [`adjust`] for export and Expand Appearance: recoloured embedded images become new images in
-/// `d` (named by their content), and a symbol instance stands for its symbol's art: `symbol_art`
+/// [`adjust`] for export and Expand Appearance: recoloured images become new embedded images in
+/// `d` (named by their content), those of linked images too, whose links stay with the images in
+/// the document; a linked image showing only its preview keeps its colors, so that no preview takes
+/// its file's place. A symbol instance stands for its symbol's art: `symbol_art`
 /// when given, otherwise the symbol's art with the instance's own appearance changes, stained by
 /// the instance's fill ([`vectorcraft_doc::symbol_overrides::instance_art`]).
 pub fn adjust_in_document(d: &mut Document, n: &Node, symbol_art: Option<Node>) -> Option<Node> {
@@ -572,8 +598,8 @@ pub(crate) fn adjust_noting_images(d: &mut Document, n: &Node, symbol_art: Optio
     color_mask_keys(src, &mut masked);
     masked.retain(|k| d.images.contains_key(*k));
     let recolored = RECOLORED.get();
-    let mut hook = |key: &str, map: &ColorMap| -> Option<String> {
-        let source = d.images.get(key)?;
+    let mut recolor = |key: &str, map: &ColorMap| -> Option<String> {
+        let source = d.images.get(key).filter(|b| !b.is_proxy())?;
         let from = source.bytes.clone();
         if let Some((_, copy)) = shared_copy(&from, map).filter(|(_, k)| k.as_ref().is_none_or(|k| d.images.contains_key(k))) {
             return copy;
@@ -602,7 +628,7 @@ pub(crate) fn adjust_noting_images(d: &mut Document, n: &Node, symbol_art: Optio
         }
         Some(k)
     };
-    adjust(src, None, &|name| kinds.get(name).copied(), &mut hook, &|key| masked.contains(&key))
+    adjust_with(src, None, &|name| kinds.get(name).copied(), &mut recolor, &|key| masked.contains(&key), true)
 }
 
 /// Maximum number of recent copies cached per embedded image.
