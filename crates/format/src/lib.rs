@@ -716,17 +716,6 @@ fn load_file_within(bytes: &[u8], max_nodes: usize, max_values: usize) -> Result
 
 /// The document of `file`, within the budgets of [`load_file_within`].
 fn load_unpacked(file: unpack::Unpacked<'_>, max_nodes: usize, max_values: usize) -> Result<NativeFile, FormatError> {
-    // The JSON reader stops at 128 levels (a document's objects use three each), the paths read
-    // at `MAX_READ_ANCHORS` anchors together, the document at `MAX_READ_NODES` objects, and the
-    // fields read before an object's type at `MAX_BUFFERED_VALUES` values. The preview and the
-    // PDF are skipped without being kept.
-    fn within_budgets<T>(max_nodes: usize, max_values: usize, read: impl FnOnce() -> T) -> T {
-        #[cfg(test)]
-        DOCUMENT_READS.with(|n| n.set(n.get() + 1));
-        vectorcraft_doc::geom::path::with_anchor_budget(vectorcraft_doc::geom::path::MAX_READ_ANCHORS, || {
-            vectorcraft_doc::node::with_node_budget(max_nodes, || vectorcraft_doc::node::with_buffered_value_budget(max_values, read))
-        })
-    }
     let read_error = |e| match e {
         ReadError::Json(e) => {
             let why = if e.to_string().contains("recursion limit") { format!("its objects are nested too deep ({e})") } else { e.to_string() };
@@ -780,6 +769,58 @@ fn load_unpacked(file: unpack::Unpacked<'_>, max_nodes: usize, max_values: usize
         }
         doc.images.insert(k, blob);
     }
+    let depth_notes = fix_read(&mut doc)?;
+    let profiles = f
+        .profiles
+        .into_iter()
+        .filter_map(|(name, icc)| Some((name, bytes_of(&icc)?)))
+        .map(|(name, icc)| match Arc::try_unwrap(icc) {
+            Ok(icc) => Ok((name, icc)),
+            Err(icc) => {
+                spare = spare.checked_sub(icc.len() as u64).ok_or(FormatError::TooBig)?;
+                Ok((name, icc.to_vec()))
+            }
+        })
+        .collect::<Result<_, FormatError>>()?;
+    Ok(NativeFile { doc, depth_notes, info, profiles })
+}
+
+/// Reads a document within the budgets of untrusted data.
+/// The JSON reader stops at 128 levels (a document's objects use three each), the paths read
+/// at `MAX_READ_ANCHORS` anchors together, the document at `MAX_READ_NODES` objects, and the
+/// fields read before an object's type at `MAX_BUFFERED_VALUES` values. The preview and the
+/// PDF are skipped without being kept.
+fn within_budgets<T>(max_nodes: usize, max_values: usize, read: impl FnOnce() -> T) -> T {
+    #[cfg(test)]
+    DOCUMENT_READS.with(|n| n.set(n.get() + 1));
+    vectorcraft_doc::geom::path::with_anchor_budget(vectorcraft_doc::geom::path::MAX_READ_ANCHORS, || {
+        vectorcraft_doc::node::with_node_budget(max_nodes, || vectorcraft_doc::node::with_buffered_value_budget(max_values, read))
+    })
+}
+
+/// A document read from its JSON in the form a file holds (each clip's clipping path first, as
+/// [`document_json`] gives it), within the budgets of a file's. [`fix_read`] then makes of it what
+/// opening a file does.
+pub fn read_document_json(value: serde_json::Value) -> Result<Document, FormatError> {
+    within_budgets(vectorcraft_doc::node::MAX_READ_NODES, vectorcraft_doc::node::MAX_BUFFERED_VALUES, || serde_json::from_value::<Document>(value))
+        .map_err(|e| FormatError::NotVectorcraft(e.to_string()))
+}
+
+/// `doc` as JSON in the form a file holds: each clip's clipping path first, with the overrides of
+/// symbol instances counted so. An object has the same place in it as in the `document` of a file
+/// saved in today's version; ruler guides are still in their layers, above the art, where a file
+/// lists them apart.
+pub fn document_json(mut doc: Document) -> Result<serde_json::Value, FormatError> {
+    put_clipping_paths(&mut doc, vectorcraft_doc::ClippingPathAt::First);
+    serde_json::to_value(&doc).map_err(encode_err)
+}
+
+/// What opening a file does to its document once read, after its images: an older version's data
+/// brought to today's, untrusted values made ones the app can hold (ids, ranges, depth, nothing
+/// beyond the canvas), and each clip's clipping path, first in the file, put on top of its art.
+/// Returns what it did to bring the document within the nesting caps and the canvas; a document
+/// whose artboards all lie beyond the canvas is an error.
+pub fn fix_read(doc: &mut Document) -> Result<Vec<String>, FormatError> {
     // Saved mid-edit by an older version: drop the opacity-mask editing layer. Those versions
     // removed it only as a top-level layer, so an id naming anything else is ignored.
     if doc.mask_edit.is_some_and(|me| !doc.layers.iter().any(|l| l.id == me.layer)) {
@@ -804,9 +845,9 @@ fn load_unpacked(file: unpack::Unpacked<'_>, max_nodes: usize, max_values: usize
     doc.tidy_views();
     doc.tidy_graph_designs();
     doc.raster_effects.add_around = doc.raster_effects.add_around.clamp(0.0, vectorcraft_doc::rastersettings::MAX_ADD_AROUND);
-    let mut depth_notes = vec![];
-    doc.limit_file_depth_noting(&mut depth_notes);
-    if !depth_notes.is_empty() {
+    let mut notes = vec![];
+    doc.limit_file_depth_noting(&mut notes);
+    if !notes.is_empty() {
         doc.forget_removed_objects();
     }
     // Untrusted: ruler guide nodes only directly in layers, above their art (after the depth limit:
@@ -830,13 +871,13 @@ fn load_unpacked(file: unpack::Unpacked<'_>, max_nodes: usize, max_values: usize
             doc.coord_limit()
         )));
     }
-    depth_notes.extend(beyond.note());
+    notes.extend(beyond.note());
     // The saved ruler guides become nodes on their layers (after the guides beyond the canvas are
     // dropped, and after `fix_next_id`: new ids start above the file's).
     doc.guides_into_nodes();
     // A clip's clipping path, first in the file, goes on top of its art, marked (after the ruler
     // guides become nodes: it goes under them).
-    put_clipping_paths(&mut doc, vectorcraft_doc::ClippingPathAt::Top);
+    put_clipping_paths(doc, vectorcraft_doc::ClippingPathAt::Top);
     // Plain layer art with no type, graph labels, named type styles or other stored
     // artwork has nothing for the three recursive type validators to normalize. Detect that
     // case during the required flag scan, and conservatively validate any mask or stored art.
@@ -881,19 +922,7 @@ fn load_unpacked(file: unpack::Unpacked<'_>, max_nodes: usize, max_values: usize
     doc.raster_effects_ppi = Some(doc.raster_effects_ppi).filter(|v| v.is_finite()).unwrap_or(72.0).clamp(1.0, 2400.0);
     // The conversions above bring an older document to today's version.
     doc.version = doc.version.max(vectorcraft_doc::FORMAT_VERSION);
-    let profiles = f
-        .profiles
-        .into_iter()
-        .filter_map(|(name, icc)| Some((name, bytes_of(&icc)?)))
-        .map(|(name, icc)| match Arc::try_unwrap(icc) {
-            Ok(icc) => Ok((name, icc)),
-            Err(icc) => {
-                spare = spare.checked_sub(icc.len() as u64).ok_or(FormatError::TooBig)?;
-                Ok((name, icc.to_vec()))
-            }
-        })
-        .collect::<Result<_, FormatError>>()?;
-    Ok(NativeFile { doc, depth_notes, info, profiles })
+    Ok(notes)
 }
 
 #[cfg(test)]

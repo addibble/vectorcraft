@@ -7,7 +7,7 @@ use craft_geom::{Affine, Point, Rect};
 use std::sync::Arc;
 
 /// The clipping child and separated paint excluded from its parent's geometry effects.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct ClipPaintBounds {
     pub clip: NodeId,
     #[serde(deserialize_with = "super::wire::counted_list")]

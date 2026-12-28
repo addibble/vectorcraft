@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// app that reads only a font's OpenType tables forms none of the ligatures its other tables have.
 /// Layout sets the characters by it until the text or what shapes it is edited
 /// ([`TextObject::source_spacing_in_use`]).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SourceSpacing {
     /// The Optical kerning of the file; `None` when it gives none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -22,7 +22,7 @@ pub struct SourceSpacing {
 }
 
 /// The Optical kerning after the characters of a file's type, by their bytes in the plain text.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OpticalSpacing {
     /// The characters with space added or taken off after them, in order, and that space in
     /// thousandths of an em. Unlisted characters have zero kerning unless it is unknown.

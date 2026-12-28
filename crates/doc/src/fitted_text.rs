@@ -34,7 +34,7 @@ const RUN: usize = 16;
 const MIN_LENGTH: f64 = 1e-2;
 
 /// The path that text follows, and how (see the module docs).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FittedPath {
     /// The path or compound path the text follows: another child of the text's group.
     pub path: NodeId,

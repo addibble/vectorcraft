@@ -61,7 +61,7 @@ impl Drop for CoordLimit {
 }
 
 /// The kind of canvas a document draws on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum CanvasKind {
     /// Coordinates within [`MAX_COORD`]; zoom in [`ZOOM_STANDARD`]. Every document made before

@@ -1886,6 +1886,90 @@ are given) with its ancestor `path`, and `limit` / `offset` page the list. A sco
 `nodes` instead of `layers` (each the summary the full tree gives it, sliced by `depth` / `childLimit`) plus
 `total`, the entries before paging; artboards, selection and history stay whole. `limit` / `offset` alone page the
 top layers (`layers` and `total`). Without these options the reply is the whole layer tree as before.
+When a summary is not enough, read the model itself a part at a time: `run_command document.query
+{path, limit?, offset?, depth?, layout?}` (or the `query_document` tool) answers a JSONPath
+([RFC 9535](https://www.rfc-editor.org/rfc/rfc9535)) over the model as `document.json` gives it and a saved file holds it
+(`$.artboards[*].name`, `$.layers[0].kind.children[?@.kind.type == 'path'].id`,
+`$..[?@.name == 'logo']`) with `{matches: [{path, pointer, value}], total}`, where `path` is the
+match's normalized path (`$['layers'][0]['kind']`), so a later query or `document.schema {at}`
+names it exactly, and `pointer` the same as a JSON Pointer, what `document.jsonPatch` takes; `limit`
+(default 100; `0` counts only) and `offset` page the matches, `depth` cuts each value at that many
+levels with what lies below summarized as `{…n keys}` or `[…n items]`, and an answer that would
+come to more than 1 MiB is an error asking for a narrower query. The limit counts the answer as
+its caller writes it, `layout: compact` (the default) or `pretty`; this server writes answers
+pretty-printed and runs every query so (`query_document`, `run_command`, batches), whatever
+`layout` says, so a query's answer is counted as the agent reads it (a query nested inside another
+command's own steps, other than a `command.batch`'s, is not told and counts compact). The three tools come from the
+shared `craft-jsonquery` crate (craft-libs), so other Craft apps offer the same ones. What the keys
+mean is
+`run_command document.schema {type?, at?, index?}` (or the `document_schema` tool): the model's
+JSON Schema, generated from its own types and doc comments, read one type at a time. Without
+arguments it describes `Document`, the root: each property with its type (`array of Artboard`,
+`map of ImageBlob`, `number | null`), default and description, and `types`, the named types the
+properties refer to, to describe next with `type`. `at` describes the type of the value at a
+JSONPath into the active document, an enum resolved to the variant the value's tag names, whether
+the tag is `type`, `kind`, `model` or `shape` (`kind` of a layer lists `children`, of a path lists
+`path`; a fill's paint lists the fields of its kind). `document.query` and `document.schema {at}`
+name a linked file outside the folders `--automation-read-root` gives as `document.json` does, by
+file name only. `index: true` lists every type with a line each.
+`document.schema` needs an open document only for `at`.
+To change the model where a command does not say it, `run_command document.jsonPatch {patch, label?}`
+(or the `patch_document` tool) applies a JSON Patch ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902))
+with JSON Pointer paths ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)): the `pointer` each
+`document.query` match carries (`/layers/0/kind/children/2/opacity`; `/-` appends to an array),
+operations `add`, `remove`, `replace`, `move`, `copy` and `test`, applied in order, all or none,
+the result loaded through the model as a file's document is read, so what the model cannot be,
+or what reading the saved file back would change (a value out of its range, art nested too deep),
+is refused whole and the document stays as it was. While `--automation-read-root` is in force,
+`document.jsonPatch` is refused whatever it changes (the JSON such a session is shown names linked
+files outside the read roots by file name only, so it is not the document's): use the
+document's commands instead. A field the model leaves out at its default is not in the JSON, so
+`add` sets it (`replace` and `test` need it present). When the object that would hold the field is
+left out as well (a type object's `area` with every option at its default), `add` the object with
+the field (`{"op": "add", "path": "…/area", "value": {"gutter": 12}}`).
+`test` compares numbers by value (`1` is `1.0`). A key no field of the model has, such as a
+misspelled one, is refused rather than dropped, and so is a value its field does not hold, which reading
+would clamp, cut or drop; a value written where the JSON leaves the field out at its default is named in the
+answer's `notes`; foreign data under `unknown` is kept as it is. The
+document's pictures (`/images`) are not patchable: their bytes are not in the JSON, so a patch that writes under `/images` is refused; use the picture commands. How the open
+document is viewed (`transparency_grid`, `last_view`, `layers_open`) is refused too: the session keeps it until a save. The
+document may grow to no more values, or levels of nesting, than a file's reader takes, so copies
+cannot double it without end, and a patch has at most 65536 operations. The same value limit
+applies to the history used to assign IDs. It counts the original, one group per addition or
+replacement and one per distinct group in each copy, even if later replaced. Ruler guides stay above
+their layer's art, so art added at the end of a layer that holds guides goes below them; a guide
+put anywhere but directly in a layer is refused, and so is removing every artboard. A patch waits
+until opacity-mask, symbol or Puppet Warp editing ends. It is one undo step (`label`, default
+Patch) and one journal entry, undone and replayed like any edit; isolation mode ends when the
+object isolated is gone. Each clip's clipping path is its first child in the JSON, as in a file, though
+the open document keeps it on top of its art: a pointer counts the members as the file does. (Ruler guides are
+nodes of their layers here, above the art, where a file lists them under `guides`.) `/canvas` changes as `document.setup {canvas}` changes it: to `infinite` always (such a document
+needs file version 6), to a standard canvas only when everything lies within its limit. Locked art
+changes as any other. An object or artboard added without an `id`, or a copy, gets a fresh id,
+as paste and duplicate give one. The original keeps its ID even if added earlier in the same patch or moved into a new group.
+Writing the same ID in place keeps that claim, including when replacing an entire object or artboard.
+Copying just the ID onto another object or artboard gives the recipient a fresh one if the owner remains.
+Moved connectors and dimensions keep their targets. Copying them together with their targets links the copies to each other, even if you move them onto separate layers in the same patch. Copying a layer that already contains several copies of a diagram keeps each diagram connected to its own shapes. Removing a target’s `id` to request a fresh one preserves those connections, including when a later
+update leaves that ID out. A connector or dimension copied without its target still follows the original
+when the original receives a fresh ID. For example, a second arrow copied from a duplicated diagram
+stays attached to the shape in that diagram. Copying just a shape’s ID leaves its connections intact.
+Updating a connector in place preserves its endpoints even after moving its ID to another object.
+A lowered `next_id` is raised again, and a deleted artboard's ID written back is replaced.
+A refused patch reserves no artboard IDs. An accepted patch reserves even the IDs you supplied
+for new artboards, so undoing it leaves those IDs taken. An open
+document that would read back from its file otherwise than it is (one imported, or made before a
+range was checked) is patched as reading makes it, and the answer's `notes` say what reading
+changed; what the patch itself puts out of range is still refused. The answer is `{applied,
+freshIds, newIds, newArtboardIds, notes?}` (`freshIds` counts `newIds`). Prefer a command where
+one exists (`swatch.update` reaches every paint that links the swatch; a patch changes the swatch
+alone).
+For Placement Options, `preserve: "subject"` and `preserve: "fit"` with `preserve_subject: true` mean the same thing.
+Saved files and queries use the second form so older readers can still open the file.
+`document.patch` and `document.jsonPatch` are for different callers. `document.patch` replaces, inserts, removes and
+orders whole objects by their ids, against the revision the caller's copy came from, and keeps locked
+art as it is: use it to write back art kept outside the app. `document.jsonPatch` changes any field of the
+model (artboards, styles, swatches, one property of one object) at a pointer into the document as it is
+now, with `test` to check what it expects there: use it after a `document.query`.
 `document.find` needs at least one filter and all given filters must match; matching
 ignores case, `name` is a substring of the Layers panel name, `text` a substring of type content and `kind` the
 exact panel label (`Layer`, `Group`, `Clip Group`, `Path`, `Compound Path`, `Type`, `Image`, `Rectangle`, ...).
@@ -2371,6 +2455,9 @@ cannot be captured, the press acts at once.
 | `run_command` | `{command, params?}` | Runs any command. Use it for everything without a dedicated tool. |
 | `inspect_document` | `{depth?, childLimit?, ids?, kind?, limit?, offset?}` | Artboards (with `color`, `#rrggbb`, for one with a background color), layer tree (ids, kinds, bounds, paint), selection, history, tool. A type node's `fill`, `stroke` and `strokeWidth` are the paint its characters show (its first run's); fills and strokes of the type object itself come as `objectFill`, `objectStroke` and `objectStrokeWidth`. Paint comes as a label (`"#ff0000"`, `"None"`, `"G1 40% (#ff9999)"` for a swatch at a tint); `paint.proxies` gives it as an object. The `historyNames` and `redoNames` lists give each step's English name as History shows it, with the objects it acted on ("Move Rectangle", "Move 3 Objects") when the step names them. |
 | `inspect_ui` | `{}` | UI state. Remote mode only. |
+| `query_document` | `{path, limit?, offset?, depth?}` | JSONPath (RFC 9535) over the document model: `{matches: [{path, pointer, value}], total}`, bounded, never past 1 MiB pretty-printed (see [Resource templates](#resource-templates)). |
+| `document_schema` | `{type?, at?, index?}` | The model's schema one type at a time: `Document` by default, a named `type`, the type of the value `at` a JSONPath, or the `index` of every type. |
+| `patch_document` | `{patch, label?}` | JSON Patch (RFC 6902) at JSON Pointers (RFC 6901) over the document model, all or none, one undo step and journal entry (`document.jsonPatch`; to change objects by their ids, run `document.patch`); see [Resource templates](#resource-templates). |
 | `select_tool` | `{tool}` | `selection`, `directSelection`, `groupSelection`, `sharedPoints`, `pen`, `rectangle`, `ellipse`, `polygon`, `star`, `lineSegment`, … |
 | `pointer_gesture` | `{events:[{kind,x,y,mods?,backquote?,pressure?,tiltX?,tiltY?,rotation?,wheel?,holdMs?}], tool?, mods?, backquote?}` | `kind` is one of `down`, `drag`, `up`, `move`, `doubleclick`, `tripleclick` (`doubleclick` follows the second click's `up`, and `tripleclick` the third's). `backquote` is the held state for each event; the top-level value supplies its default, and a `backquote` that is not a boolean is an error. Events go through the same path as the mouse. Headless, a `move` replies after the tool's highlight under the pointer is ready, including the Shape Builder's and the Live Paint Bucket's regions of a large selection, which the desktop app finds off the UI thread and highlights after the reply. The release of a Shape Builder click or drag over such a selection replies once the merge is applied, headless and in the desktop app, which computes the merge off the UI thread. In the desktop app, a gesture sent before then is made after the merge, and its reply comes once it is made; a command that can edit, select, save or redraw the documents (a preference, the proof and separations views), sent before then, waits for the merge and runs after it. |
 | `pointer_gesture` | `{events:[{kind,x,y,mods?,backquote?,pressure?,tiltX?,tiltY?,rotation?,wheel?,holdMs?}], tool?, mods?, backquote?}` | `kind` is one of `down`, `drag`, `up`, `move`, `doubleclick`, `tripleclick` (`doubleclick` follows the second click's `up`, and `tripleclick` the third's). `backquote` is the held state for each event; the top-level value supplies its default. Events go through the same path as the mouse. Headless, a `move` replies after the tool's highlight under the pointer is ready, including the Shape Builder's and the Live Paint Bucket's regions of a large selection, which the desktop app finds off the UI thread and highlights after the reply. Remote, the events wait until the keys and other input sent before them (`press_key`, `type_text`) have reached the app, so a key pressed between two calls of one drag applies before the release. When that input is dropped because the document, a dialog or the focus changed first, the call fails and its events are not sent. The release of a Shape Builder click or drag over such a selection replies once the merge is applied, headless and in the desktop app, which computes the merge off the UI thread. In the desktop app, a gesture sent before then is made after the merge, and its reply comes once it is made; a command that can edit, select, save or redraw the documents (a preference, the proof and separations views), sent before then, waits for the merge and runs after it. |

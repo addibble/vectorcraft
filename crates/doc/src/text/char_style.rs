@@ -3,7 +3,7 @@ use super::{Affine, Appearance, AppearanceItem, Color, Dash, Deserialize, FillLa
 use crate::color::ContourGradient;
 
 /// Character attributes (the Character panel).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CharStyle {
     pub font_family: String,
     #[serde(default = "regular")]
@@ -271,7 +271,7 @@ pub struct CharStyle {
 /// interface. Characters that still have such a value follow their styles, and get it back when a
 /// redefined style, another paragraph style or Clear Overrides leaves the attribute unset. Setting
 /// the attribute on the characters clears it here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct NewTypeDefaults {
     /// As [`CharStyle::language`] holds it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -299,7 +299,7 @@ impl<'de> Deserialize<'de> for NewTypeDefaults {
 /// The East Asian glyph form characters are drawn in ([`CharStyle::glyph_form`]): the font's
 /// default glyphs, or the glyphs one OpenType feature substitutes. One form at a time.
 /// <https://learn.microsoft.com/en-us/typography/opentype/spec/featurelist>
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum GlyphForm {
     /// The font's default glyphs.
@@ -395,7 +395,7 @@ impl GlyphForm {
 /// A glyph chosen for one character ([`CharStyle::glyph_alternate`]): the glyph id and the face it
 /// belongs to, named by its PostScript name and version string, so that a glyph id is never used
 /// in another font or another version of the font.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GlyphChoice {
     /// The character the glyph is drawn for.
     pub ch: char,
@@ -413,7 +413,7 @@ pub struct GlyphChoice {
 /// height of its OS/2 table), or its ideographic character face (ICF, OpenType's `icfb` and
 /// `icft` baselines). Layout sets the characters at the em size at which the chosen height equals
 /// the font size; with a font that has no such value, the size measures the em box.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum FontHeightReference {
     #[default]
@@ -427,7 +427,7 @@ pub enum FontHeightReference {
 /// the Western, Arabic-Indic and Eastern Arabic-Indic sets drawn in one of them or in the digits
 /// of an Indic script. The text keeps the digits that were typed; only the glyphs change (like
 /// All Caps).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Digits {
     /// Each digit as typed.
@@ -533,7 +533,7 @@ impl Digits {
 /// baseline, at the top (right, in vertical type), centre or bottom (left) of the ideographic
 /// em boxes, or at the top (right) or bottom (left) of the ideographic character faces (ICF, the
 /// average box of the ideographs inside the em box: OpenType's `icft` and `icfb` baselines).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CharAlign {
     #[default]
@@ -546,7 +546,7 @@ pub enum CharAlign {
 }
 
 /// Superscript or subscript proportions in percent of the font size (Document Setup → Type).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ScriptMetrics {
     /// Glyph size.
     pub size: f64,
@@ -578,7 +578,7 @@ impl Default for ScriptMetrics {
 
 /// Character position (Character panel Superscript / Subscript). The proportions are the
 /// document's when the position is applied, and follow later Document Setup changes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CharPosition {
     #[default]
@@ -689,7 +689,7 @@ fn is_fifty(v: &f64) -> bool {
 /// each line set flush left (top, in vertical type), centered or flush right (bottom), or spread
 /// to the block's length with the last line set flush left, centered or flush right, or spread as
 /// well. Auto is the default and sets the lines as [`WarichuAlign::JustifyLeft`] does.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum WarichuAlign {
     #[default]

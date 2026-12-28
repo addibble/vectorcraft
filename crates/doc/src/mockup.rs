@@ -32,7 +32,7 @@ const MIN_SIZE: f64 = 1e-3;
 const MAX_REACH: f64 = 100.0;
 
 /// Where artwork lies on its surface. The surface runs from 0 to 1 on both axes.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Placement {
     /// The artwork's center.
     pub x: f64,
@@ -89,7 +89,7 @@ pub struct Relief {
 }
 
 /// The photo that a [`Relief`] was read from, seen from the crop of it that the mockup shows now.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Uncropped {
     /// Maps shares of the crop's width and height to shares of the whole photo's.
     pub map: Affine,
@@ -134,7 +134,7 @@ impl Shift<'_> {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 struct ReliefWire {
     columns: usize,
     rows: usize,
@@ -166,8 +166,22 @@ impl<'de> Deserialize<'de> for Relief {
     }
 }
 
+/// The schema of a [`Relief`] is its file form's ([`ReliefWire`]).
+impl schemars::JsonSchema for Relief {
+    fn schema_name() -> String {
+        "Relief".into()
+    }
+    fn json_schema(g: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut s = ReliefWire::json_schema(g);
+        if let schemars::schema::Schema::Object(o) = &mut s {
+            o.metadata().description = Some("How the artwork of a mockup shifts over the relief of its photo.".into());
+        }
+        s
+    }
+}
+
 /// The surface of a mockup and the artwork's place on it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MockupSpec {
     /// The surface's corners on the photo, as shares of its width and height: top left, top right,
     /// bottom right, bottom left.

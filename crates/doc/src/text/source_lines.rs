@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// hyphenates by rules of its own, and the fonts a file carries have no kerning. Layout breaks the
 /// lines here while what decides them is as the file had it ([`TextObject::source_lines_in_use`])
 /// and they still fit the room there is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SourceLines {
     /// The byte of the plain text each line ends before, in order. A line's trailing spaces and a
     /// forced line break are its own; so is the `\n` that ends its paragraph.

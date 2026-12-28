@@ -24,11 +24,12 @@ visual-box-count = []
 image-room = []
 
 [dependencies]
-craft-geom = { workspace = true }
+craft-geom = { workspace = true, features = ["schemars"] }
 # Resolve filled Repeater boundaries, including intersecting and canceling contours.
 craft-pathops = { workspace = true }
 vectorcraft-color = { workspace = true }
 kurbo = { workspace = true }
+schemars = { workspace = true }
 image = { workspace = true }
 # Image headers (PNG and JPEG sizes, `pixels::header_size`) and CMYK JPEG inks (`cmyk`).
 craft-image-codecs = { workspace = true }

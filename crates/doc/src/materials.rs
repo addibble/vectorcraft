@@ -18,7 +18,7 @@ pub enum MaterialMapRole {
 }
 
 /// A texture image stored by content in the document's image resources.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialMap {
     pub key: String,
@@ -27,7 +27,7 @@ pub struct MaterialMap {
     pub linear: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum MaterialAlpha {
     #[default]
@@ -37,7 +37,7 @@ pub enum MaterialAlpha {
     Blend,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum MaterialWrap {
     #[default]
@@ -48,7 +48,7 @@ pub enum MaterialWrap {
 
 /// The material values copied into an object's 3D effect when applying a library entry.
 /// Absent base color retains the object's original paint.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct SurfaceMaterial {
     pub roughness: f64,
@@ -383,7 +383,7 @@ impl SurfaceMaterial {
 }
 
 /// The source of a material downloaded from a library or imported from an asset package.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MaterialSource {
     pub provider: String,
@@ -394,7 +394,7 @@ pub struct MaterialSource {
 
 /// An editable entry in the document's Materials library. Applying it copies its surface values
 /// into the effect, so deleting a library entry does not remove a material already used on art.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialPreset {
     pub name: String,

@@ -154,7 +154,7 @@ impl Document {
 
 /// A linked file: an image object shows the file at `path` (File → Place with Link) and the
 /// document saves only a preview of it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LinkInfo {
     /// The file's absolute path.
     pub path: String,
@@ -196,7 +196,7 @@ pub struct LinkInfo {
 /// A rectangle of an image as fractions of its width and height, from its top left: an IPTC
 /// image region's boundary in relative units
 /// (<https://iptc.org/std/photometadata/specification/IPTC-PhotoMetadata#image-region>).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImageRegion {
     pub left: f64,
     pub top: f64,
@@ -349,7 +349,7 @@ impl From<&str> for LinkInfo {
 
 /// [`ImageObject::link`] from a link object or, as files saved before links had details, a path.
 pub(crate) fn de_link<'de, D: Deserializer<'de>>(d: D) -> Result<Option<LinkInfo>, D::Error> {
-    #[derive(Deserialize)]
+    #[derive(Deserialize, schemars::JsonSchema)]
     #[serde(untagged)]
     enum Repr {
         Path(String),
@@ -605,7 +605,7 @@ pub struct PlacementOptions {
 
 /// [`PlacementOptions`] as saved. [`Preserve::Subject`] is written as `fit` with `preserve_subject` set:
 /// builds without it read Fit and ignore the flag, and builds with it read Subject back.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 struct PlacementOptionsFile {
     #[serde(default)]
     preserve: Preserve,
@@ -633,8 +633,23 @@ impl From<PlacementOptionsFile> for PlacementOptions {
     }
 }
 
+/// The schema of [`PlacementOptions`] is its file form's ([`PlacementOptionsFile`]).
+impl schemars::JsonSchema for PlacementOptions {
+    fn schema_name() -> String {
+        "PlacementOptions".into()
+    }
+    fn json_schema(g: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut s = PlacementOptionsFile::json_schema(g);
+        if let schemars::schema::Schema::Object(o) = &mut s {
+            o.metadata().description =
+                Some("Links panel → Placement Options: how a file read again (Relink, Update Link) takes the place of the art it replaces.".into());
+        }
+        s
+    }
+}
+
 /// What a relinked image keeps of the art it replaces.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Preserve {
     /// Its scale (relative to each file's 100% size), rotation and position.
@@ -675,7 +690,7 @@ impl Preserve {
 }
 
 /// A point of the 3×3 alignment grid, row by row from the top left.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Align {
     TopLeft,

@@ -53,7 +53,7 @@ const MIN_DEFAULT_CELL_SIDE: f64 = 0.01;
 pub const MAX_REPEATER_SHIFT: f64 = 1000.0;
 
 /// The geometry that places a Repeater's copies.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum RepeaterGeometry {
     #[default]
@@ -90,7 +90,7 @@ impl RepeaterGeometry {
 
 /// Which alternate copies are flipped. Rows and columns are counted from the cell at the
 /// boundary's center, so the flips stay symmetric about it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RepeaterFlips {
     /// Every other row is flipped horizontally.
@@ -108,7 +108,7 @@ pub struct RepeaterFlips {
 }
 
 /// The options of a Repeater's Grid layout. Lengths are in points, in the grid's own frame.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RepeaterGrid {
     #[serde(default, skip_serializing_if = "crate::skip::is_default")]
@@ -435,7 +435,7 @@ impl RepeaterGrid {
 }
 
 /// A boundary's outline after its live shape effects, and the effects of the containing object.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BoundaryDistortion {
     pub outline: Option<(craft_geom::PathData, FillRule)>,
     pub effects: Vec<crate::Effect>,

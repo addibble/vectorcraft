@@ -36,6 +36,7 @@ pub(crate) mod distortcmds;
 mod docinfo;
 mod docmenu;
 pub(crate) mod docsetup;
+mod document_json;
 pub mod documentfonts;
 mod draw2;
 mod edit;
@@ -400,6 +401,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(bookmarks::specs());
         v.extend(actionstudio::specs());
         v.extend(patch::specs());
+        v.extend(document_json::specs());
         v.extend(clipboard::specs());
         v.extend(recolor::specs());
         v.extend(fileio::specs());

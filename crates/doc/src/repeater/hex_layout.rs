@@ -19,7 +19,7 @@ const HALF_STEP: f64 = 50.0;
 const ROUNDING: f64 = 1e-9;
 
 /// Which way the tiles of a hex grid line up.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum HexLayout {
     /// By row for a cell at least as tall as it is wide, otherwise by column.
@@ -32,7 +32,7 @@ pub enum HexLayout {
 }
 
 /// The hex grid of a Repeater's Grid layout.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HexGrid {
     /// Which way the tiles line up.

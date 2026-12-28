@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// A graphic style library: its name, its styles and the patterns and brushes they paint with.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StyleLibrary {
     pub name: String,
     #[serde(default)]

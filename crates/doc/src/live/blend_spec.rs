@@ -10,7 +10,7 @@ use crate::Node;
 // =====================================================================================
 
 /// Blend Options → Spacing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum BlendSpacing {
     /// Step count chosen from the colour difference (or the distance when colours match).
@@ -23,7 +23,7 @@ pub enum BlendSpacing {
 }
 
 /// Blend Options → Orientation.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum BlendOrientation {
     #[default]
@@ -32,7 +32,7 @@ pub enum BlendOrientation {
 }
 
 /// Distribution of blend steps, as offered by the Blend panel's Type menu.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum BlendEaseType {
     #[default]
@@ -54,7 +54,7 @@ impl BlendEaseType {
 }
 
 /// Blend panel Type and Ramp. Ramp is a fraction from 0 (even) to 1.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BlendEase {
     #[serde(default)]
     pub kind: BlendEaseType,
@@ -88,7 +88,7 @@ impl BlendEase {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BlendSpec {
     #[serde(default)]
     pub spacing: BlendSpacing,
@@ -282,7 +282,7 @@ impl Node {
 }
 
 /// How the closed contours of two neighboring keys were matched.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BlendPairMatches {
     /// The two keys, in blend order. These IDs identify the pair when the blend has unique nonzero
     /// key IDs. Generated copies with ambiguous IDs can use a complete match list in pair order.
@@ -316,7 +316,7 @@ impl BlendPairMatches {
 }
 
 /// A place where a closed contour is split to gain an anchor.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BlendSplit {
     /// The segment of the contour before it is split, counted from the anchor it starts from.
     pub segment: u32,
@@ -325,7 +325,7 @@ pub struct BlendSplit {
 }
 
 /// How one closed contour of a key was matched to the paired contour of the next key.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BlendMatch {
     /// Which pair of contours of the two keys this is, counting every pair the keys' contours
     /// form, in the order they pair.
@@ -365,7 +365,7 @@ pub struct BlendMatch {
 }
 
 /// Which open contour was folded to pair with a closed contour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum BlendFold {
     /// The first contour. True if the fold starts at its last drawn anchor.
@@ -393,7 +393,7 @@ impl BlendSpec {
 }
 
 /// The Blend panel's Create Spine setting: whether a new blend gets a spine.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum BlendSpineMode {
     /// The usual rule: every new blend gets a spine, the straight lines between its key centers.
@@ -428,7 +428,7 @@ impl BlendSpineMode {
 }
 
 /// Blend Options set with no blend selected: what new blends start with.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BlendDefaults {
     #[serde(default)]
     pub spacing: BlendSpacing,

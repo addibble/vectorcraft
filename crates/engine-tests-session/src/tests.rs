@@ -14,6 +14,7 @@ use vectorcraft_tools::{PointerEvent, PointerKind, ToolKey};
 mod actionset;
 mod cmdsplit;
 mod containers;
+mod document_json;
 mod escape_during_drag;
 mod globaledit;
 mod history_bookmarks;

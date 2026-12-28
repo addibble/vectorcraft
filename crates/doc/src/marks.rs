@@ -46,7 +46,7 @@ impl Drop for MarkedFramesLeftOut {
 }
 
 /// Trim mark style (the preference `japaneseCropMarks` picks Japanese).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum MarkStyle {
     /// One line per edge at each corner, set off from the trim box.

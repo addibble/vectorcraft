@@ -39,19 +39,36 @@ pub struct KinsokuSet {
 }
 
 /// [`KinsokuSet`] as saved: each category of single characters as one string.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct KinsokuSetFile {
     #[serde(default, deserialize_with = "read_name")]
     name: String,
+    /// Cannot Start Line: the characters that never start a line, as one string.
     #[serde(default, deserialize_with = "read_category")]
     cannot_start: String,
+    /// Cannot End Line: the characters that never end a line, as one string.
     #[serde(default, deserialize_with = "read_category")]
     cannot_end: String,
+    /// Hanging Punctuation: the characters that Burasagari lets hang outside a line's end, as one string.
     #[serde(default, deserialize_with = "read_category")]
     hanging: String,
+    /// Bunri-Kinshi: sequences of characters that a line never breaks inside while Bunri-Kinshi is on.
     #[serde(default, deserialize_with = "read_sequences")]
     inseparable: Vec<String>,
+}
+
+impl schemars::JsonSchema for KinsokuSet {
+    fn schema_name() -> String {
+        "KinsokuSet".into()
+    }
+    fn json_schema(g: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut s = KinsokuSetFile::json_schema(g);
+        if let schemars::schema::Schema::Object(o) = &mut s {
+            o.metadata().description = Some("A custom Kinsoku Shori set (Type › Kinsoku Shori Settings…).".into());
+        }
+        s
+    }
 }
 
 /// The most characters of a name read from a file, spaces around it included; a longer name is

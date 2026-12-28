@@ -10,7 +10,7 @@ use crate::Color;
 
 /// How the mix between two stops passes through a midpoint off center (the Gradient panel's
 /// Midpoints). A centered midpoint gives the same mix either way.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, schemars::JsonSchema)]
 pub enum MidpointCurve {
     /// Evenly from the first stop to the midpoint and evenly on to the next stop.
     #[default]

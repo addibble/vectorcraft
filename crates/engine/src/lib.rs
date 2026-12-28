@@ -14,6 +14,7 @@ use vectorcraft_font::{
 
 pub mod cmd;
 pub mod concept_vector;
+pub mod document_json;
 pub mod file_access;
 mod font_audit;
 pub mod font_auto_kern;

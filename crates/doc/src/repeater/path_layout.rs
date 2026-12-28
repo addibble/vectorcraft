@@ -9,7 +9,7 @@ use crate::repeater_path::{PathPlacement, PathSpacing, covering_steps, offset_gu
 
 /// The guide shape before offsets or placement. Default means the boundary for Along Path
 /// and a horizontal line for Offset Path.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum GuideShape {
     #[default]
@@ -20,7 +20,7 @@ pub enum GuideShape {
 }
 
 /// Where copies sit on a guide.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum PathMode {
     #[default]
@@ -33,7 +33,7 @@ pub enum PathMode {
 pub const MIN_FIXED_SEGMENT_GAP: f64 = 0.001;
 
 /// Options shared by the path geometries. Distances are points in the Repeater's frame.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RepeaterPath {
     pub mode: PathMode,

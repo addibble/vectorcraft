@@ -52,11 +52,11 @@ impl MojikumiClass {
 
 /// The allowed spacing for a pair, and when to adjust it relative to other pairs.
 /// A lower priority number is adjusted before a higher one.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "SpacingValues", into = "SpacingValues")]
 pub struct MojikumiSpacing(SpacingValues);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 struct SpacingValues {
     minimum: u16,
     desired: u16,
@@ -248,7 +248,7 @@ impl TryFrom<SpacingValues> for MojikumiSpacing {
 }
 
 /// A document's named custom set. Pairs without a rule take the spacing of its base preset.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MojikumiSet {
     pub name: String,

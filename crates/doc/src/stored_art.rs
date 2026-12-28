@@ -10,6 +10,102 @@ use super::limits::MAX_NEXT_ID;
 use super::placed_document::RESOURCE_PREFIX;
 use super::{Document, Node, NodeId, NodeKind, OpacityMask, VariantLookup};
 
+/// Which group in a patch supplied an object's ID and its links.
+#[derive(Clone, Copy, Default)]
+pub struct PatchOrigin {
+    /// Group that assigned this ID. Earlier claims win collisions.
+    pub claim: usize,
+    /// Group the outgoing links belong to, independent of ID edits.
+    pub group: usize,
+    /// ID removed to request a fresh one, still named by links in this art.
+    pub removed: Option<NodeId>,
+}
+
+impl From<usize> for PatchOrigin {
+    fn from(operation: usize) -> Self {
+        Self { claim: operation, group: operation, ..Self::default() }
+    }
+}
+
+impl From<bool> for PatchOrigin {
+    fn from(added: bool) -> Self {
+        usize::from(added).into()
+    }
+}
+
+/// One slot per stored object, in visit order throughout renumbering.
+struct PatchObject {
+    scope: usize,
+    id: NodeId,
+    origin: PatchOrigin,
+    fresh: bool,
+}
+
+/// One referenced ID in one scope. The groups claiming it and the groups
+/// using it need not coincide, e.g. when only the connector was copied.
+#[derive(Default)]
+struct PatchTarget {
+    ids: HashMap<usize, NodeId>,
+    users: Vec<usize>,
+}
+
+impl PatchTarget {
+    fn resolve(&mut self, copies: &[(usize, usize)]) {
+        let users = std::mem::take(&mut self.users);
+        if self.ids.is_empty() || users.iter().all(|g| self.ids.contains_key(g)) {
+            return;
+        }
+        // Only this target's history is live. Each group contributes at
+        // most one branch and one cached answer, shared by all its users.
+        let parent = |g: usize| copies.get(g).copied().filter(|&(op, p)| op != 0 && p < g);
+        let mut next = HashMap::new();
+        let mut first = usize::MAX;
+        for &claim in self.ids.keys() {
+            let mut group = claim;
+            while let Some((op, source)) = parent(group) {
+                if next.insert((source, op), group).is_some() {
+                    break;
+                }
+                group = source;
+            }
+            first = first.min(group);
+        }
+        let mut held = HashMap::new();
+        let mut path = vec![];
+        let ids = std::mem::take(&mut self.ids);
+        for user in users {
+            if let Some(&id) = ids.get(&user) {
+                self.ids.insert(user, id);
+                continue;
+            }
+            // Replay the link's copies in order. Follow a branch only
+            // when the same operation also copied its current target.
+            let mut group = user;
+            let mut target = loop {
+                if let Some(&known) = held.get(&group) {
+                    break known;
+                }
+                let Some((op, source)) = parent(group) else {
+                    break if ids.contains_key(&group) { group } else { first };
+                };
+                path.push((group, op));
+                group = source;
+            };
+            for (group, op) in path.drain(..).rev() {
+                if let Some(&child) = next.get(&(target, op)) {
+                    target = child;
+                }
+                held.insert(group, target);
+            }
+            if let Some(&id) = ids.get(&target) {
+                self.ids.insert(user, id);
+            }
+        }
+        #[cfg(test)]
+        tests::PATCH_HISTORY.set(tests::PATCH_HISTORY.get().max(next.len() + held.len()));
+    }
+}
+
 /// The art a stored object belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StoredRoot {
@@ -198,23 +294,7 @@ fn new_ids<'a>(trees: impl IntoIterator<Item = (&'a Node, &'a Node)>) -> HashMap
 /// ([`shows_placed_art`]). Only the nodes on the way to a change are copied.
 fn follow_links_in(old: &Node, new: &mut Arc<Node>, ids: &HashMap<NodeId, NodeId>, art_root: bool) {
     let renamed = |id: NodeId| ids.get(&id).copied().unwrap_or(id);
-    let mut connector = new.extras().connector;
-    for link in connector.iter_mut().flat_map(|c| [&mut c.start, &mut c.end]).flatten() {
-        link.object = renamed(link.object);
-    }
-    let source = new.extras().dimension.as_ref().and_then(|d| d.source.as_ref()).and_then(|was| {
-        let mut source = was.clone();
-        source.map_nodes(renamed);
-        (source != *was).then_some(source)
-    });
-    if connector != new.extras().connector {
-        Arc::make_mut(new).extras_mut().connector = connector;
-    }
-    if source.is_some()
-        && let Some(dimension) = Arc::make_mut(new).extras_if_any().and_then(|e| e.dimension.as_mut())
-    {
-        dimension.source = source;
-    }
+    rename_links(new, renamed);
     if let (Some(was), Some(is)) = (&old.extras().mask, &new.extras().mask) {
         let mut art = Arc::clone(&is.art);
         follow_links(&was.art, &mut art);
@@ -238,6 +318,52 @@ fn follow_links_in(old: &Node, new: &mut Arc<Node>, ids: &HashMap<NodeId, NodeId
         }
         if !Arc::ptr_eq(&child, is)
             && let Some(slot) = Arc::make_mut(new).children_mut().and_then(|c| c.get_mut(i))
+        {
+            *slot = child;
+        }
+    }
+}
+
+/// Update just this object's connector and dimension references.
+fn rename_links(new: &mut Arc<Node>, renamed: impl Fn(NodeId) -> NodeId) {
+    let mut connector = new.extras().connector;
+    for link in connector.iter_mut().flat_map(|c| [&mut c.start, &mut c.end]).flatten() {
+        link.object = renamed(link.object);
+    }
+    let source = new.extras().dimension.as_ref().and_then(|d| d.source.as_ref()).and_then(|was| {
+        let mut source = was.clone();
+        source.map_nodes(renamed);
+        (source != *was).then_some(source)
+    });
+    if connector != new.extras().connector {
+        Arc::make_mut(new).extras_mut().connector = connector;
+    }
+    if source.is_some()
+        && let Some(dimension) = Arc::make_mut(new).extras_if_any().and_then(|e| e.dimension.as_mut())
+    {
+        dimension.source = source;
+    }
+}
+
+fn remap_links(n: &mut Arc<Node>, count: &mut usize, rename: &impl Fn(usize, NodeId) -> NodeId) {
+    let i = *count;
+    *count += 1;
+    rename_links(n, |id| rename(i, id));
+    if let Some(is) = &n.extras().mask {
+        let mut art = Arc::clone(&is.art);
+        remap_links(&mut art, count, rename);
+        if !Arc::ptr_eq(&art, &is.art)
+            && let Some(m) = Arc::make_mut(n).extras_if_any().and_then(|e| e.mask.as_mut())
+        {
+            m.art = art;
+        }
+    }
+    for i in 0..n.children().map_or(0, Vec::len) {
+        let Some(is) = n.children().and_then(|c| c.get(i)) else { break };
+        let mut child = Arc::clone(is);
+        remap_links(&mut child, count, rename);
+        if !Arc::ptr_eq(&child, is)
+            && let Some(slot) = Arc::make_mut(n).children_mut().and_then(|c| c.get_mut(i))
         {
             *slot = child;
         }
@@ -918,6 +1044,141 @@ impl Document {
         total
     }
 
+    /// After the document was rewritten whole from its JSON (a JSON Patch over its saved form):
+    /// gives every stored object, the layer tree's included, whose id is 0, past the id range, or
+    /// taken by a slice or by another object a new id, as paste and duplicate give a copy one.
+    /// Objects claim IDs in order of introduction, breaking ties in visiting order.
+    /// `origin` returns a [`PatchOrigin`] or simply zero for an original and
+    /// the operation number for a new object, given each
+    /// object's JSON Pointer into the document's JSON (`/layers/0/kind/children/2`,
+    /// `/symbols/1/art`, `/layers/0/mask/art`). Answers the new IDs in allocation order, or `None`,
+    /// with nothing changed, when the id range has too few left.
+    pub fn give_fresh_ids<O: Into<PatchOrigin>>(&mut self, origin: impl Fn(&str) -> O) -> Option<Vec<NodeId>> {
+        self.give_fresh_ids_in_patch(|p| origin(p).into(), &[])
+    }
+
+    /// As [`Self::give_fresh_ids`], with each group's (copy operation, source
+    /// group) in chronological order. Zero denotes the original document.
+    pub fn give_fresh_ids_in_patch(&mut self, origin: impl Fn(&str) -> PatchOrigin, copies: &[(usize, usize)]) -> Option<Vec<NodeId>> {
+        // Layers share scope zero, so a move can split a copy across them.
+        // Each definition and each mask uses its art root's one-based visit
+        // position. These stay distinct even while IDs still collide.
+        fn walk(n: &Node, pointer: &mut String, scope: usize, f: &mut dyn FnMut(&Node, &str, usize) -> usize) {
+            let next_scope = f(n, pointer, scope);
+            let len = pointer.len();
+            if let Some(m) = &n.extras().mask {
+                pointer.push_str("/mask/art");
+                walk(&m.art, pointer, next_scope, f);
+                pointer.truncate(len);
+            }
+            let key = match &n.kind {
+                crate::NodeKind::Envelope { .. } => "content",
+                crate::NodeKind::Repeat(_) => "source",
+                _ => "children",
+            };
+            for (i, c) in n.children().into_iter().flatten().enumerate() {
+                pointer.push_str(&format!("/kind/{key}/{i}"));
+                walk(c, pointer, scope, f);
+                pointer.truncate(len);
+            }
+        }
+        // Where a root sits in the document's JSON; none for brush art mounted while a command runs
+        // (`mounted_art` is not saved), whose objects keep their ids and are never added by a patch.
+        let root_pointer = |r: StoredRoot| match r {
+            StoredRoot::Layer(i) => Some(format!("/layers/{i}")),
+            StoredRoot::Symbol(i) => Some(format!("/symbols/{i}/art")),
+            StoredRoot::GraphDesign(i) => Some(format!("/graph_designs/{i}/art")),
+            StoredRoot::Pattern { pattern, art } => Some(format!("/patterns/{pattern}/art/{art}")),
+            StoredRoot::Mounted(_) => None,
+        };
+        let mut objects = vec![];
+        let mut roots = vec![];
+        let mut targets = HashMap::<_, PatchTarget>::new();
+        for (root, r) in self.stored_roots() {
+            let start = objects.len();
+            let scope = if matches!(r, StoredRoot::Layer(_)) { 0 } else { start + 1 };
+            let in_json = root_pointer(r);
+            let saved = in_json.is_some();
+            let mut linked = false;
+            walk(root, &mut in_json.unwrap_or_default(), scope, &mut |n, p, scope| {
+                let origin = if saved { origin(p) } else { PatchOrigin::default() };
+                let mut uses = |id| {
+                    linked = true;
+                    targets.entry((scope, id)).or_default().users.push(origin.group);
+                };
+                if let Some(c) = n.extras().connector {
+                    for end in [c.start, c.end].into_iter().flatten() {
+                        uses(end.object);
+                    }
+                }
+                if let Some(source) = n.extras().dimension.as_ref().and_then(|d| d.source.as_ref()) {
+                    source.nodes().into_iter().for_each(uses);
+                }
+                objects.push(PatchObject { scope, id: n.id, origin, fresh: false });
+                objects.len() + 1
+            });
+            roots.push((r, start..objects.len(), linked));
+        }
+        let mut taken: HashSet<NodeId> = self.slices.iter().map(|s| s.id).collect();
+        let mut total = 0;
+        // A copy can precede its source. Sort the claims, leaving the
+        // objects in the same order as renumber_from and remap_links.
+        let mut claims: Vec<_> = objects.iter_mut().collect();
+        claims.sort_by_key(|o| o.origin.claim);
+        for o in claims {
+            let id = o.id;
+            if id.0 == 0 || id.0 >= MAX_NEXT_ID || !taken.insert(id) {
+                o.fresh = true;
+                total += 1;
+            }
+        }
+        drop(taken);
+        if total == 0 {
+            return Some(vec![]);
+        }
+        // New ids start above every id kept (the counter read from JSON may stand below them).
+        let kept = objects.iter().map(|o| o.id.0).chain(self.slices.iter().map(|s| s.id.0)).chain(self.assets.iter().map(|a| a.id));
+        let first = kept.filter(|id| *id < MAX_NEXT_ID).map(|id| id + 1).fold(self.peek_next_id(), u64::max);
+        if first.saturating_add(total as u64) > MAX_NEXT_ID {
+            return None;
+        }
+        // Match by visit position. Allocation visits children before their parent.
+        let mut next = first;
+        for (r, range, _) in &roots {
+            let Some(root) = self.stored_root_mut(*r) else { continue };
+            let slots = &objects[range.clone()];
+            if slots.iter().any(|o| o.fresh) {
+                renumber_from(root, &|i| slots[i].fresh, &mut 0, &mut || take_id(&mut next));
+            }
+            if !targets.is_empty() {
+                let mut slots = slots.iter();
+                visit(root, StoredPlace { root: *r, mask_of: None }, &mut |n, _| {
+                    let Some(o) = slots.next() else { return };
+                    let name = o.origin.removed.unwrap_or(o.id);
+                    if name.0 != 0
+                        && let Some(target) = targets.get_mut(&(o.scope, name))
+                    {
+                        target.ids.entry(o.origin.claim).or_insert(n.id);
+                    }
+                });
+            }
+        }
+        for target in targets.values_mut() {
+            target.resolve(copies);
+        }
+        for (r, range, linked) in roots {
+            let Some(root) = self.stored_root_mut(r).filter(|_| linked) else { continue };
+            let slots = &objects[range];
+            remap_links(root, &mut 0, &|i, id| {
+                let o = &slots[i];
+                targets.get(&(o.scope, id)).and_then(|t| t.ids.get(&o.origin.group)).copied().unwrap_or(id)
+            });
+        }
+        self.drop_lookup_cache();
+        self.raise_next_id(next);
+        Some((first..next).map(NodeId).collect())
+    }
+
     /// [`follow_links`] for the layers, which were `old` before their nodes took new ids. They are
     /// one tree: a link in a layer names the first object of all layers that has the id.
     fn follow_layer_links(&mut self, old: &[Arc<Node>]) {
@@ -1144,6 +1405,7 @@ mod tests {
     }
 
     thread_local! {
+        pub(super) static PATCH_HISTORY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub(super) static REPAIR_LAYER_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
@@ -1535,6 +1797,96 @@ mod tests {
         d.stored_node_mut(NodeId(15)).unwrap().name = Some("changed".into());
         assert_eq!(d.mounted_art[1].0.name.as_deref(), Some("changed"));
         assert_eq!(d.number_mounted_art(), 0, "a second pass changes nothing");
+    }
+
+    #[test]
+    fn fresh_ids_go_to_the_added_copies_and_every_pointer_is_the_objects() {
+        // The layer holds a copy of object 10 (added, before it) and object 10; the symbol's
+        // object repeats the layer's, and the design's has none.
+        let mut d = doc([10, 0, 14]);
+        let layer = d.layers[0].id;
+        d.insert(Some(layer), 0, rect(10)).unwrap();
+        let json = serde_json::to_value(&d).unwrap();
+        let seen_cell = std::cell::RefCell::new(vec![]);
+        let fresh = d.give_fresh_ids(|p| {
+            seen_cell.borrow_mut().push(p.to_string());
+            p == "/layers/0/kind/children/0"
+        });
+        let fresh = fresh.unwrap();
+        let seen = seen_cell.into_inner();
+        for p in &seen {
+            assert!(json.pointer(p).and_then(|n| n.get("kind")).is_some(), "{p} is no object in {json}");
+        }
+        assert!(seen.contains(&"/layers/0/kind/children/1/mask/art".to_string()), "{seen:?}");
+        let children = d.layers[0].children().unwrap();
+        assert_eq!(children[1].id, NodeId(10), "the object already there keeps its id");
+        assert_eq!(fresh.len(), 3, "the copy, the symbol's object and the design's: {fresh:?}");
+        assert_eq!(fresh[0], children[0].id);
+        let mut ids = vec![];
+        d.visit_stored(|n, _| ids.push(n.id));
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len(), "{ids:?}");
+        assert!(ids.iter().all(|id| id.0 != 0 && id.0 < d.peek_next_id()));
+        assert_eq!(d.give_fresh_ids(|_| true), Some(vec![]), "a second pass changes nothing");
+    }
+
+    #[test]
+    fn no_fresh_ids_past_the_range() {
+        let mut d = doc([12, 0, 14]);
+        d.next_id = MAX_NEXT_ID;
+        let before = d.clone();
+        assert_eq!(d.give_fresh_ids(|_| false), None);
+        assert_eq!(d, before);
+    }
+
+    #[test]
+    fn a_diagram_copied_repeatedly_shares_its_history_across_targets() {
+        // Copy the layer, repeatedly copy its children over themselves,
+        // then copy just the dimensions together one more time.
+        let mut d = Document::new(100.0, 100.0);
+        let mut art: Vec<_> = (10..74).map(|id| Arc::new(rect(id))).collect();
+        let dimensions = (10..74).map(|id| measure(id + 100, id)).collect();
+        art.push(Arc::new(Node::group(NodeId(2), dimensions)));
+        *Arc::make_mut(&mut d.layers[0]).children_mut().unwrap() = art;
+        d.layers.push(d.layers[0].clone());
+        let mut copies = vec![(0, 0)];
+        copies.extend((1..=257).map(|i| (i, i - 1)));
+        let origin = |p: &str| {
+            if p.starts_with("/layers/1/kind/children/64/kind/children/") {
+                257usize
+            } else if p.starts_with("/layers/1/") {
+                256
+            } else {
+                usize::from(p == "/layers/1")
+            }
+            .into()
+        };
+        PATCH_HISTORY.set(0);
+        d.give_fresh_ids_in_patch(origin, &copies).unwrap();
+        let copy = d.layers[1].children().unwrap();
+        for (shape, dimension) in copy.iter().zip(copy[64].children().unwrap()) {
+            assert_eq!(measured(dimension), [shape.id]);
+        }
+        let peak = PATCH_HISTORY.get();
+        assert!(peak <= 2 * copies.len(), "{peak} concurrent history entries for {} groups", copies.len());
+    }
+
+    /// A copy of a dimension and the object it measures, put before them: the copy measures the copied
+    /// object, and the dimension already there goes on measuring its own.
+    #[test]
+    fn a_copy_before_its_source_takes_no_links_from_it() {
+        let mut d = Document::new(100.0, 100.0);
+        let layer = d.layers[0].id;
+        let pair = Arc::new(Node::group(NodeId(30), vec![Arc::new(rect(10)), measure(11, 10)]));
+        *Arc::make_mut(&mut d.layers[0]).children_mut().unwrap() = vec![pair.clone(), pair, measure(12, 10)];
+        d.raise_next_id(40);
+        let fresh = d.give_fresh_ids(|p| p.starts_with("/layers/0/kind/children/0")).unwrap();
+        assert_eq!(fresh.len(), 3, "{fresh:?}");
+        let kids = d.node(layer).unwrap().children().unwrap();
+        let copy = kids[0].children().unwrap();
+        assert_eq!(measured(&copy[1]), [copy[0].id], "the copy measures its own object");
+        assert_ne!(copy[0].id, NodeId(10));
+        assert_eq!(measured(&kids[1].children().unwrap()[1]), [NodeId(10)]);
+        assert_eq!(measured(&kids[2]), [NodeId(10)], "an object that is no copy keeps its link");
     }
 
     #[test]

@@ -16,7 +16,7 @@ fn radial_extent(area: Rect, inner: f64) -> RadialExtent {
     RadialExtent { center: area.center(), inner, outer, rotation: 0.0 }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum SpiralShape {
     #[default]
@@ -25,7 +25,7 @@ pub enum SpiralShape {
     Triangle,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum SpiralSide {
     #[default]
@@ -34,7 +34,7 @@ pub enum SpiralSide {
 }
 
 /// Radial Repeater settings. Radii and gaps are points, angular settings are degrees.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RepeaterRadial {
     pub inner_radius: f64,

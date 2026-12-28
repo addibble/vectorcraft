@@ -57,8 +57,8 @@ pub(crate) fn setup_json(d: &Document) -> Value {
 
 /// Can `d` become a standard canvas? Opening it as one would remove nothing
 /// ([`Document::drop_beyond_canvas`]), and its slices and the artboards' own ruler origins lie
-/// within the standard limit.
-fn to_standard_check(d: &Document) -> Result<()> {
+/// within the standard limit. An error is one of the command `cmd`.
+pub(crate) fn to_standard_check(d: &Document, cmd: &str) -> Result<()> {
     let mut standard = d.clone();
     standard.canvas = CanvasKind::Standard;
     let far = standard.drop_beyond_canvas();
@@ -86,7 +86,7 @@ fn to_standard_check(d: &Document) -> Result<()> {
         return Ok(());
     }
     Err(bad(
-        C,
+        cmd,
         format!("can't change to a standard canvas: these lie more than {limit} pt from the origin ({}); move them nearer first", parts.join(", ")),
     ))
 }
@@ -110,7 +110,7 @@ fn setup(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let to_standard = canvas != st.doc.canvas && !canvas.is_infinite();
     if to_standard {
-        to_standard_check(&st.doc)?;
+        to_standard_check(&st.doc, C)?;
     }
     // The language goes first: it picks its quotes, which `quotes` may then override.
     let current = st.doc.setup.quotes;
@@ -156,7 +156,7 @@ fn setup(s: &mut Session, p: &Value) -> Result<Value> {
         },
         // New superscript, subscript or small caps sizes can carry type past the standard limit.
         |stage| match stage {
-            EditValidation::BeforeCommit { doc, .. } if to_standard => to_standard_check(doc),
+            EditValidation::BeforeCommit { doc, .. } if to_standard => to_standard_check(doc, C),
             _ => Ok(()),
         },
     )?;

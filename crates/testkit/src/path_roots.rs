@@ -69,6 +69,7 @@ pub const NOT_REFUSED: &[(&str, &str, &str)] = &[
         "xrefPaths",
         "reads a file inside the read root and warns that one outside is missing, as `a_reference_outside_the_read_root_is_left_out` checks",
     ),
+    ("document.query", "path", "is a JSONPath into the document"),
     ("document.exportPresets.save", "folder", "is kept in the preset; an export that uses the preset checks it"),
     ("file.place.queue", "files", "holds the files' names and bytes, not paths"),
     ("file.recovery.discard", "file", "names a copy in the Data Recovery store"),

@@ -4,7 +4,7 @@ use kurbo::Rect;
 use serde::{Deserialize, Serialize};
 
 /// Whether the ramp runs from the outline toward the center or into the surrounding area.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ContourDirection {
     #[default]
@@ -14,7 +14,7 @@ pub enum ContourDirection {
 
 /// How an outward ramp goes round the corners that point out of the shape. An inward ramp meets in
 /// a sharp line at them either way.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ContourCorners {
     /// The ramp is as far from the corner everywhere around it.
@@ -41,7 +41,7 @@ impl ContourCorners {
 }
 
 /// Contour paint geometry. The last stop is this many points from the outline.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContourGradient {
     pub distance: f64,

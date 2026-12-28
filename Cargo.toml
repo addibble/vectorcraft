@@ -25,6 +25,9 @@ craft-font-info = { git = "https://github.com/storytold/craft-libs", rev = "20fd
 craft-font-source = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0e15e0bec13282802b5d413b2cbfffd" }
 craft-plist = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0e15e0bec13282802b5d413b2cbfffd" }
 craft-font-cff2 = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0e15e0bec13282802b5d413b2cbfffd" }
+# JSONPath queries, JSON Patch and the schema read a type at a time over the document model's JSON
+# (document.query, document.jsonPatch, document.schema and their MCP tools).
+craft-jsonquery = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
 # The `.vectorcraft` envelope: its members, version, embedded images and the data after the JSON.
 craft-vectorcraft-format = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0e15e0bec13282802b5d413b2cbfffd" }
 craft-gzip = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0e15e0bec13282802b5d413b2cbfffd" }
@@ -146,7 +149,9 @@ vectorcraft-apischema = { path = "crates/apischema" }
 vectorcraft-quicklook = { path = "crates/quicklook" }
 
 # foundation
-kurbo = { version = "0.13", features = ["serde"] }
+kurbo = { version = "0.13", features = ["serde", "schemars"] }
+# The document model's JSON Schema, derived on its types: 0.8, the line kurbo's `schemars` feature uses.
+schemars = "0.8"
 thiserror = "2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -6,7 +6,7 @@ use kurbo::{Point, Rect};
 use serde::{Deserialize, Serialize};
 
 /// Layout settings for grouping neighboring samples by luminance.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RepeaterRecursion {
     pub min_size: f64,
