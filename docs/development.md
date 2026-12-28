@@ -53,6 +53,11 @@ script engine. The web app, its separately built plug-in worker and the web pane
 `getrandom/wasm_js`. An engine embedder can supply its own [getrandom backend](https://docs.rs/getrandom/0.4.3/getrandom/#custom-backend)
 instead. Encrypted export fails if secure randomness is unavailable.
 
+The clock, the locale and the time zone of the page are Cargo features too, which the web app and its worker turn on.
+Without its default features, `vectorcraft-engine` builds for wasm32 with no JavaScript imports: plug-ins have no time
+limit but their fuel, a font has the date the host's clock gives, and the local time of scripts is UTC.
+`cargo xtask no-js-engine` checks that build.
+
 URL flag: `?webgl` forces the WebGL2 backend.
 
 How the web shell (`apps/vectorcraft-web/src/web.rs`) differs from desktop:

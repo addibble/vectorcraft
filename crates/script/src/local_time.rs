@@ -5,7 +5,7 @@
 pub type LocalOffset = fn(f64) -> f64;
 
 /// The browser lookup clamps to the time value limits of `Date`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-time-zone"))]
 const FARTHEST: f64 = 8.64e15;
 /// The native lookup shifts time values more than about 253,000 years from 1970 by 50
 /// Gregorian cycles toward 1970 to stay within the years `chrono` supports.
@@ -57,8 +57,14 @@ pub fn system(utc: f64) -> f64 {
     f64::from(seconds) * 1000.0
 }
 
+/// Local time is UTC in a wasm32 build without the browser's time zone.
+#[cfg(all(target_arch = "wasm32", not(feature = "web-time-zone")))]
+pub fn system(_utc: f64) -> f64 {
+    0.0
+}
+
 /// The offset of the browser's time zone, including seconds, or 0 for an invalid date.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-time-zone"))]
 pub fn system(utc: f64) -> f64 {
     const DAY: f64 = 86_400_000.0;
 

@@ -79,6 +79,8 @@ craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0
 craft-objects = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0e15e0bec13282802b5d413b2cbfffd" }
 # The anchor-based path model, shape generators, hit testing and shape recognition over kurbo.
 craft-geom = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0e15e0bec13282802b5d413b2cbfffd" }
+# The clock and locale services, whose `js` feature each browser binary turns on.
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0e15e0bec13282802b5d413b2cbfffd" }
 # Booleans (Pathfinder), Shape Builder regions, Live Paint planar maps, offset, outline stroke and simplify.
 craft-pathops = { git = "https://github.com/storytold/craft-libs", rev = "20fd4642b0e15e0bec13282802b5d413b2cbfffd" }
 # Geometry assertions and proptest strategies for the path model (`geom` feature).
@@ -316,3 +318,31 @@ egui_extras = { git = "https://github.com/storytold/egui.git", rev = "3825167ffc
 egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 eframe = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "3128e495b0e4096d03601afec165571a2478ab37" }
+
+# craft-geom, craft-font-store and craft-platform from a branch on the revision above, with the craft crates they are
+# built on: a crate must not come from both repositories.
+[patch."https://github.com/storytold/craft-libs"]
+craft-appkit = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-atomic = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-docpath = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-font-catalog = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-font-cmap = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-font-info = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-font-instructions = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-font-os-fontconfig = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-font-os-windows = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-font-store = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-geom = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-host = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-http-log = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-i18n = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-platform = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-png = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-skrifa = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-theme = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-tiff = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-tracked = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-ui-macros = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-wayland = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-win32 = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }
+craft-zip = { git = "https://github.com/addibble/craft-libs", rev = "c4da2c90eeeed035fc67d98424e49193714dcf6c" }

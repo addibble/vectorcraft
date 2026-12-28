@@ -15,6 +15,8 @@ path = "src/main.rs"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 vectorcraft-plugins = { workspace = true, features = ["web-clock"] }
+# The page's clock and locale: Trunk builds this worker alone, so the web app's features don't reach it.
+craft-platform = { workspace = true, features = ["js"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["DedicatedWorkerGlobalScope", "MessageEvent"] }

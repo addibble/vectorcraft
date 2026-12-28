@@ -10,6 +10,9 @@ description = "VectorCraft scripts: the console, files, dialogs, ScriptUI window
 workspace = true
 
 [features]
+# The browser's time zone for local time (`local_time.rs`). The web panels turn it on. Without it a wasm32 build has no
+# JavaScript imports and local time is UTC.
+web-time-zone = ["dep:js-sys"]
 # The limits, clocks and file failures that the engine's tests of scripts set.
 test-access = []
 
@@ -31,7 +34,7 @@ same-file = "1.0.6"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The browser's time zone (local_time.rs). MIT OR Apache-2.0; already in Cargo.lock (vectorcraft-web).
-js-sys = "0.3"
+js-sys = { version = "0.3", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The computer's time zone (local_time.rs). Already in Cargo.lock with the crates `clock` uses.

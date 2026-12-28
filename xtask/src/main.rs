@@ -66,8 +66,10 @@ commands:
                   interface's test crates build their dependencies with the features the two crates' own tests do
   wasm            cargo check --target wasm32-unknown-unknown for the wasm-safe crates, the web app and its plug-in worker;
                   a lint warning in a workspace crate fails it
+  no-js-engine    lint the engine without its default features, for this computer and for wasm32 with a random source of
+                  the embedder's; fails when that wasm32 build depends on JavaScript bindings
   test            the workspace tests (cargo nextest when installed, else cargo test), then the doctests
-  ci              fmt --check, clippy -D warnings, test, doctests, no-bundled-fonts, no-bundled-fonts-tests, font-folder-tests, pdf-deps, assets, brands, grant-sites, cursors (warnings only), test-lint, command-params, catalog-rows, icons, ui-commands --check, layers, wasm (stops at first failure)
+  ci              fmt --check, clippy -D warnings, test, doctests, no-bundled-fonts, no-bundled-fonts-tests, font-folder-tests, no-js-engine, pdf-deps, assets, brands, grant-sites, cursors (warnings only), test-lint, command-params, catalog-rows, icons, ui-commands --check, layers, wasm (stops at first failure)
   ci group <group> [build | tests | clean]
                   build and run the tests and the doctests of one group of xtask/src/gate_groups.rs,
                   as ci.yml's job for it does, with the features `cargo test --workspace` gives them;
@@ -155,6 +157,7 @@ fn main() -> ExitCode {
         Some("layers") => cmd_layers(),
         Some("pdf-deps") => pdf_deps::run(&root()),
         Some("wasm") => cmd_wasm(),
+        Some("no-js-engine") => engine_without_javascript(),
         Some("test") => cmd_test().and_then(|()| cmd_doctests()),
         Some("ci") if rest.first() == Some(&"group") => cmd_ci_group(&rest[1..]),
         Some("ci") if rest.first() == Some(&"shard") => cmd_ci_shard(),
@@ -362,6 +365,83 @@ fn cmd_wasm() -> Result<(), String> {
     }
     let shared = check(&set, false);
     shared.and(check(&clockless, true))
+}
+
+/// The engine without its default features, as an embedder outside a browser builds it, imports no
+/// JavaScript: a wasm32 runtime without a page could not load it. The dependency tree must hold no
+/// bindings, and the library must lint clean with a random source of the embedder's. Its tests are
+/// built with the default features only.
+fn engine_without_javascript() -> Result<(), String> {
+    const ENGINE: &str = "vectorcraft-engine";
+    let tree = wasm32_tree(ENGINE, &["--no-default-features"])?;
+    let bindings = javascript_bindings(&tree);
+    if !bindings.is_empty() {
+        return Err(format!(
+            "{ENGINE} without default features imports JavaScript on wasm32 through {}: put it behind a feature that the web app turns on",
+            bindings.join(", ")
+        ));
+    }
+    let clippy = |options: &[&str], embedder: bool| {
+        let mut c = cargo();
+        c.args(["clippy", "-p", ENGINE, "--no-default-features"]).args(options);
+        if embedder {
+            custom_random_backend(&mut c, |key| std::env::var_os(key));
+        }
+        c.args(["--", "-D", "warnings"]);
+        let shown: Vec<&str> = options.iter().copied().chain(["--", "-D", "warnings"]).collect();
+        run(c, &format!("cargo clippy -p {ENGINE} --no-default-features {}", shown.join(" ")))
+    };
+    clippy(&[], false)?;
+    clippy(&["--target", WASM32], true)
+}
+
+const WASM32: &str = "wasm32-unknown-unknown";
+
+/// A package that a wasm32 build holds, with its Cargo features.
+#[derive(Debug, PartialEq)]
+struct WasmPackage {
+    name: String,
+    features: Vec<String>,
+}
+
+/// The packages in the wasm32 build of `package` alone, as Trunk or an embedder builds it, so the
+/// features of another package can't stand in for its own. What build scripts and proc macros
+/// depend on runs on the host and is left out.
+fn wasm32_tree(package: &str, options: &[&str]) -> Result<Vec<WasmPackage>, String> {
+    let what = format!("cargo tree -p {package} --target {WASM32} {}", options.join(" "));
+    let mut c = cargo();
+    c.args(["tree", "--color", "never", "--locked", "-p", package, "--target", WASM32, "-e", "normal,no-proc-macro"]);
+    c.args(["--prefix", "none", "--format", "{p}|{f}"]).args(options);
+    let out = c.output().map_err(|e| format!("{what}: failed to spawn: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("{what}: exited with {}:\n{}", out.status, String::from_utf8_lossy(&out.stderr)));
+    }
+    let tree = wasm_packages(&String::from_utf8_lossy(&out.stdout))?;
+    if !tree.iter().any(|p| p.name == package) {
+        return Err(format!("{what}: {package} itself is not in the tree"));
+    }
+    Ok(tree)
+}
+
+/// The lines `name version (source)|feature,feature` of `cargo tree`; it marks a package it has
+/// shown before with `(*)`.
+fn wasm_packages(tree: &str) -> Result<Vec<WasmPackage>, String> {
+    let lines = tree.lines().filter(|line| !line.trim().is_empty());
+    lines
+        .map(|line| {
+            let (package, features) = line.split_once('|').ok_or_else(|| format!("cargo tree: unexpected line {line}"))?;
+            let name = package.split_whitespace().next().unwrap_or_default().to_owned();
+            let features = features.trim_end_matches(" (*)").split(',').filter(|f| !f.is_empty()).map(str::to_owned).collect();
+            Ok(WasmPackage { name, features })
+        })
+        .collect()
+}
+
+/// The crates of `tree` that call the page's JavaScript.
+fn javascript_bindings(tree: &[WasmPackage]) -> Vec<&str> {
+    let found: std::collections::BTreeSet<&str> =
+        tree.iter().map(|p| p.name.as_str()).filter(|name| matches!(*name, "wasm-bindgen" | "js-sys" | "web-sys" | "web-time")).collect();
+    found.into_iter().collect()
 }
 
 /// Cargo uses the first flags source it finds. Append to the winning environment variable
@@ -1116,6 +1196,7 @@ fn ci_steps() -> Vec<Step> {
                 Ok(())
             }),
         ),
+        ("no-js-engine", Box::new(engine_without_javascript)),
         ("pdf-deps", Box::new(|| pdf_deps::run(&root()))),
         ("assets", Box::new(|| assets::run(&root()))),
         ("brands", Box::new(|| brands::run(&root()))),
@@ -1278,36 +1359,47 @@ mod tests {
         for (package, browser) in
             [("vectorcraft-engine", false), ("vectorcraft-ui-egui", true), ("vectorcraft-web", true), ("vectorcraft-plugin-worker", true)]
         {
-            let mut cmd = cargo();
-            cmd.args([
-                "tree",
-                "--color",
-                "never",
-                "--locked",
-                "-p",
-                package,
-                "--target",
-                "wasm32-unknown-unknown",
-                "-e",
-                "normal",
-                "--prefix",
-                "none",
-                "--format",
-                "{p}|{f}",
-            ]);
-            if !browser {
-                cmd.arg("--no-default-features");
-            }
-            let output = cmd.output().unwrap();
-            assert!(output.status.success(), "{package}: {}", String::from_utf8_lossy(&output.stderr));
-            let tree = String::from_utf8(output.stdout).unwrap();
-            let mut sources = tree.lines().filter(|line| line.starts_with("getrandom v0.4.")).peekable();
+            let options: &[&str] = if browser { &[] } else { &["--no-default-features"] };
+            let tree = wasm32_tree(package, options).unwrap();
+            let mut sources = tree.iter().filter(|p| p.name == "getrandom").peekable();
             assert!(sources.peek().is_some(), "{package}: expected a random source");
-            for line in sources {
-                let (_, features) = line.split_once('|').unwrap();
-                assert_eq!(features.trim_end_matches(" (*)").split(',').any(|f| f == "wasm_js"), browser, "{package}: {line}");
+            for source in sources {
+                assert_eq!(source.features.iter().any(|f| f == "wasm_js"), browser, "{package}: {source:?}");
             }
         }
+    }
+
+    /// Without its feature a service of the page stands still in the browser: the clock, the
+    /// locale, the time limit of plug-ins. Each binary is a build of its own.
+    #[test]
+    fn each_browser_binary_turns_on_the_services_of_the_page() {
+        const SERVICES: [(&str, &str); 6] = [
+            ("craft-host", "js"),
+            ("craft-i18n", "js"),
+            ("craft-platform", "js"),
+            ("vectorcraft-cad", "web-clock"),
+            ("vectorcraft-plugins", "web-clock"),
+            ("vectorcraft-script", "web-time-zone"),
+        ];
+        for binary in ["vectorcraft-web", "vectorcraft-plugin-worker"] {
+            let tree = wasm32_tree(binary, &[]).unwrap();
+            let served: Vec<_> =
+                tree.iter().filter_map(|p| SERVICES.iter().find(|(name, _)| *name == p.name).map(|(_, feature)| (p, *feature))).collect();
+            assert!(!served.is_empty(), "{binary}");
+            for (package, feature) in served {
+                assert!(package.features.iter().any(|f| f == feature), "{binary}: {package:?} without {feature}");
+            }
+        }
+    }
+
+    #[test]
+    fn javascript_bindings_are_found_in_a_tree() {
+        let tree = "vectorcraft-engine v0.1.0 (/w/crates/engine)|\njs-sys v0.3.106|default,std\njs-sys v0.3.106|default,std (*)\n";
+        let tree = wasm_packages(tree).unwrap();
+        assert_eq!(tree[2].features, ["default", "std"]);
+        assert_eq!(javascript_bindings(&tree), ["js-sys"]);
+        assert!(javascript_bindings(&tree[..1]).is_empty());
+        assert!(wasm_packages("getrandom feature \"wasm_js\"").is_err());
     }
 
     #[test]

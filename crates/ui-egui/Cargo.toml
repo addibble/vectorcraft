@@ -98,6 +98,8 @@ sha2 = { version = "0.10", default-features = false }
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 # Expire failures in the DWG conversion cache with the page clock.
 vectorcraft-cad = { workspace = true, features = ["web-clock"] }
+# The local time of scripts is the page's.
+vectorcraft-script = { workspace = true, features = ["web-time-zone"] }
 
 # Floating panels open in OS windows of their own on the desktop; on the web they stay in the page.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
