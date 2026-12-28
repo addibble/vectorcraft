@@ -837,6 +837,7 @@ impl DocState {
     }
 
     pub fn new(mut doc: Document, path: Option<String>) -> Self {
+        doc.debug_assert_live_pictures();
         doc.ensure_canvas_center();
         let active_layer = doc.default_layer();
         // Saved view state lives here while the document is open (saves write it back).

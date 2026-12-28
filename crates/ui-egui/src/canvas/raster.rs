@@ -1176,7 +1176,7 @@ pub(super) fn picture(app: &mut VectorcraftApp, ui: &mut Ui, space: &CanvasSpace
     let rect = view.rect;
     let env = Env::of(ui);
     let Some(st) = app.session.active() else { return };
-    let (doc, effects, mask_view) = (st.doc.clone(), st.plugin_effects.clone(), st.shown_mask());
+    let (doc, effects, mask_view) = (vectorcraft_engine::link_sources::shown(&st.doc), st.plugin_effects.clone(), st.shown_mask());
     let device_ppp = ui.ctx().pixels_per_point();
     let max_side = ui.ctx().input(|i| i.max_texture_side);
     let ppp = frame_ppp(rect.size(), device_ppp, max_side);
@@ -1311,6 +1311,7 @@ pub(super) fn cache_key(
         plugins,
         fonts,
         stand_ins,
+        linked: vectorcraft_engine::link_sources::generation(),
         pixel,
         smooth_images,
         isolated: st.isolation.map(|id| id.0),
@@ -1732,7 +1733,9 @@ pub(super) fn sample_color(app: &mut VectorcraftApp, ui: &Ui, view: &CanvasView,
     let (right, bottom) = (w.min(x + MARGIN + 1), h.min(y + MARGIN + 1));
     let sample = Affine::translate((-f64::from(left), -f64::from(top))) * matrix;
     let renderer = patch_renderer(&mut app.canvas.patch_renderer);
-    let image = st.plugin_effects.view(|| canvas_render(renderer, |r| r.render(&st.doc, right - left, bottom - top, sample, &opts)));
+    let image = st
+        .plugin_effects
+        .view(|| canvas_render(renderer, |r| r.render(&vectorcraft_engine::link_sources::shown(&st.doc), right - left, bottom - top, sample, &opts)));
     let offset = (4 * ((y - top) * image.width + x - left)) as usize;
     let &[r, g, b, a] = image.pixels.get(offset..)?.first_chunk::<4>()?;
     let under = 255 - u32::from(a);

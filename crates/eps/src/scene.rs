@@ -1162,7 +1162,8 @@ impl<'a> Scene<'a> {
             NodeKind::Image(im) if !n.is_distorted_image() => {
                 let shown = self.doc.shown_image(n, im);
                 let im = &*shown;
-                let blob = self.doc.image_blob(im);
+                let picture = self.doc.image_blob(im);
+                let blob = picture.as_deref();
                 match n.extras().colorize.as_deref() {
                     // On a plate, an overprinting image whose color puts none of the plate's ink
                     // down is drawn as nothing, as such a solid color is ([`Self::on_plate`]).

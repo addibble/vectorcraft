@@ -1309,7 +1309,7 @@ pub(crate) fn export(s: &mut Session, p: &Value, asked: &Value) -> Result<Value>
     let naming = Naming::for_session(&o, st.path.as_deref().unwrap_or(&st.doc.title), s)?;
     let selection = o.selection_mode()?;
     let selected = if selection.is_some() { selected_artwork(s)? } else { vec![] };
-    let original = s.doc()?.doc.clone();
+    let original = st.doc.output();
     // Include Bleed: each artboard grown by the document's bleed.
     let grown = o.include_bleed && original.setup.has_bleed();
     let doc = if grown {
@@ -1319,7 +1319,7 @@ pub(crate) fn export(s: &mut Session, p: &Value, asked: &Value) -> Result<Value>
         }
         Arc::new(d)
     } else {
-        original.clone()
+        original.arc().clone()
     };
     // A PDF page of an artboard keeps the artboard as its TrimBox and puts its row's bleed around
     // it once: it is written from the document with the artboards as they are. Assets, layers and
@@ -1524,7 +1524,7 @@ pub struct ScreenExport {
     hidden: Option<(String, String)>,
     /// Include Bleed with artboards: the document with the artboards as they are, which PDF rows
     /// write (the items hold the artboards grown by the bleed).
-    ungrown: Option<Arc<Document>>,
+    ungrown: Option<vectorcraft_doc::OutputDocument>,
     link_paths: (Option<String>, Option<String>),
     document_fonts: Option<Arc<crate::cmd::documentfonts::DocumentFonts>>,
     /// The files the document was read from and what reading each left out, while the export may not

@@ -784,7 +784,7 @@ fn colorized(d: &vectorcraft_doc::Document) -> Vec<Colorized> {
     let mut out = vec![];
     d.walk(|n| {
         if let vectorcraft_doc::NodeKind::Image(im) = &n.kind {
-            out.push((d.image_blob(im).and_then(vectorcraft_doc::ImageBlob::coverage), n.extras().colorize.as_deref().cloned()));
+            out.push((d.image_blob(im).as_deref().and_then(vectorcraft_doc::ImageBlob::coverage), n.extras().colorize.as_deref().cloned()));
         }
     });
     out

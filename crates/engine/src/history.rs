@@ -576,6 +576,8 @@ fn before_nodes<'a>(before: &'a Document, ids: &[NodeId], paths: &[Vec<usize>]) 
 impl HistoryEntry {
     /// A step keeping `doc` and `selection`, as they were before the edit that made `next`.
     pub(crate) fn kept(label: String, doc: Arc<Document>, selection: Arc<Selection>, next: &Document) -> Self {
+        doc.debug_assert_live_pictures();
+        next.debug_assert_live_pictures();
         doc.drop_lookup_cache();
         let (bytes, next_bytes) = doc.retained_bytes_each(next);
         let serial = next_serial();

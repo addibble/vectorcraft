@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use vectorcraft_doc::OutputDocument;
 use vectorcraft_flatten::{Targets, flattenable, flattens_whole, report_targets, whole_document};
 use vectorcraft_render::effects::stroke::{trims_inner_lobes, with_trim_inner_lobes};
 
@@ -66,6 +67,11 @@ impl Session {
     /// What flattening would do with the options `p` asks for (as `flattener.preview`): the
     /// options and the report.
     pub fn flattener_report(&self, p: &Value) -> Result<(FlattenOptions, FlattenReport)> {
+        self.flattener_snapshot(p).map(|(o, r, _)| (o, r))
+    }
+
+    /// The report and the drawing it describes, for the panel to hold until Refresh.
+    pub fn flattener_snapshot(&self, p: &Value) -> Result<(FlattenOptions, FlattenReport, OutputDocument)> {
         const C: &str = "flattener.preview";
         let trim = switch_or(p, "trimInnerStrokeLobes", trims_inner_lobes(), C)?;
         let mut o = self.flatten_options(p).map_err(|m| bad(C, m))?;
@@ -74,7 +80,10 @@ impl Session {
             o.discards_overprints = o.preserve_overprints && ov == Overprints::Discard;
             o.preserve_overprints = ov == Overprints::Preserve;
         }
-        let doc = &*self.doc()?.doc;
+        // Take the shown pixels before either the report or the panel drops templates.
+        // Freeze any remaining previews too, including in the report's highlight art.
+        let drawing = crate::link_sources::shown(&self.doc()?.doc).stored_output();
+        let doc = &*drawing;
         // Objects given by id flatten as Object › Flatten Transparency flattens them. The whole
         // document flattens as an export flattens it, without its template layers.
         o.in_layers = named_ids(p)?.is_some();
@@ -90,7 +99,7 @@ impl Session {
             }
             Ok(r)
         })?;
-        Ok((o, r))
+        Ok((o, r, drawing))
     }
 }
 
@@ -100,10 +109,9 @@ pub(super) fn preview(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => Highlight::parse(v).ok_or_else(|| bad(C, format!("unknown highlight `{v}`")))?,
         None => Highlight::None,
     };
-    let (o, r) = s.flattener_report(p)?;
+    let (o, r, doc) = s.flattener_snapshot(p)?;
     let trim = switch_or(p, "trimInnerStrokeLobes", trims_inner_lobes(), C)?;
-    let doc = &s.doc()?.doc;
-    let mut out = with_trim_inner_lobes(trim, || r.to_json(doc, h));
+    let mut out = with_trim_inner_lobes(trim, || r.to_json(&doc, h));
     out["options"] = serde_json::to_value(&o).unwrap_or_default();
     Ok(out)
 }

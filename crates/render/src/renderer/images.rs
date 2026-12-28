@@ -5,7 +5,7 @@ use super::{
 use craft_geom::Point;
 use vello_cpu::peniko::{BlendMode, Compose, Mix};
 
-use crate::images;
+use crate::{images, link_notes};
 
 /// Do the inks of an image object with `extras` show through the CMYK profile the image embeds
 /// ([`vectorcraft_doc::NodeExtras::embedded_profile`])? A CMYK document shows every image's inks
@@ -283,7 +283,8 @@ impl Renderer {
                     full = whole.map(|(key, pm)| (key, Some(pm)));
                 }
                 let level = ImageLevel::new(source, key.mip);
-                let blob = f.doc.image_blob(im);
+                let picture = f.doc.image_blob(im);
+                let blob = picture.as_deref();
                 // Zoomed in on it, only the tiles in view, and of those the pixels under `shows`.
                 if let Some(window) = in_view(f, im, shows, &key, level, outline, tint.clone()) {
                     return Some(window_pixmap(f, &key, &pm, window, outline, tint.clone(), blob));
@@ -291,10 +292,16 @@ impl Renderer {
                 Some(Shown { pm: shown_pixmap(f, key, pm, outline, tint, blob)?, level, at: (0, 0) })
             })
         };
+        // Drawing can have just learned the actual preview size, including
+        // stand-ins smaller than the normal preview. A quick fill decodes nothing.
+        if !outline && im.link.is_some() && link_notes::tracking() {
+            self.note_linked(f, im, unit);
+        }
         let bilevel = full.is_some_and(|(key, pm)| Self::image_bilevel(key, pm.as_deref(), preserved_stencil));
         if let Some(Shown { pm, level, at: (ax, ay) }) = shown {
-            crate::effects::stroke::note_raster_lobe_fallback(|| f.doc.image_blob(im).map(|blob| &blob.bytes));
-            crate::fx::note_band_fallback_image(|| f.doc.image_blob(im).map(|blob| &blob.bytes));
+            let picture = f.doc.image_blob(im);
+            crate::effects::stroke::note_raster_lobe_fallback(|| picture.as_deref().map(|blob| &blob.bytes));
+            crate::fx::note_band_fallback_image(|| picture.as_deref().map(|blob| &blob.bytes));
             // The pixels drawn are `pm`, from (`ax`, `ay`) on the original averaging grid.
             let sx = im.width as f64 * level.pixel.0;
             let sy = im.height as f64 * level.pixel.1;
@@ -600,6 +607,27 @@ impl Renderer {
         true
     }
 
+    /// Note linked image `im` drawn ([`link_notes`]), and whether it is drawn magnified past the
+    /// pixels it shows; `unit` maps the image's unit square to the device. Adjusted art's image is
+    /// its source image's, however deep.
+    fn note_linked(&self, f: &Frame, im: &vectorcraft_doc::ImageObject, unit: Affine) {
+        let (mut key, mut own) = (im.key.as_str(), im.pixels.as_deref());
+        // Adjusted art's images name their sources; a cycle is no image's.
+        for _ in 0..64 {
+            if let Some(blob) = own.map(std::borrow::Cow::Borrowed).or_else(|| f.doc.picture(key)) {
+                // Either edge can be enlarged independently, even after rotation.
+                let [a, b, c, d, _, _] = unit.as_coeffs();
+                let (x, y) = (a.hypot(b), c.hypot(d));
+                let side = f64::from(vectorcraft_doc::links::PROXY_SIZE);
+                let (w, h) = images::blob_id(&blob).size.map_or((side, side), |(w, h)| (f64::from(w), f64::from(h)));
+                link_notes::drawn(key, &blob.bytes, (x.is_finite() && x > w) || (y.is_finite() && y > h));
+                return;
+            }
+            let Some((src, ..)) = self.adjusts.get(key) else { return };
+            (key, own) = (src.as_str(), None);
+        }
+    }
+
     /// Name image `key` recoloured by `map` (its hash `hash`) as `derived` (the key the adjusted
     /// art's image takes): drawing `derived` draws the recoloured pixels, made when first drawn and
     /// kept with the decoded images. Names past a limit drop the art made with them too, so it is
@@ -689,14 +717,33 @@ impl Renderer {
         embedded: bool,
         grey: bool,
     ) -> Option<(images::ImageKey, (u16, u16))> {
+        self.image_key_of(doc, key, own, embedded, grey, false)
+    }
+
+    /// [`Self::image_key`]; with `preview`, that of the preview a linked image keeps beside its file's
+    /// pixels ([`vectorcraft_doc::ImageBlob::proxy`]), `None` when it keeps none.
+    fn image_key_of(
+        &self,
+        doc: &Document,
+        key: &str,
+        own: Option<&vectorcraft_doc::ImageBlob>,
+        embedded: bool,
+        grey: bool,
+        preview: bool,
+    ) -> Option<(images::ImageKey, (u16, u16))> {
         let (key, size) = match own.or_else(|| doc.images.get(key)) {
+            Some(blob) if preview => {
+                let bytes = blob.proxy.as_ref().filter(|_| !blob.is_proxy())?;
+                let (key, _, size) = blob_key_with(&vectorcraft_doc::ImageBlob { bytes: bytes.clone(), ..blob.clone() }, embedded);
+                (key, size?)
+            }
             Some(blob) => {
                 let (key, _, size) = blob_key_with(blob, embedded);
                 (key, size?)
             }
             None => {
                 let (src, hash, _) = self.adjusts.get(key)?;
-                let (src_key, size) = self.image_key(doc, src, None, embedded, false)?;
+                let (src_key, size) = self.image_key_of(doc, src, None, embedded, false, preview)?;
                 (images::ImageKey { adjust: Some(*hash), ..src_key }, size)
             }
         };
@@ -729,7 +776,8 @@ impl Renderer {
     /// [`RenderOptions::kept_images_only`] draws through `m`, in greyscale with `grey` (the outline
     /// view's) or colorized with `tint`: of the mips the store holds, the one [`image_mip`] would
     /// draw, else the nearest finer one (the full pixels last), else the nearest coarser one. `None`
-    /// when the store holds none. Nothing is marked used.
+    /// when the store holds none. A linked image whose file's pixels the store holds none of draws its
+    /// preview's. Nothing is marked used.
     fn nearest_kept(
         &mut self,
         f: &Frame,
@@ -739,12 +787,14 @@ impl Renderer {
         tint: Option<images::Tint>,
         m: Affine,
     ) -> Option<Shown> {
-        let (key, (w, h)) = self.image_key(f.doc, &im.key, im.pixels.as_deref(), embedded, grey)?;
-        let key = shown_key(f, key, grey, tint);
-        let level = mip_level(m, w, h);
-        let shared = &mut self.kept_tiles;
-        let at = |l: u8| kept_level(f, (im, area), &key, (w, h), l, false, shared);
-        (0..=level).rev().chain(level + 1..=16).find_map(at)
+        [false, true].into_iter().find_map(|preview| {
+            let (key, (w, h)) = self.image_key_of(f.doc, &im.key, im.pixels.as_deref(), embedded, grey, preview)?;
+            let key = shown_key(f, key, grey, tint.clone());
+            let level = mip_level(m, w, h);
+            let shared = &mut self.kept_tiles;
+            let at = |l: u8| kept_level(f, (im, area), &key, (w, h), l, false, shared);
+            (0..=level).rev().chain(level + 1..=16).find_map(at)
+        })
     }
 
     /// Whether the shared store notes image `key` (or `own`), or the image an adjusted image is
@@ -1132,7 +1182,8 @@ type DecodedTint = (images::ImageKey, Arc<Pixmap>);
 /// A large opaque image must convert source samples while the decoder still has them.
 /// `None` leaves ordinary decoding in charge; an inner failure is never retried as grayscale.
 fn reduced_opaque(doc: &Document, im: &vectorcraft_doc::ImageObject, embedded: bool, tint: &images::Tint) -> Option<Option<DecodedTint>> {
-    let blob = doc.image_blob(im)?;
+    let picture = doc.image_blob(im);
+    let blob = picture.as_deref()?;
     if tint.paper.is_none() || crate::paint::reduced_size(&blob.bytes).is_none() {
         return None;
     }

@@ -1379,7 +1379,7 @@ fn normalize_ppd(fields: &mut DialogFields, ppd: Option<&Result<Value, String>>)
 const LINK_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn check_preview_links(app: &VectorcraftApp, open: &mut Open, now: crate::print::PpdInstant) -> bool {
-    if open.links_checked.is_some_and(|at| now.saturating_duration_since(at) < LINK_RECHECK) {
+    if !open.preview_art.sources_changed() && open.links_checked.is_some_and(|at| now.saturating_duration_since(at) < LINK_RECHECK) {
         return false;
     }
     open.links_checked = Some(now);

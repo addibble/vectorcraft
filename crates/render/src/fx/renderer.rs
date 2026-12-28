@@ -2066,7 +2066,7 @@ impl Renderer {
             &swatches,
             &mut |key, map| {
                 // A link showing the missing-file placeholder looks broken whatever adjusts it.
-                if doc.images.get(key).is_some_and(|b| b.is_missing_placeholder()) {
+                if doc.picture(key).is_some_and(|b| b.is_missing_placeholder()) {
                     return None;
                 }
                 let mut h = std::hash::DefaultHasher::new();

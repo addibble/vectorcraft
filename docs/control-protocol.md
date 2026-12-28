@@ -839,9 +839,10 @@ imports its presets. In the Save PDF dialog, the presets the preset row saves, r
 Flattener Preview: `window.panel {panel: "flattenerPreview"}` shows the panel; `ui.flattenerPreview {highlight?,
 overprints?, preset?, options?, showOptions?}` sets it (a preset loads its options, `options` adjust them), shows it
 and refreshes its snapshot of the document, answering as `flattener.preview` does. `ui.inspect` reports the settings
-as `ui.flattener_preview`. The panel keeps its snapshot until Refresh (it notes when the document or the settings
-changed since); its preview greys the art and paints the highlighted objects or areas red. When flattening refuses the
-art, `ui.flattenerPreview` answers with the error, and the panel shows it until the document or the settings change.
+as `ui.flattener_preview`. The panel keeps its snapshot, including the linked pictures it showed, until Refresh.
+It notes changes to the document, pictures or settings. The preview grays the art and paints the highlighted
+objects or areas red. When flattening refuses the art, `ui.flattenerPreview` answers with the error, and
+the panel shows it until the document or the settings change.
 
 Expand: Object → Expand… (`ui.expandDialog`, or `object.expand` without params from the menus, palette and shortcuts)
 opens the `expand` dialog for the selection. Fields: `object`, `fill`, `stroke` (all on; `__canObject`, `__canFill`
@@ -1653,6 +1654,13 @@ Errors reject with an `Error` carrying the method's message. Requests run on the
 hidden tab (whose frames the browser pauses) answers when it is shown again.
 
 `request`, `execute`, `commands`, `docInspect`, `uiInspect` and `screenshot` come from [`craft-web-api`](https://github.com/storytold/craft-libs/tree/main/crates/web-api) (storytold/craft-libs#413), the same shape in every Craft app. A call the app does not answer within 30 seconds rejects, and the app drops it unrun if it had not started it. `openFile`, `captureDownloads`, `files`, `readFile` and `inspect` are VectorCraft's own.
+
+The browser can't read a document's linked files either: `vectorcraft.execute("links.addSources", {sources: [{path, url, sidecar?}]})` lists the
+ones the page can supply, and the app fetches each (`url` with `{width}`, `{height}` or `{side}` filled in) once an image
+linking it is drawn larger than its preview, at the size it prints at; `links.loadSources` asks for all of them before a
+print, and `view.imageCache` sets the memory they and decoded images may hold (`docs/mcp.md`, links). A source's
+`sidecar` is the file's XMP sidecar, as text, whose main subject (an IPTC image region) Placement Options › Preserve:
+Subject places it by.
 
 ## Revision history
 

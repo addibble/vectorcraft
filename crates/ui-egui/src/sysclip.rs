@@ -123,7 +123,11 @@ impl CopyNotes {
 /// except for an EMF that changes how the art looks, which [`rendered`] puts after the PNG. What
 /// the encoders say goes to `notes`.
 pub(crate) fn copy_parts(clip: &Arc<InternalClipboard>, svg: bool, pdf: bool, emf: bool, notes: &Arc<Mutex<CopyNotes>>) -> Vec<CopyPart> {
-    let (private, objects) = (Arc::clone(clip), Arc::clone(clip));
+    let output = match clip.for_output() {
+        std::borrow::Cow::Borrowed(_) => clip.clone(),
+        std::borrow::Cow::Owned(output) => Arc::new(output),
+    };
+    let (private, objects) = (Arc::clone(clip), output.clone());
     // The limit is a `u64`; where it does not fit a `usize`, no copy can reach it.
     let app_max = usize::try_from(CLIPBOARD_LIMITS.app_bytes).unwrap_or(usize::MAX);
     let mut parts = vec![
@@ -142,7 +146,7 @@ pub(crate) fn copy_parts(clip: &Arc<InternalClipboard>, svg: bool, pdf: bool, em
             parts.push(Flavor::text(&text).into());
             continue;
         }
-        let (clip, markup, notes) = (Arc::clone(clip), Arc::clone(&markup), Arc::clone(notes));
+        let (clip, markup, notes) = (output.clone(), Arc::clone(&markup), Arc::clone(notes));
         parts.push(CopyPart::later(mime, move || {
             let made = with_trim_inner_lobes(trim, || clip.flavour_data(mime, || markup.get_or_init(|| clip.copy_svg()).clone()));
             let mut said = notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

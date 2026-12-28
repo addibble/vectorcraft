@@ -632,6 +632,11 @@ pub fn image_known_decodable(blob: &ImageBlob) -> Option<bool> {
     store().is_undecodable(&id.content).then_some(false)
 }
 
+/// The byte budget of the decoded images all renderers share.
+pub fn image_cache_budget() -> usize {
+    store().budget
+}
+
 /// How many times the process has found that an image can't be decoded: it changes whenever
 /// [`image_known_decodable`] starts to answer false for an image.
 pub fn undecodable_images_noted() -> u64 {

@@ -465,18 +465,11 @@ fn encode_document_inner(doc: &Document, p: &Value, base: LinkBase<'_>, saving: 
     // EPS flattens over white and keeps no alpha.
     set.flatten.preserve_alpha = false;
     check_artwork_scope(doc, p, saving)?;
-    let original = doc;
-    let (full, previews) = crate::cmd::place::document::full_documents(doc, base);
+    let mut editing = Cow::Borrowed(doc);
+    let include = set.include_linked.then(|| editing.to_mut());
+    let (full, previews) = crate::cmd::place::document::drawn_documents(doc, base, super::super::links::OutputArt::All, include);
     let _reads = full.use_prepared_placed_reads();
     let doc = &*full;
-    // Include available bytes while retaining missing, relinkable objects in the attachment.
-    let editing = if set.include_linked {
-        let mut d = original.clone();
-        d.images = doc.images.clone();
-        Cow::Owned(d)
-    } else {
-        Cow::Borrowed(original)
-    };
     // The pages draw no fill in an open path when Document Setup says so; the editing data keeps it.
     let hidden = doc.with_open_fills_hidden();
     let doc = &*hidden;

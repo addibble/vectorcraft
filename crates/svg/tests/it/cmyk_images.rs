@@ -99,7 +99,7 @@ fn written(d: &Document, opts: &ExportOptions) -> (Vec<ImageBlob>, Vec<String>) 
     let mut images = vec![];
     back.walk(|n| {
         if let NodeKind::Image(im) = &n.kind {
-            images.extend(back.image_blob(im).cloned());
+            images.extend(back.image_blob(im).map(std::borrow::Cow::into_owned));
         }
     });
     (images, out.warnings)

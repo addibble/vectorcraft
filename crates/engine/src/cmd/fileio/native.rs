@@ -253,16 +253,21 @@ pub(super) fn encode_to(cmd: &str, f: &Format, doc: &Document, p: &Value, base: 
     let (full, mut warnings) = if so.version < vectorcraft_format::PLACED_SINCE {
         crate::cmd::place::document::editable_documents(doc, base, so.include_linked)
     } else if so.include_linked {
-        crate::cmd::place::document::full_documents(doc, base)
+        crate::cmd::place::document::stored_documents(doc, base)
     } else {
         (Cow::Borrowed(doc), Vec::new())
     };
     let _reads = full.use_prepared_placed_reads();
     // With a precision, the preview and PDF show the rounded art the file holds.
-    let drawn = match so.precision {
+    let mut drawn = match so.precision {
         Some(decimals) if extras.preview || extras.pdf => Cow::Owned(rounded(&full, so.version, decimals)),
         _ => Cow::Borrowed(full.as_ref()),
     };
+    // File browsers and PDF readers see the pictures the native file
+    // can reopen, independent of the host's display cache during a save.
+    if (extras.preview || extras.pdf) && drawn.images.values().any(vectorcraft_doc::ImageBlob::is_proxy) {
+        drawn.to_mut().use_stored_pictures();
+    }
     if extras.preview {
         so.preview = preview_png(&drawn)?;
     }
@@ -373,7 +378,7 @@ pub(super) fn ai_options(cmd: &str, f: &Format, doc: &Document, p: &Value) -> Re
 /// looked for from `base`.
 pub(super) fn ai_native(cmd: &str, doc: &Document, so: &SaveOptions, base: LinkBase<'_>) -> Result<(Vec<u8>, Vec<String>)> {
     let (native, warnings) = if so.include_linked {
-        match crate::cmd::place::document::full_documents(doc, base) {
+        match crate::cmd::place::document::stored_documents(doc, base) {
             (Cow::Borrowed(d), warnings) => (Cow::Borrowed(d), warnings),
             (Cow::Owned(full), warnings) => {
                 // Include available files, retaining placed objects even when their files

@@ -371,7 +371,7 @@ fn relief(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
         Some(node) => {
             let NodeKind::Image(im) = &node.kind else { return Err(bad(C, "`depth` must be an image")) };
-            let blob = d.images.get(&im.key).ok_or_else(|| bad(C, "the picture has no pixels in the document"))?;
+            let blob = &*d.picture(&im.key).ok_or_else(|| bad(C, "the picture has no pixels in the document"))?;
             let own_profile = node.extras().embedded_profile && d.color_mode != ColorMode::Cmyk;
             let offsets = offsets_of(blob, own_profile, source == Some("photo"), C)?;
             Some(Relief { offsets, strength, uncropped: None })

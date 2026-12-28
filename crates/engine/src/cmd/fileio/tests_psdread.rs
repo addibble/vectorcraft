@@ -1310,7 +1310,7 @@ fn a_tiff_with_a_cmyk_profile_at_the_limit_opens_and_places_with_both_spots() {
         s.execute(command, &json!({"path": path})).unwrap();
         let d = &s.doc().unwrap().doc;
         let mut found = None;
-        d.visit_images(|_, im| found = d.image_blob(im).and_then(ImageBlob::separated));
+        d.visit_images(|_, im| found = d.image_blob(im).as_deref().and_then(ImageBlob::separated));
         assert_eq!(found.as_deref(), Some(&plates), "{command} keeps the names and ink samples");
     }
 }

@@ -1287,7 +1287,7 @@ impl<'a> Printed<'a> {
         if self.separations
             && self.skip_overprints.is_some()
             && let NodeKind::Image(im) = &n.kind
-            && self.skips_image(n, Self::image_colorized(n, self.d.image_blob(&self.d.shown_image(n, im))))
+            && self.skips_image(n, Self::image_colorized(n, self.d.image_blob(&self.d.shown_image(n, im)).as_deref()))
         {
             return;
         }
@@ -1564,7 +1564,8 @@ impl<'a> Printed<'a> {
         if self.region_only {
             return;
         }
-        let blob = self.d.image_blob(im);
+        let picture = self.d.image_blob(im);
+        let blob = picture.as_deref();
         let colorized = Self::image_colorized(n, blob);
         let skipped = self.skips_image(n, colorized);
         if self.painting
@@ -1597,7 +1598,7 @@ impl<'a> Printed<'a> {
                 fallbacks.placed_read_limit.insert(im.key.clone());
             } else if self.d.is_placed_preview(&im.key) {
                 fallbacks.placed.insert(im.key.clone());
-            } else if im.link.is_some() && self.d.image_blob(im).is_some_and(ImageBlob::is_proxy) {
+            } else if im.link.is_some() && self.d.image_blob(im).as_deref().is_some_and(ImageBlob::is_proxy) {
                 if self.d.image_preview_hit_read_limit(&im.key) {
                     fallbacks.image_read_limit.insert(im.key.clone());
                 } else {

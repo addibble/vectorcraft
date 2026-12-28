@@ -287,7 +287,8 @@ impl Writer<'_> {
         match &n.kind {
             NodeKind::Image(im) => {
                 let doc = self.doc;
-                let Some(blob) = doc.image_blob(im).filter(|_| ap.items.is_empty()) else { return false };
+                let picture = doc.image_blob(im);
+                let Some(blob) = picture.as_deref().filter(|_| ap.items.is_empty()) else { return false };
                 let in_profile = self.image_in_profile(n, blob, self.image_placed(im));
                 self.samples(blob, in_profile).is_some_and(|read| read.0.opaque())
             }

@@ -74,6 +74,8 @@ pub const NOT_REFUSED: &[(&str, &str, &str)] = &[
     ("file.recovery.discard", "file", "names a copy in the Data Recovery store"),
     ("file.recovery.restore", "file", "names a copy in the Data Recovery store"),
     ("imageTrace.make", "paths", "is the path fidelity of a trace"),
+    ("links.addSources", "path", "is a name links give; a host page serves the file, and none is read"),
+    ("links.supplySource", "path", "is a name links give; the file comes as its bytes"),
     ("object.blend.options", "path", "is a path of the document"),
     ("plugin.retry", "file", "is compared with the files that failed to load; a file it finds is checked before it is read"),
     ("plugin.setEnabled", "file", "is compared with the files of the listed plug-ins"),

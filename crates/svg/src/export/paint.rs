@@ -398,7 +398,8 @@ impl Writer<'_> {
         if let Some(link) = self.external_image_link(im) {
             return Some(link.path.clone());
         }
-        let blob = self.doc.image_blob(im).filter(|b| !b.bytes.is_empty())?;
+        let picture = self.doc.image_blob(im);
+        let blob = picture.as_deref().filter(|b| !b.bytes.is_empty())?;
         if blob.is_cmyk() {
             // SVG Source only names its images, so none is converted for it.
             if self.opts.editor_markers {
@@ -420,15 +421,16 @@ impl Writer<'_> {
     /// one `<image>`.
     pub(super) fn note_image(&mut self, im: &vectorcraft_doc::ImageObject) {
         if let Some(link) = self.external_image_link(im) {
-            if self.doc.image_blob(im).is_some_and(ImageBlob::is_cmyk) {
+            if self.doc.image_blob(im).as_deref().is_some_and(ImageBlob::is_cmyk) {
                 self.warn(CMYK_LINKS);
             }
             if let Some(observe) = self.observe_image {
-                observe(self.doc, &im.key, super::ImageSource::External { link, blob: self.doc.image_blob(im) });
+                observe(self.doc, &im.key, super::ImageSource::External { link, blob: self.doc.image_blob(im).as_deref() });
             }
             return;
         }
-        let Some(blob) = self.doc.image_blob(im).filter(|b| !b.bytes.is_empty()) else { return };
+        let picture = self.doc.image_blob(im);
+        let Some(blob) = picture.as_deref().filter(|b| !b.bytes.is_empty()) else { return };
         vectorcraft_effects::stroke::note_raster_lobe_fallback(|| Some(&blob.bytes));
         if let Some(observe) = self.observe_image {
             observe(self.doc, &im.key, super::ImageSource::Pixels(blob));

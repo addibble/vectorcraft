@@ -191,7 +191,7 @@ impl PaneSource {
             key: PaneKey { slot: (st.uid, w.1) },
             revision: Revision::of(&format!("{cache:?}")),
             cache,
-            doc: st.doc.clone(),
+            doc: vectorcraft_engine::link_sources::shown(&st.doc),
             size: (fw, fh),
             view,
             opts,

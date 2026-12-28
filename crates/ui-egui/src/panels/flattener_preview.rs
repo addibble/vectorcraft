@@ -100,6 +100,7 @@ struct Refused {
 /// The document as the last Refresh saw it, and what flattening it would do.
 struct Shot {
     doc: Arc<Document>,
+    linked: u64,
     taken: Taken,
     report: FlattenReport,
     /// What the preview shows at its widest: the artboards and the art.
@@ -130,9 +131,9 @@ pub(crate) struct FlattenerPreviewModel {
 }
 
 /// Inputs to the preview that can change between document edits.
-pub(crate) fn memo_inputs(app: &VectorcraftApp) -> (Settings, u64, PreviewView, bool) {
+pub(crate) fn memo_inputs(app: &VectorcraftApp) -> (Settings, u64, PreviewView, bool, u64) {
     let model = &app.flattener_preview;
-    (app.ui.flattener_preview.clone(), model.generation, model.view.clone(), trims_inner_lobes())
+    (app.ui.flattener_preview.clone(), model.generation, model.view.clone(), trims_inner_lobes(), vectorcraft_engine::link_sources::generation())
 }
 
 impl Default for FlattenerPreviewModel {
@@ -165,7 +166,8 @@ pub fn refresh(app: &mut VectorcraftApp) -> Result<Value, String> {
         overprints: set.overprints,
         trim_inner_stroke_lobes: trims_inner_lobes(),
     };
-    let (o, report) = match with_trim_inner_lobes(taken.trim_inner_stroke_lobes, || app.session.flattener_report(&set.params())) {
+    let linked = vectorcraft_engine::link_sources::generation();
+    let (o, report, drawing) = match with_trim_inner_lobes(taken.trim_inner_stroke_lobes, || app.session.flattener_snapshot(&set.params())) {
         Ok(report) => report,
         Err(e) => {
             let error = e.to_string();
@@ -176,22 +178,22 @@ pub fn refresh(app: &mut VectorcraftApp) -> Result<Value, String> {
             return Err(error);
         }
     };
-    let mut out = report.to_json(&st.doc, set.highlight);
+    let mut out = report.to_json(&drawing, set.highlight);
     out["options"] = serde_json::to_value(&o).unwrap_or_default();
-    let mut fit = st.doc.artboards.iter().map(|a| a.rect).reduce(|a, b| a.union(b)).unwrap_or(DRect::new(0.0, 0.0, 612.0, 792.0));
+    let mut fit = drawing.artboards.iter().map(|a| a.rect).reduce(|a, b| a.union(b)).unwrap_or(DRect::new(0.0, 0.0, 612.0, 792.0));
     // The picture draws no template layer.
-    if let Some(b) = st.doc.art_bounds_without_template_layers() {
+    if let Some(b) = drawing.art_bounds_without_template_layers() {
         fit = fit.union(b);
     }
     let fit = fit.inflate(fit.width() * 0.03 + 4.0, fit.height() * 0.03 + 4.0);
     // The picture and the highlighted art are what prints: without template sublayers.
-    let doc = match st.doc.without_template_sublayers() {
-        std::borrow::Cow::Borrowed(_) => st.doc.clone(),
+    let doc = match drawing.without_template_sublayers() {
+        std::borrow::Cow::Borrowed(_) => drawing.arc().clone(),
         std::borrow::Cow::Owned(d) => Arc::new(d),
     };
     let m = &mut app.flattener_preview;
     m.generation += 1;
-    m.shot = Some(Shot { doc, taken, report, fit, generation: m.generation });
+    m.shot = Some(Shot { doc, linked, taken, report, fit, generation: m.generation });
     m.refused = None;
     m.view = fitting_view();
     Ok(out)
@@ -234,7 +236,16 @@ fn merged(base: &FlattenOptions, over: &Value) -> Value {
 
 /// Whether the snapshot is behind the document or the settings.
 fn stale(app: &VectorcraftApp) -> bool {
-    app.session.active().is_some() && app.flattener_preview.shot.as_ref().is_some_and(|s| !s.taken.is_current(app))
+    let (Some(st), Some(shot)) = (app.session.active(), &app.flattener_preview.shot) else { return false };
+    if !shot.taken.is_current(app) {
+        return true;
+    }
+    // The generation also changes for files supplied to other tabs.
+    if shot.linked == vectorcraft_engine::link_sources::generation() {
+        return false;
+    }
+    let now = vectorcraft_engine::link_sources::shown(&st.doc);
+    shot.doc.images.iter().any(|(key, old)| now.stored_picture(key).is_some_and(|b| !Arc::ptr_eq(&old.bytes, &b.bytes)))
 }
 
 /// Why the last Refresh failed, until the document or the settings change.
@@ -438,7 +449,7 @@ fn render(
         overprint_preview: overprints == Overprints::Simulate,
         ..Default::default()
     };
-    with_trim_inner_lobes(shot.taken.trim_inner_stroke_lobes, || {
+    let draw = || {
         let mut img = r.render_words(&shot.doc, w, hh, view, &opts);
         if h != Highlight::None {
             let mask = shot
@@ -458,7 +469,8 @@ fn render(
             }
         }
         crate::canvas::color_image_owned(img)
-    })
+    };
+    with_trim_inner_lobes(shot.taken.trim_inner_stroke_lobes, draw)
 }
 
 const REFRESH: &str = "ui.flattenerPreview.refresh";
@@ -571,6 +583,91 @@ mod tests {
         let shot = app.flattener_preview.shot.as_ref().unwrap();
         assert!(Arc::ptr_eq(&shot.doc, &expected), "the preview snapshots the drawing now open");
         assert!(shot.generation > old_generation);
+        assert!(!stale(&app));
+    }
+
+    fn linked_png(color: [u8; 4]) -> String {
+        let mut bytes = vec![];
+        image::RgbaImage::from_pixel(320, 160, image::Rgba(color)).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        vectorcraft_format::base64_encode(&bytes)
+    }
+
+    fn app_with_link(path: &str) -> VectorcraftApp {
+        let mut app = app();
+        app.run("file.place", json!({"name":path,"dataBase64":linked_png([255; 4]),"link":false,"at":[100,100]})).unwrap();
+        app.session
+            .edit("Use a linked preview", |d, _| {
+                d.update_images(|_| true, |im| im.link = Some(vectorcraft_doc::LinkInfo::new(path)));
+                for blob in d.images.values_mut() {
+                    blob.proxy = Some(blob.bytes.clone());
+                }
+                Ok(())
+            })
+            .unwrap();
+        app.run("links.addSources", json!({"sources":[{"path":path,"url":"photo"}]})).unwrap();
+        app
+    }
+
+    #[test]
+    fn the_picture_and_highlight_keep_the_file_supplied_through_a_template() {
+        let path = "flatten-template.png";
+        let mut app = app_with_link(path);
+        let (layer, id) = app
+            .session
+            .edit("Another placement", |d, _| {
+                let mut image = None;
+                d.visit_images(|n, _| image = Some(n.clone()));
+                let mut twin = image.unwrap();
+                let id = twin.id;
+                twin.id = d.alloc_id();
+                twin.opacity = 0.5;
+                let vectorcraft_doc::NodeKind::Image(im) = &mut twin.kind else { panic!("expected image") };
+                im.link = Some(vectorcraft_doc::LinkInfo::new("other.png"));
+                let layer = d.layers[0].id;
+                d.insert(Some(layer), 0, twin)?;
+                Ok((layer, id))
+            })
+            .unwrap();
+        let guide = app.run("layer.collectInNew", json!({"ids":[id]})).unwrap();
+        app.run("layer.setProps", json!({"id":guide["id"], "template":true})).unwrap();
+        app.run("effect.apply", json!({"ids":[layer], "effect":"distort.transform", "params":{"moveH":5}})).unwrap();
+        let file = linked_png([0, 0, 0, 96]);
+        let draw = |app: &mut VectorcraftApp| {
+            refresh(app).unwrap();
+            let shot = app.flattener_preview.shot.as_ref().unwrap();
+            [Highlight::None, Highlight::TransparentObjects]
+                .map(|h| render(&mut Default::default(), shot, shot.fit, [120, 120], h, Overprints::Preserve, egui::Color32::RED).pixels)
+        };
+        app.run("links.supplySource", json!({"path":path,"dataBase64":file})).unwrap();
+        let through_template = draw(&mut app);
+        // Supplying the identical file for the visible twin should change neither rendering.
+        app.run("links.addSources", json!({"sources":[{"path":"other.png","url":"twin"}]})).unwrap();
+        app.run("links.supplySource", json!({"path":"other.png","dataBase64":file})).unwrap();
+        let directly = draw(&mut app);
+        assert!(through_template[0] == directly[0], "picture");
+        assert!(through_template[1] == directly[1], "highlight");
+    }
+
+    #[test]
+    fn the_preview_needs_a_refresh_when_a_linked_picture_arrives() {
+        let path = "flatten-preview.png";
+        let mut app = app_with_link(path);
+        refresh(&mut app).unwrap();
+        assert!(!stale(&app));
+        let redraw = |app: &VectorcraftApp| {
+            let shot = app.flattener_preview.shot.as_ref().unwrap();
+            render(&mut Default::default(), shot, shot.fit, [120, 120], Highlight::None, Overprints::Preserve, egui::Color32::RED).pixels
+        };
+        let original = redraw(&app);
+        let before = memo_inputs(&app);
+        app.run("links.addSources", json!({"sources":[{"path":"elsewhere.png","url":"other"}]})).unwrap();
+        assert!(!stale(&app));
+        app.run("links.supplySource", json!({"path":path,"dataBase64":linked_png([0,0,0,255])})).unwrap();
+        assert!(before != memo_inputs(&app));
+        assert!(stale(&app));
+        assert!(original == redraw(&app), "redrawing before Refresh still shows the snapshot");
+        refresh(&mut app).unwrap();
+        assert!(original != redraw(&app), "Refresh picks up the new pixels");
         assert!(!stale(&app));
     }
 

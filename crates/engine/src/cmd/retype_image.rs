@@ -60,7 +60,8 @@ pub(super) fn threshold_param(c: &str, p: &Value) -> Result<u8> {
 pub(super) fn validate(d: &Document, n: &Node, img: &ImageObject) -> Result<()> {
     vectorcraft_doc::cancel::check()?;
     let img = d.shown_image(n, img);
-    let blob = d.image_blob(&img).ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", img.key)))?;
+    let picture = d.image_blob(&img);
+    let blob = picture.as_deref().ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", img.key)))?;
     tr::Raster::decode_to_fit(&blob.bytes).map_err(|e| EngineError::Other(e.to_string()))?;
     Ok(())
 }
@@ -284,7 +285,8 @@ pub(super) fn letters(
     vectorcraft_doc::cancel::check()?;
     // The pixels the image shows: with its color mask applied, when it has one.
     let img = d.shown_image(n, img);
-    let blob = d.image_blob(&img).ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", img.key)))?;
+    let picture = d.image_blob(&img);
+    let blob = picture.as_deref().ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", img.key)))?;
     // An image over the tracer's size is traced scaled down; the shapes are scaled back.
     let (source, profile, layout) = tr::Raster::decode_source_with_profile(&blob.bytes).map_err(|e| EngineError::Other(e.to_string()))?;
     let oversized = u64::from(source.width) * u64::from(source.height) > tr::MAX_PIXELS;
@@ -419,7 +421,8 @@ pub(super) fn letters_in_area(
         return Ok((vec![], vec![]));
     }
     let img = d.shown_image(n, img);
-    let blob = d.image_blob(&img).ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", img.key)))?;
+    let picture = d.image_blob(&img);
+    let blob = picture.as_deref().ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", img.key)))?;
     let colorized = n.extras().colorize.as_deref().is_some_and(|paint| paint.color().is_some() && blob.takes_colorize());
     let paints_light = !colorized || (n.colorize_opaque() && !n.colorize_clear_on_screen());
     let (source, ..) = tr::Raster::decode_source_with_profile(&blob.bytes).map_err(|e| EngineError::Other(e.to_string()))?;

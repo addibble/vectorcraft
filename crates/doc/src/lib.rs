@@ -165,7 +165,7 @@ pub use graph::{
     SERIES_LINE_WIDTH, SeriesPaint, SeriesStrokeStyle, TickLength, ValueAxisSide, default_gray, default_series_color,
 };
 pub use hit::{Hit, HitKind};
-pub use links::{LinkInfo, PlacementOptions};
+pub use links::{LinkInfo, OutputDocument, PlacementOptions};
 pub use live::{
     BlendEase, BlendEaseType, BlendFold, BlendMatch, BlendOrientation, BlendPairMatches, BlendSpacing, BlendSpec, BlendSplit, EnvelopeKind,
     GradientMesh, MeshPoint,
@@ -681,6 +681,9 @@ pub struct Document {
     /// brings back. Never saved.
     #[serde(skip)]
     pub link_given: links::LinksGiven,
+    /// Display pixels fixed for a read or output job. None in the editor and its history.
+    #[serde(skip)]
+    pinned_pictures: Option<Arc<BTreeMap<String, ImageBlob>>>,
     /// Verified placed art kept alive by an output document and its copies, never saved.
     #[serde(skip)]
     prepared_placed: Arc<BTreeMap<String, Arc<placed_document::ReadDocument>>>,

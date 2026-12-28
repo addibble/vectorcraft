@@ -339,7 +339,7 @@ impl FlattenOptions {
         }
         // Pixels with alpha stay see-through when the image is made opaque, so they are flattened.
         let shown = d.shown_image(n, im);
-        let check = || d.image_blob(&shown).filter(|b| b.takes_colorize() && b.gray_source().is_some()).and_then(opaque_size);
+        let check = || d.image_blob(&shown).as_deref().filter(|b| b.takes_colorize() && b.gray_source().is_some()).and_then(opaque_size);
         let size = if shown.pixels.is_some() || shown.link.is_some() { check() } else { *pixels.entry(shown.key.clone()).or_insert_with(check) };
         size.is_some_and(|(w, h)| written_fits(written_samples(d, color), w, h))
     }
@@ -403,7 +403,8 @@ impl FlattenOptions {
     pub fn counts_colorize(&self, d: &Document, n: &Node) -> bool {
         let NodeKind::Image(im) = &n.kind else { return true };
         let shown = d.shown_image(n, im);
-        let blob = d.image_blob(&shown);
+        let picture = d.image_blob(&shown);
+        let blob = picture.as_deref();
         if blob.is_some_and(|b| !b.takes_colorize()) {
             return false;
         }
@@ -657,7 +658,7 @@ impl<'a> Painters<'a> {
         let d = self.symbols.document();
         let NodeKind::Image(im) = &n.kind else { return false };
         let shown = d.shown_image(n, im);
-        let check = || d.image_blob(&shown).and_then(opaque_size).is_some();
+        let check = || d.image_blob(&shown).as_deref().and_then(opaque_size).is_some();
         if shown.pixels.is_some() || shown.link.is_some() {
             return check();
         }

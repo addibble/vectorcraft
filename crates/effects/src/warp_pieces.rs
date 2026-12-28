@@ -732,6 +732,41 @@ mod tests {
         }
     }
 
+    /// Pictures a host supplies are made for each reading of them: two are told apart all the same.
+    #[test]
+    fn pieces_of_two_supplied_pictures_show_through_by_their_own_pixels() {
+        fn supplied(d: &Document, key: Option<&str>) -> std::collections::BTreeMap<String, ImageBlob> {
+            let made = |key: &str| {
+                let alpha = if key.starts_with("supplied clear") { 0 } else { 255 };
+                let layout = craft_image_codecs::ChannelLayout::Rgba;
+                let pixels = [0, 0, 0, alpha].repeat(40 * 40);
+                let pixels = craft_image_codecs::Image::from_raw(40, 40, layout, craft_image_codecs::SampleType::U8, pixels).unwrap();
+                ImageBlob::png(craft_image_codecs::encode(&pixels, craft_image_codecs::Format::Png, &Default::default()).unwrap())
+            };
+            d.images.keys().filter(|k| k.starts_with("supplied ") && key.is_none_or(|key| key == *k)).map(|k| (k.clone(), made(k))).collect()
+        }
+        vectorcraft_doc::links::set_link_resolver(supplied);
+        let mut doc = Document::new(100.0, 100.0);
+        let mut pieces = vec![];
+        for key in ["supplied opaque", "supplied clear"] {
+            let bytes = std::sync::Arc::new(vectorcraft_doc::links::missing_placeholder().unwrap());
+            let blob = ImageBlob { mime: "image/png".into(), bytes: bytes.clone(), proxy: Some(bytes), file_font: Default::default() };
+            doc.images.insert(key.into(), blob);
+            let link = Some(vectorcraft_doc::LinkInfo::new("p.png"));
+            let im = ImageObject { key: key.into(), width: 40, height: 40, xf: Affine::IDENTITY, link, placement: Default::default(), pixels: None };
+            let n = Node::new(NodeId(1), NodeKind::Image(Box::new(im.clone())));
+            let group = mesh_warp_image(&n, &im, &|p| p, 4, false, false);
+            pieces.extend(group.children().unwrap()[..2].iter().map(|c| page_warp_piece(c, Affine::IDENTITY, true).unwrap()));
+        }
+        let pieces: Vec<&Node> = pieces.iter().collect();
+        let seams = crate::WarpSeams::new(&doc, &pieces);
+        assert!(!seams.shows_through(0, 1), "the opaque one");
+        assert!(seams.shows_through(2, 3), "the clear one");
+        let unread = crate::unread_warp_pieces(&doc, &pieces[..2], false);
+        assert!(unread.is_some());
+        assert!(crate::unread_warp_pieces(&doc, &pieces, false).is_none(), "a clear one among them");
+    }
+
     #[test]
     fn a_spread_piece_fills_every_pixel_it_touches_past_the_image_too() {
         for masked in [false, true] {

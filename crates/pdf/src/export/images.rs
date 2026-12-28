@@ -227,7 +227,8 @@ impl Exporter<'_> {
         let doc = self.doc;
         let compression = self.compression;
         let sized = |w, h, values| crate::images::coverage_sized(w, h, values, size, compression);
-        let blob = doc.image_blob(im).filter(|_| !self.left_out.contains(&im.key));
+        let picture = doc.image_blob(im);
+        let blob = picture.as_deref().filter(|_| !self.left_out.contains(&im.key));
         // How much of the color each pixel shows, and the image's own alpha: an opaque image's
         // darkness and alpha ([`vectorcraft_doc::ImageBlob::darkness_and_alpha`]), which is `None`
         // when every pixel is opaque; another image's coverage, which is also its soft mask.
@@ -449,7 +450,8 @@ impl Exporter<'_> {
         if self.image_left_out.is_some() {
             return false;
         }
-        let Some(blob) = self.doc.image_blob(im).filter(|b| b.is_psd_separated()) else {
+        let picture = self.doc.image_blob(im);
+        let Some(blob) = picture.as_deref().filter(|b| b.is_psd_separated()) else {
             return false;
         };
         if self.left_out.contains(&im.key) {
@@ -591,7 +593,8 @@ impl Exporter<'_> {
             return i.clone();
         }
         let doc = self.doc;
-        let blob = doc.image_blob(im).filter(|_| !self.left_out.contains(key));
+        let picture = doc.image_blob(im);
+        let blob = picture.as_deref().filter(|_| !self.left_out.contains(key));
         if let Some(img) = blob.and_then(|blob| self.separated_image(blob, size, interpolate)) {
             self.images.insert(cache, Some(img.clone()));
             return Some(img);
@@ -606,7 +609,7 @@ impl Exporter<'_> {
         let mut no_memory = false;
         let mut budget_refused = None;
         let mut oversize = None;
-        let img = doc.image_blob(im).filter(|_| !self.left_out.contains(key)).and_then(|blob| {
+        let img = doc.image_blob(im).as_deref().filter(|_| !self.left_out.contains(key)).and_then(|blob| {
             let cmyk_image = blob.is_cmyk();
             // RGB images of a CMYK document go to CMYK only with a CMYK destination; grey ones stay
             // grey ([`crate::images::recode`]).
@@ -752,11 +755,16 @@ impl Exporter<'_> {
             Some(b) if shown.key != im.key && !b.is_cmyk() => (doc.image_blob(im), Some(b)),
             b => (b, None),
         };
+        let source = source.as_deref();
+        let hidden = hidden.as_deref();
         let mut shown_instead = false;
         let img = source.filter(|b| b.is_cmyk()).and_then(|blob| {
-            let mut alpha = crate::images::mask_alpha(doc.image_blob(mi)?, im.width, im.height, m.clip)?;
+            // The placement can describe a larger file than the rendition the host supplied.
+            // Only combine samples on the same grid. Otherwise draw the mask separately.
+            let (w, h) = blob.header_size()?;
+            let mut alpha = crate::images::mask_alpha(doc.image_blob(mi).as_deref()?, w, h, m.clip)?;
             if let Some(hidden) = hidden {
-                let shown_alpha = crate::images::image_alpha(hidden, im.width, im.height)?;
+                let shown_alpha = crate::images::image_alpha(hidden, w, h)?;
                 for (a, s) in alpha.iter_mut().zip(shown_alpha) {
                     *a = ((u32::from(*a) * u32::from(s) + 127) / 255) as u8;
                 }

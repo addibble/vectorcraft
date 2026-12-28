@@ -1068,7 +1068,8 @@ fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     super::check_linked_scripts(C, "pdf", st, p)?;
     super::check_linked_images(C, "pdf", st, &st.doc, p)?;
     let display_doc_title = super::has_own_title(&st.doc);
-    let titled = super::titled_for_export(&st.doc, st.path.as_deref(), "pdf");
+    let source = st.doc.output();
+    let titled = super::titled_for_export(&source, st.path.as_deref(), "pdf");
     let mut q = p.clone();
     if let Some(o) = q.as_object_mut() {
         o.insert("_displayDocTitle".into(), json!(display_doc_title));
@@ -1076,7 +1077,7 @@ fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
         q = json!({ "_displayDocTitle": display_doc_title });
     }
     // The opacity-mask or symbol editing layer is left out.
-    let doc = titled.as_ref().unwrap_or(&st.doc).without_edit_modes();
+    let doc = titled.as_ref().unwrap_or(&source).without_edit_modes();
     let base = LinkBase::of(st);
     let (bytes, notes) = match encode_art_page(C, &doc, &q, base)? {
         Some(encoded) => encoded,
@@ -1137,7 +1138,7 @@ fn pdf_settings(s: &mut Session, p: &Value) -> Result<Value> {
 pub struct DocumentCheck {
     cmd: &'static str,
     /// The active document, if any.
-    doc: Option<Arc<Document>>,
+    doc: Option<vectorcraft_doc::OutputDocument>,
     /// Where the document's links are looked for from.
     links: LinkPaths,
     /// The options as the encoders take them ([`expand_preset`]).
@@ -1182,7 +1183,7 @@ fn snapshot_document_check(s: &Session, cmd: &'static str, p: &Value) -> Result<
     super::encode::use_artboards(cmd, p)?;
     tagged(cmd, p, &set)?;
     let (doc, q) = match s.active() {
-        Some(st) => (Some(st.doc.clone()), expand_preset(s, cmd, p)?.into_owned()),
+        Some(st) => (Some(st.doc.output()), expand_preset(s, cmd, p)?.into_owned()),
         None => (None, p.clone()),
     };
     let links = s.active().map(LinkPaths::of).unwrap_or_default();

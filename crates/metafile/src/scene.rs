@@ -1028,7 +1028,8 @@ impl<'a> Scene<'a> {
             },
             None => (img, xf),
         };
-        stroke::note_raster_lobe_fallback(|| self.doc.image_blob(im).map(|blob| &blob.bytes));
+        let picture = self.doc.image_blob(im);
+        stroke::note_raster_lobe_fallback(|| picture.as_deref().map(|blob| &blob.bytes));
         self.paint(Op::Image { image: img, xf, opacity: self.opacity.clamp(0.0, 1.0) });
     }
 
@@ -1046,7 +1047,8 @@ impl<'a> Scene<'a> {
             }
             return i;
         }
-        let blob = self.doc.image_blob(im).filter(|b| !b.bytes.is_empty());
+        let picture = self.doc.image_blob(im);
+        let blob = picture.as_deref().filter(|b| !b.bytes.is_empty());
         let img = blob
             .and_then(|b| match color {
                 Some(color) => color.pixels(b),
@@ -1084,7 +1086,7 @@ impl ImageColor {
     /// ([`ImageBlob::takes_colorize`]).
     fn of(doc: &Document, n: &Node, im: &ImageObject) -> Option<Self> {
         let color = n.extras().colorize.as_deref()?.color()?;
-        doc.image_blob(im).is_none_or(ImageBlob::takes_colorize).then(|| Self { color, opaque: n.colorize_opaque() })
+        doc.image_blob(im).as_deref().is_none_or(ImageBlob::takes_colorize).then(|| Self { color, opaque: n.colorize_opaque() })
     }
 
     /// A key that tells apart the colors that give an image different pixels.

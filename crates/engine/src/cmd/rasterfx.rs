@@ -2139,7 +2139,7 @@ fn staged_image(out: &mut Document, n: &Node, mut v: Node, report: &mut FlattenR
         if let NodeKind::Image(im) = &n.kind
             && let Some(blob) = out.image_blob(im)
         {
-            report.staged_images.push(blob.clone());
+            report.staged_images.push(blob.into_owned());
         }
     });
     v.blend = row_blend(n).filter(|_| image.blend == BlendMode::Normal).unwrap_or(v.blend);
@@ -2478,7 +2478,7 @@ pub fn export_pdf_with_report(
     doc: &Document,
     opts: &vectorcraft_pdf::PdfOptions,
 ) -> std::result::Result<vectorcraft_pdf::ExportReport, vectorcraft_pdf::PdfError> {
-    export_pdf_noting(doc, opts).map(|(r, _)| r)
+    export_pdf_noting(&crate::link_sources::for_output(doc), opts).map(|(r, _)| r)
 }
 
 /// [`export_pdf_with_report`], with the images that failed to decode in the raster effects.

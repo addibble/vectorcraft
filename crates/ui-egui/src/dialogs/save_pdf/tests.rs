@@ -1737,3 +1737,31 @@ fn save_pdf_opens_with_the_flattener_options_given_and_refuses_bad_ones() {
         assert!(!is_open(&app), "{bad}");
     }
 }
+
+#[test]
+fn the_pdf_summary_rechecks_a_link_after_its_picture_arrives() {
+    let (mut app, _) = app();
+    let dir = vectorcraft_testkit::TempDir::new("pdf-summary-supplied");
+    let path = dir.join("linked.png");
+    place_summary_link(&mut app, &path);
+    let data = vectorcraft_format::base64_encode(&std::fs::read(&path).unwrap());
+    std::fs::remove_file(&path).unwrap();
+    app.run("links.addSources", json!({"sources":[{"path":path,"url":"picture"}]})).unwrap();
+    let jobs = holding_jobs(&mut app);
+    app.run("ui.savePdfDialog", json!({"path": "/tmp/out.pdf"})).unwrap();
+    set_field(&app, "section", json!("summary"));
+    let warning = "linked image output as its preview";
+    pump(&mut app);
+    jobs.run_all();
+    pump(&mut app);
+    assert!(summary(&app).contains(warning));
+    app.session.execute("links.addSources", &json!({"sources":[{"path":"other.png", "url":"other"}]})).unwrap();
+    pump(&mut app);
+    assert_eq!(jobs.count(), 0, "an unrelated source should not restart the check");
+    app.session.execute("links.supplySource", &json!({"path":path,"dataBase64":data})).unwrap();
+    pump(&mut app);
+    jobs.run_all();
+    pump(&mut app);
+    let text = summary(&app);
+    assert!(!text.contains(warning) && !text.contains(CHECKING), "{text}");
+}

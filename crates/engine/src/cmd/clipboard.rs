@@ -186,12 +186,15 @@ fn layer_as_group(layer: &Node) -> Option<Node> {
 pub(crate) struct CopyScope {
     access: Option<ScopeHandle>,
     links: LinkPaths,
+    // Copy may leave out the placement which supplied a shared picture.
+    source: std::sync::Weak<Document>,
+    output: Option<vectorcraft_doc::OutputDocument>,
 }
 
 impl CopyScope {
     /// That of a Copy from the open document `st` on this thread.
     fn of(st: &DocState) -> Self {
-        Self { access: Some(ScopeHandle::capture()), links: LinkPaths::of(st) }
+        Self { access: Some(ScopeHandle::capture()), links: LinkPaths::of(st), source: Arc::downgrade(&st.doc), output: None }
     }
 }
 
@@ -966,6 +969,17 @@ impl Clipboard {
         d
     }
 
+    /// Only the worker holds the display pixels. The clipboard kept for Paste
+    /// and the editable formats continue to use the original resources.
+    pub fn for_output(&self) -> Cow<'_, Self> {
+        let mut clip = Cow::Borrowed(self);
+        if self.copy_scope.output.is_none() && self.images.values().any(ImageBlob::is_proxy) {
+            let source = self.copy_scope.source.upgrade().unwrap_or_else(|| Arc::new(self.to_document()));
+            clip.to_mut().copy_scope.output = Some(source.output());
+        }
+        clip
+    }
+
     /// [`Self::to_document`] with the color and raster effects settings of the document the objects
     /// came from, so a copy in another format draws them as that document's export does. The CMYK
     /// images of a CMYK document don't show through the profiles they embed in it either.
@@ -975,6 +989,20 @@ impl Clipboard {
             d.edit_nodes_where(|n| n.extras().embedded_profile, |n| n.extras_mut().embedded_profile = false);
         }
         self.source_settings.give(&mut d);
+        d
+    }
+
+    /// The public formats draw the same pictures. Keep this separate from
+    /// the editable objects writer, which can also run Expand in a session.
+    fn output_document(&self) -> Document {
+        let mut d = self.shown_document();
+        if let Some(output) = &self.copy_scope.output {
+            output.apply_to(&mut d);
+        } else if self.images.values().any(ImageBlob::is_proxy)
+            && let Some(source) = self.copy_scope.source.upgrade()
+        {
+            source.output().apply_to(&mut d);
+        }
         d
     }
 
@@ -1166,7 +1194,7 @@ impl Clipboard {
             return Ok(None);
         }
         self.as_copied(|| {
-            let mut d = self.shown_document();
+            let mut d = self.output_document();
             change(&mut d);
             // Sized in the source document's units, so SVG readers that treat unitless lengths as
             // CSS pixels (96 per inch) read a millimeter document's art at its size.

@@ -106,11 +106,15 @@ pub(crate) struct LinksModel {
     menu: Option<(u64, u64)>,
 }
 
+/// ((document uid, revision), link sources' generation, (show, sort, Show DCS Transparency
+/// Interactions)): a link a host now supplies, or whose source failed, shows so at once.
+type CacheKey = ((u64, u64), u64, (&'static str, Option<&'static str>, bool));
+
 /// `links.list` and the first selected image's `links.info`, with what they were fetched for.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Cache {
-    /// (document uid, revision, show, sort, Show DCS Transparency Interactions).
-    key: Option<(u64, u64, &'static str, Option<&'static str>, bool)>,
+    /// What the rows were fetched for.
+    key: Option<CacheKey>,
     at: f64,
     list: Value,
     /// The displayed row order and the index of each row in `list`.
@@ -182,7 +186,7 @@ pub(crate) fn show_selected_image(app: &mut VectorcraftApp, _ctx: &egui::Context
 fn cached(app: &mut VectorcraftApp, ctx: &egui::Context) -> Option<Arc<Cache>> {
     let o = app.ui.links.options.clone();
     let st = app.session.active()?;
-    let key = Some((st.uid, st.revision, o.show, o.sort, o.dcs));
+    let key = Some(((st.uid, st.revision), vectorcraft_engine::link_sources::generation(), (o.show, o.sort, o.dcs)));
     let first = selected_links(app).first().copied();
     let now = ctx.input(|i| i.time);
     let mut c = Arc::clone(&app.ui.links.cache);
@@ -630,7 +634,7 @@ fn links_in_row_order(app: &VectorcraftApp, mut ids: Vec<u64>) -> Vec<u64> {
     let Some(st) = app.session.active() else { return vec![] };
     let cache = &app.ui.links.cache;
     let o = &app.ui.links.options;
-    if cache.key.is_some_and(|(uid, revision, show, sort, _)| (uid, revision, show, sort) == (st.uid, st.revision, o.show, o.sort))
+    if cache.key.is_some_and(|(at, _, (show, sort, _))| (at, show, sort) == ((st.uid, st.revision), o.show, o.sort))
         && ids.iter().all(|id| cache.row_indices.contains_key(id))
     {
         ids.sort_unstable_by_key(|id| cache.row_indices[id]);

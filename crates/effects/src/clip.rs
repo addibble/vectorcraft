@@ -2,6 +2,7 @@
 //! and several shapes united, so the renderer and the SVG and PDF writers clip alike.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use craft_geom::{BezPath, FillRule, PathData};
 use vectorcraft_doc::color::{BlendMode, Color, Paint};
@@ -1560,19 +1561,26 @@ fn warp_piece_reads<'a>(
         if under.is_some_and(|a| a.over(doc, image, im)) {
             return None;
         }
-        let Some(blob) = doc.image_blob(im) else { return Some(true) };
-        *scanned.entry(std::ptr::from_ref(blob)).or_insert_with(|| {
-            let jpeg = trust_jpeg && blob.mime == "image/jpeg" && !blob.bytes.is_empty();
-            // Read recognized non-JPEG formats even if the blob is labeled JPEG.
-            if jpeg && craft_image_codecs::detect(&blob.bytes).is_none_or(|format| format == craft_image_codecs::Format::Jpeg) {
-                return Some(false);
-            }
-            match blob.known_transparency() {
-                Some(true) => None,
-                Some(false) => Some(false),
-                None => Some(true),
-            }
-        })
+        let picture = doc.image_blob(im);
+        let Some(blob) = picture.as_deref() else { return Some(true) };
+        // Known by its bytes: a picture a host supplies is made for each reading. They are held, so no
+        // other takes their address.
+        let found = scanned.entry(Arc::as_ptr(&blob.bytes)).or_insert_with(|| {
+            let read = || {
+                let jpeg = trust_jpeg && blob.mime == "image/jpeg" && !blob.bytes.is_empty();
+                // Read recognized non-JPEG formats even if the blob is labeled JPEG.
+                if jpeg && craft_image_codecs::detect(&blob.bytes).is_none_or(|format| format == craft_image_codecs::Format::Jpeg) {
+                    return Some(false);
+                }
+                match blob.known_transparency() {
+                    Some(true) => None,
+                    Some(false) => Some(false),
+                    None => Some(true),
+                }
+            };
+            (blob.bytes.clone(), read())
+        });
+        found.1
     })
 }
 
@@ -1610,7 +1618,7 @@ impl WarpSeams {
     /// pieces of image `under.key`. All matching pieces share one copy of the grid.
     pub fn under(doc: &Document, pieces: &[&Node], under: Option<&PieceAlpha>) -> Self {
         // Each decoded image and the index of its alpha in `alphas`.
-        let mut images: Vec<(*const vectorcraft_doc::ImageBlob, usize)> = vec![];
+        let mut images: Vec<(Arc<Vec<u8>>, usize)> = vec![];
         let mut alphas = vec![];
         // The index of the supplied grid in `alphas`.
         let mut combined = None;
@@ -1630,12 +1638,13 @@ impl WarpSeams {
                         alphas.len() - 1
                     }),
                     None => {
-                        let blob = doc.image_blob(im)?;
-                        match images.iter().find(|(b, _)| std::ptr::eq(*b, blob)) {
+                        let picture = doc.image_blob(im);
+                        let blob = picture.as_deref()?;
+                        match images.iter().find(|(b, _)| Arc::ptr_eq(b, &blob.bytes)) {
                             Some((_, i)) => *i,
                             None => {
                                 alphas.push(blob.alpha()?);
-                                images.push((std::ptr::from_ref(blob), alphas.len() - 1));
+                                images.push((blob.bytes.clone(), alphas.len() - 1));
                                 alphas.len() - 1
                             }
                         }

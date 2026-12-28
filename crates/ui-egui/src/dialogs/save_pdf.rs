@@ -50,6 +50,7 @@ pub(crate) struct SavePdfOpen {
     pub(crate) job: Option<SavePdfJob>,
     /// The saved preset the editor edits (empty: a new one).
     editing: String,
+    pictures: SummaryPictures,
     /// The document check, with the key and file-access scope it was computed under.
     checked: Option<(egui::Id, ScopeHandle, Result<Vec<String>, String>)>,
     /// The document check still running on a worker.
@@ -240,6 +241,7 @@ fn open_dialog(app: &mut VectorcraftApp, dialog: HostedPdfExport, job: Option<Sa
         id,
         job,
         editing,
+        pictures: SummaryPictures::default(),
         checked: None,
         checking: None,
         stopped: None,
@@ -375,7 +377,7 @@ fn drive(app: &mut VectorcraftApp, ctx: &egui::Context, open: &mut SavePdfOpen) 
     } else {
         // A stale check is canceled even when the Summary is hidden.
         if let Some(stale) = &open.checking
-            && (stale.key != summary_key(app, open.option_generation, &settings) || !stale.scope.same_reads(&scope))
+            && (stale.key != summary_key(app, open.option_generation, &mut open.pictures, &settings) || !stale.scope.same_reads(&scope))
         {
             stale.cancel.cancel();
         }
@@ -935,7 +937,7 @@ fn check<'a>(
     wait: bool,
     pressed: bool,
 ) -> Option<Result<&'a [String], &'a str>> {
-    let key = summary_key(app, open.option_generation, settings);
+    let key = summary_key(app, open.option_generation, &mut open.pictures, settings);
     // After a worker stops, keep showing the error for this key and scope. Only a new press, the
     // command, or a change of key or scope retries, so repeated failures cannot drive a repaint loop.
     if !pressed && !wait && open.stopped.as_ref().is_some_and(|(k, s)| *k == key && s.same_reads(scope)) {
@@ -984,7 +986,7 @@ fn check<'a>(
                 Err(_) => open.stopped = Some((key, scope)),
             }
         }
-        if summary_key(app, open.option_generation, settings) != key {
+        if summary_key(app, open.option_generation, &mut open.pictures, settings) != key {
             open.checked = None;
             open.stopped = None;
             if let Some(ctx) = &app.ui_ctx {
@@ -1058,13 +1060,39 @@ impl Drop for CheckReply {
     }
 }
 
-/// The stamp of what [`check`] reads: the option generation and settings, the active document and its revision, the
+/// A check writes a PDF in memory. Avoid restarting it for unrelated
+/// supplies, without keeping any of the checked pictures alive.
+#[derive(Default)]
+struct SummaryPictures {
+    checked: Option<(u64, u64, u64)>,
+    revision: u64,
+    files: std::collections::BTreeMap<String, std::sync::Weak<Vec<u8>>>,
+}
+
+impl SummaryPictures {
+    fn revision(&mut self, st: &vectorcraft_engine::DocState) -> u64 {
+        let now = (st.uid, st.revision, vectorcraft_engine::link_sources::generation());
+        if self.checked != Some(now) {
+            let answers = st.doc.supplied_pictures();
+            if self.files.len() != answers.len()
+                || answers.iter().any(|(key, b)| self.files.get(key).is_none_or(|old| old.as_ptr() != Arc::as_ptr(&b.bytes)))
+            {
+                self.revision = self.revision.wrapping_add(1);
+                self.files = answers.into_iter().map(|(key, b)| (key, Arc::downgrade(&b.bytes))).collect();
+            }
+            self.checked = Some(now);
+        }
+        self.revision
+    }
+}
+
+/// The stamp of what [`check`] reads: the option generation and settings, the active document, its pictures and revision, the
 /// revision of the saved PDF presets (which `preset` can name) and flattener presets (which
 /// `flattenerPreset` can name), the color settings in use and the loaded color profiles (which
 /// `output.destination` and `output.outputIntent` can name; [`crate::panels::color_key`]) and the
 /// available fonts (which decide what is embedded or outlined).
-fn summary_key(app: &VectorcraftApp, option_generation: u64, settings: &Value) -> egui::Id {
-    let document = app.session.active().map(|s| (s.uid, s.revision));
+fn summary_key(app: &VectorcraftApp, option_generation: u64, pictures: &mut SummaryPictures, settings: &Value) -> egui::Id {
+    let document = app.session.active().map(|s| (s.uid, s.revision, pictures.revision(s)));
     let presets = app.session.export_presets_revision();
     let shared = (crate::panels::color_key(), vectorcraft_text::FontDb::global().generation());
     egui::Id::unique((option_generation, settings.to_string(), document, presets, shared))
@@ -1156,11 +1184,11 @@ fn lay_out_in_fonts_now(app: &mut VectorcraftApp) {
 fn check_now(app: &mut VectorcraftApp, open: &mut SavePdfOpen, settings: &Value) -> Result<Vec<String>, String> {
     let scope = ScopeHandle::capture();
     lay_out_in_fonts_now(app);
-    let mut key = summary_key(app, open.option_generation, settings);
+    let mut key = summary_key(app, open.option_generation, &mut open.pictures, settings);
     for _ in 0..MAX_CHECKS {
         let checked = check(app, open, settings, &scope, true, false).map(|r| r.map(<[String]>::to_vec).map_err(str::to_owned));
         lay_out_in_fonts_now(app);
-        let checked_key = std::mem::replace(&mut key, summary_key(app, open.option_generation, settings));
+        let checked_key = std::mem::replace(&mut key, summary_key(app, open.option_generation, &mut open.pictures, settings));
         if let Some(checked) = checked
             && checked_key == key
         {

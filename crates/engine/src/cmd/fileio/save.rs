@@ -681,7 +681,7 @@ pub struct SaveJob {
     plan: SavePlan,
     _document_fonts: Option<Arc<crate::cmd::documentfonts::DocumentFonts>>,
     /// The document as written (with the view to reopen at, links relative to the file).
-    doc: Arc<Document>,
+    doc: vectorcraft_doc::OutputDocument,
     /// The encoder's params.
     params: Value,
     recording_options: Value,
@@ -1358,7 +1358,8 @@ pub(crate) fn job_for(s: &Session, st: &DocState, plan: SavePlan) -> Result<Save
 
 fn job_for_stamped(s: &Session, st: &DocState, source: &Arc<Document>, plan: SavePlan, stamped: Option<i64>) -> Result<SaveJob> {
     let cmd = plan.mode.command();
-    let mut own = doc_to_save(st, source, plan.format);
+    let output = if super::encode::writes_native(plan.format) { source.stored_output() } else { source.output() };
+    let mut own = doc_to_save(st, output.arc(), plan.format);
     // An interaction can keep what is written from being laid out in the fonts now
     // ([`Session::finish_fonts`]).
     Session::lay_out_to_write(&mut own, st.threads_wait_for_packs);
@@ -1442,7 +1443,7 @@ fn job_for_stamped(s: &Session, st: &DocState, source: &Arc<Document>, plan: Sav
     Ok(SaveJob {
         plan,
         _document_fonts: st.document_fonts(),
-        doc,
+        doc: output.with_art(doc),
         params,
         recording_options,
         snapshot,
@@ -1509,7 +1510,7 @@ impl SaveJob {
 
     /// The document the job writes (the snapshot, as the file keeps it).
     pub(crate) fn doc(&self) -> &Arc<Document> {
-        &self.doc
+        self.doc.arc()
     }
 
     /// Encode `doc` (the job's document, changed) as the job encodes its own: one file.
@@ -1832,6 +1833,13 @@ impl SaveJob {
             st.history.rebind_bookmarks(before, &it.doc);
         }
         false
+    }
+
+    /// The completion to keep while a worker writes or a host confirms the files.
+    /// Only the writer needs the output document and its supplied pictures.
+    pub fn completion(&self, uid: u64) -> impl FnOnce(&mut Session) + use<> {
+        let done = Self { doc: self.snapshot.stored_output(), ..self.clone() };
+        move |s| done.complete(s, uid)
     }
 
     /// [`SaveJob::finish`] for document `uid` of `s`, if it is still open; a file that became

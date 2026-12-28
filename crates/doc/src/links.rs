@@ -2,9 +2,10 @@
 //! low-resolution preview a linked image keeps for when its file can't be read
 //! ([`ImageBlob::proxy`]), and every image object of a document ([`Document::visit_images`]).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -15,6 +16,141 @@ use crate::{Document, ImageBlob, ImageObject, Node, NodeId, NodeKind};
 pub const PROXY_SIZE: u32 = 256;
 /// The MIME type of previews.
 pub const PROXY_MIME: &str = "image/png";
+
+/// A host can supply display pixels for links whose stored bytes are only previews.
+/// One call resolves a whole drawing, or just one key. No editable document or history entry
+/// owns the result. As with the image decoder, the engine registers the hook once.
+type Pictures = BTreeMap<String, ImageBlob>;
+type Resolve = fn(&Document, Option<&str>) -> Pictures;
+static RESOLVE: OnceLock<Resolve> = OnceLock::new();
+
+pub fn set_link_resolver(resolve: Resolve) {
+    let _ = RESOLVE.set(resolve);
+}
+
+/// An output job owns a drawing with its choice of pictures fixed at preparation.
+#[derive(Clone, Debug)]
+pub struct OutputDocument(Arc<Document>);
+
+impl std::ops::Deref for OutputDocument {
+    type Target = Document;
+    fn deref(&self) -> &Document {
+        &self.0
+    }
+}
+
+impl OutputDocument {
+    pub fn arc(&self) -> &Arc<Document> {
+        &self.0
+    }
+
+    /// A crop or another preparation of this drawing, with the same answers.
+    pub fn apply_to(&self, art: &mut Document) {
+        art.pinned_pictures.clone_from(&self.pinned_pictures);
+    }
+
+    pub fn with_art(&self, art: impl Into<Arc<Document>>) -> Self {
+        let mut art = art.into();
+        if !Arc::ptr_eq(&self.0, &art) {
+            self.apply_to(Arc::make_mut(&mut art));
+        }
+        Self(art)
+    }
+}
+
+impl Document {
+    /// An independent rendering, such as the contents of a placed file,
+    /// draws its own resources on every thread, including mounted art.
+    pub fn use_stored_pictures(&mut self) {
+        self.pinned_pictures = Some(Arc::default());
+    }
+
+    /// Session and history documents must keep responding to later supplies.
+    pub fn debug_assert_live_pictures(&self) {
+        debug_assert!(self.pinned_pictures.is_none(), "a rendering snapshot entered editable art");
+    }
+
+    /// Capture before choosing layers, cropping or rebasing links. A negative answer
+    /// matters too. Keep the stored resources for the editable parts of the output.
+    pub fn output(self: &Arc<Self>) -> OutputDocument {
+        OutputDocument(match self.output_art() {
+            Cow::Borrowed(_) => self.clone(),
+            Cow::Owned(job) => Arc::new(job),
+        })
+    }
+
+    /// The same capture for synchronous encoders and crops that borrow a drawing.
+    /// A crop can discard the only link supplying a picture that remains in the art.
+    pub fn output_art(&self) -> Cow<'_, Self> {
+        if self.pinned_pictures.is_some() || !self.images.values().any(ImageBlob::is_proxy) {
+            return Cow::Borrowed(self);
+        }
+        let mut job = self.clone();
+        job.pinned_pictures = Some(Arc::new(self.supplied_pictures()));
+        Cow::Owned(job)
+    }
+
+    /// A job which keeps just the file's resources, including native previews.
+    pub fn stored_output(self: &Arc<Self>) -> OutputDocument {
+        if !self.images.values().any(ImageBlob::is_proxy) {
+            return OutputDocument(self.clone());
+        }
+        let mut job = self.as_ref().clone();
+        job.use_stored_pictures();
+        OutputDocument(Arc::new(job))
+    }
+
+    /// The original file or its saved preview, for identity, persistence and link
+    /// management. A supplied rendition may have a different hash and dimensions.
+    pub fn stored_picture(&self, key: &str) -> Option<&ImageBlob> {
+        self.images.get(key)
+    }
+
+    /// The picture shown under a key. File operations that need the original bytes
+    /// or the saved preview use the stored resources explicitly.
+    pub fn picture(&self, key: &str) -> Option<Cow<'_, ImageBlob>> {
+        let stored = self.stored_picture(key)?;
+        if !stored.is_proxy() {
+            return Some(Cow::Borrowed(stored));
+        }
+        if let Some(pictures) = &self.pinned_pictures {
+            return Some(Cow::Borrowed(pictures.get(key).unwrap_or(stored)));
+        }
+        if let Some(resolve) = RESOLVE.get()
+            && let Some(blob) = resolve(self, Some(key)).remove(key)
+        {
+            return Some(Cow::Owned(blob));
+        }
+        Some(Cow::Borrowed(stored))
+    }
+
+    /// The replacements for this drawing, by key. A prepared job keeps
+    /// the answers it was given even if the host has since replaced them.
+    pub fn supplied_pictures(&self) -> Pictures {
+        if self.images.is_empty() {
+            return Pictures::new();
+        }
+        match &self.pinned_pictures {
+            Some(held) => {
+                held.iter().filter(|(k, _)| self.images.get(*k).is_some_and(ImageBlob::is_proxy)).map(|(k, v)| (k.clone(), v.clone())).collect()
+            }
+            None => RESOLVE.get().map_or_else(Pictures::new, |resolve| resolve(self, None)),
+        }
+    }
+
+    /// Pin one set of display pixels for a drawing and its cache keys. The original
+    /// document is borrowed unless a preview actually has a replacement.
+    pub fn drawing_snapshot(&self) -> Option<Box<Self>> {
+        let pictures = self.supplied_pictures();
+        if pictures.is_empty() {
+            return None;
+        }
+        let mut view = Box::new(self.clone());
+        view.images.extend(pictures);
+        view.use_stored_pictures();
+        Some(view)
+    }
+}
 
 /// A linked file: an image object shows the file at `path` (File → Place with Link) and the
 /// document saves only a preview of it.

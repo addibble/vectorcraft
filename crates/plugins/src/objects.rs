@@ -424,7 +424,7 @@ fn encode_read_only_within(doc: &Document, n: &Node, symbols: &SymbolBoxes, left
             }
             o["opacity"] = json!(n.opacity);
             o["pixelSize"] = json!([im.width, im.height]);
-            o["colorMode"] = json!(doc.image_blob(im).map_or("unknown", color_mode));
+            o["colorMode"] = json!(doc.image_blob(im).as_deref().map_or("unknown", color_mode));
             o["linked"] = json!(im.link.is_some());
             o["pixelsOmitted"] = json!(false);
         }
@@ -455,7 +455,8 @@ fn encode_read_only_within(doc: &Document, n: &Node, symbols: &SymbolBoxes, left
             o["truncated"] = json!(truncated);
         }
         NodeKind::Image(im) => {
-            let blob = doc.image_blob(im);
+            let picture = doc.image_blob(im);
+            let blob = picture.as_deref();
             let max = MAX_INPUT_PIXELS.min(left.pixels).min(room.saturating_sub(PIXELS_KEY));
             let mut charged = 0;
             // A CMYK document shows every image's inks through its own profile.

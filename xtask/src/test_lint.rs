@@ -450,6 +450,7 @@ pub enum Rule {
     EnvGateUnset,
     Sleep,
     WallClock,
+    StoredPicture,
     ReadsSource,
     Census,
     Mirror,
@@ -535,6 +536,7 @@ impl Rule {
         Rule::EnvGateUnset,
         Rule::Sleep,
         Rule::WallClock,
+        Rule::StoredPicture,
         Rule::ReadsSource,
         Rule::Census,
         Rule::Mirror,
@@ -620,6 +622,7 @@ impl Rule {
             Rule::EnvGateUnset => "env-gate-unset",
             Rule::Sleep => "sleep",
             Rule::WallClock => "wall-clock",
+            Rule::StoredPicture => "stored-picture",
             Rule::ReadsSource => "reads-source",
             Rule::Census => "census",
             Rule::Mirror => "mirror",
@@ -706,6 +709,7 @@ impl Rule {
             Rule::EnvGateUnset => "set the variable in a CI leg, or make the test run without it",
             Rule::Sleep => "wait on a handshake (channel, barrier) or a controllable clock",
             Rule::WallClock => "assert a count or a cap of the work done, or wait on a handshake or a controllable clock, not on the time it took",
+            Rule::StoredPicture => "read pixels with Document::image_blob or picture, and use stored_picture for file identity",
             Rule::ReadsSource => "test the behavior, or add the file to SOURCE_AUDITS in xtask/src/test_lint.rs if it audits the source tree",
             Rule::Census => "test one or a few representative entries and the edge cases (or generate inputs), not every entry of the table",
             Rule::Mirror => "compare with an expected value written out, not with a second call of the same function",
@@ -3617,6 +3621,7 @@ pub fn lint_file(path: &str, src: &str, ctx: &Ctx) -> Vec<Hit> {
     hits.extend(ignore_hits(&file));
     hits.extend(sleep_hits(&file));
     hits.extend(wall_clock_hits(&file));
+    hits.extend(stored_picture_hits(&file));
     hits.extend(reads_source_hits(&file));
     let inherited_cfgs = ctx.module_cfgs.get(path).map(Vec::as_slice).unwrap_or_default();
     hits.extend(stamp_race_hits(&file, inherited_cfgs));
@@ -14477,6 +14482,72 @@ fn dropped_spawn(m: &[u8], at: usize, imports: Imports) -> bool {
     thread && matching(m, paren).is_some_and(|close| m.get(skip_ws(m, close + 1)) == Some(&b';'))
 }
 
+/// A linked picture can arrive without an edit. Catch new direct reads of
+/// the resource table, including a lookup split across lines. Other types
+/// have their own images, so look for a document receiver or an image key.
+fn stored_picture_hits(file: &File) -> Vec<Hit> {
+    let m = &file.m;
+    let mut out = vec![];
+    // A new job can bypass the type on existing jobs by taking its own
+    // live document. Check the field even when the job never reads pixels.
+    if file.path.starts_with("crates/engine/src/cmd/") || file.path.starts_with("crates/ui-egui/src/io/") {
+        for at in words(m, b"struct", 0, m.len()) {
+            let (start, end) = name_at(m, at + 6);
+            let name = &m[start..end];
+            if in_regions(&file.regions, at) || !["Export", "Job", "Output", "Task", "Request", "Check"].iter().any(|s| name.ends_with(s.as_bytes()))
+            {
+                continue;
+            }
+            let Some(offset) = m[end..].iter().position(|c| matches!(c, b'{' | b'(' | b';')) else { continue };
+            let open = end + offset;
+            let Some(close) = matching(m, open) else { continue };
+            for pos in words(m, b"Document", open, close) {
+                let field = norm(m[open + 1..pos].rsplit(|&c| c == b',').next().unwrap_or_default());
+                // Edit validators can keep local before/after state. For checks,
+                // look for shared drawings such as the PDF Summary's.
+                if name.ends_with(b"Check") && !field.contains("Arc<") {
+                    continue;
+                }
+                // Save compares its two live history markers when the write finishes.
+                if field.contains('&') || (name == b"SaveJob" && matches!(field.as_str(), "source:Arc<" | "snapshot:Arc<")) {
+                    continue;
+                }
+                out.push(file.hit(pos, Rule::StoredPicture, "", "hold an OutputDocument so later supplies cannot change the job".into()));
+            }
+        }
+    }
+    for at in words(m, b"images", 0, m.len()) {
+        if in_regions(&file.regions, at) {
+            continue;
+        }
+        let Some(before) = m[..at].trim_ascii_end().strip_suffix(b".") else { continue };
+        let after = skip_ws(m, at + "images".len());
+        let open = match m.get(after) {
+            Some(b'[') => after,
+            Some(b'.') => {
+                let get = skip_ws(m, after + 1);
+                if !m[get..].starts_with(b"get") {
+                    continue;
+                }
+                let paren = skip_ws(m, get + 3);
+                if m.get(paren) != Some(&b'(') {
+                    continue;
+                }
+                paren
+            }
+            _ => continue,
+        };
+        let Some(close) = matching(m, open) else { continue };
+        let name = before.trim_ascii_end().rsplit(|&c| !is_ident(c)).next();
+        if matches!(name, Some(b"d" | b"doc" | b"document")) || norm(&m[open + 1..close]).ends_with(".key") {
+            let mut hit = file.hit(at, Rule::StoredPicture, "", "reading a saved preview can bypass the supplied picture".into());
+            hit.last = file.lines.of(close);
+            out.push(hit);
+        }
+    }
+    out
+}
+
 fn reads_source_hits(file: &File) -> Vec<Hit> {
     if SOURCE_AUDITS.contains(&file.path) {
         return vec![];
@@ -16816,6 +16887,33 @@ mod tests {
 
     fn ctx() -> Ctx {
         Ctx { ci_env: ["SET_IN_CI".to_owned()].into_iter().collect(), ..Ctx::default() }
+    }
+
+    #[test]
+    fn reading_pixels_goes_through_the_document() {
+        let src = "fn draw(doc: &Document) {
+            doc.images.get(&im.key);
+            session.doc
+                .images[&key].bytes.clone();
+            doc.image_blob(im);
+            doc.stored_picture(&im.key);
+            atlas.images.get(slot);
+        }
+        #[test]
+        fn check() { assert!(doc.images.get(&im.key).is_some()); }";
+        let hits = hits_in("crates/x/src/draw.rs", src, &ctx());
+        assert_eq!(hits.iter().filter(|(_, r)| *r == "stored-picture").count(), 2);
+    }
+
+    #[test]
+    fn output_jobs_hold_their_choice_of_pictures() {
+        let src = "struct PosterExport { art: Arc<vectorcraft_doc::Document> }
+            struct SheetJob { input: Option<OutputDocument> }
+            struct PosterCheck { source: Option<Arc<Document>> }
+            struct Editor { doc: Arc<Document> }
+            struct RepeaterExtentCheck(std::cell::Cell<Option<(Document, Targets)>>);";
+        let hits = hits_in("crates/engine/src/cmd/poster.rs", src, &ctx());
+        assert_eq!(hits.iter().filter(|(_, r)| *r == "stored-picture").map(|(line, _)| *line).collect::<Vec<_>>(), [1, 3]);
     }
 
     /// The rule ids of `src`'s hits, as `(line, rule)`.

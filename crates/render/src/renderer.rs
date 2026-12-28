@@ -371,6 +371,8 @@ impl Renderer {
     ) -> Rendered<P> {
         let start = now();
         let _reads = crate::placed_document::CanvasReads::of(opts);
+        let view_doc = doc.drawing_snapshot();
+        let doc = view_doc.as_deref().unwrap_or(doc);
         let drawn = open_fills_hidden(doc);
         let doc = drawn.as_deref().unwrap_or(doc);
         // The supersampled render below makes these for itself, from the same document and options.
@@ -1210,6 +1212,8 @@ impl Renderer {
         background: Option<[u8; 4]>,
         display: bool,
     ) -> P {
+        let view_doc = doc.drawing_snapshot();
+        let doc = view_doc.as_deref().unwrap_or(doc);
         let inks = !display && Self::blends_in_cmyk(doc, opts);
         if opts.supersample
             && opts.anti_alias == AntiAlias::Art

@@ -85,7 +85,7 @@ fn export_with_crop(
     format: Option<&str>,
     path: Option<String>,
     params: &Value,
-    crop: impl FnOnce(&vectorcraft_engine::DocState, &str, &str) -> Result<(vectorcraft_doc::Document, craft_geom::Rect), EngineError>,
+    crop: impl FnOnce(&vectorcraft_engine::DocState, &str, &str) -> Result<(vectorcraft_doc::OutputDocument, craft_geom::Rect), EngineError>,
 ) -> Result<Value, String> {
     let retry = app.saves.export_retry.take();
     // Options given as anything but an object are none: the path and format still reach the
@@ -118,19 +118,18 @@ fn export_with_crop(
         let (doc, crop_lobe_fallback) = if selection {
             let (crop, fallback) = with_lobe_fallback(|| with_trim_inner_lobes(trim_inner_lobes, || crop(st, "document.exportSelection", f.id)));
             let doc = crop.map_err(|e| e.to_string())?.0;
-            (std::sync::Arc::new(fileio::for_format("document.exportSelection", f, &params, &doc).unwrap_or(doc)), fallback)
+            let art = fileio::for_format("document.exportSelection", f, &params, &doc);
+            (art.map(|d| doc.with_art(d)).unwrap_or(doc), fallback)
         } else {
-            let doc = match fileio::export_doc(st, f, &params, "file.exportAs").map_err(|e| e.to_string())? {
-                std::borrow::Cow::Borrowed(_) => st.doc.clone(),
-                std::borrow::Cow::Owned(d) => std::sync::Arc::new(d),
-            };
+            let doc = fileio::export_doc(st, f, &params, "file.exportAs").map_err(|e| e.to_string())?;
             (doc, false)
         };
         fileio::check_linked_images("file.exportAs", f.id, st, &doc, &checked).map_err(|e| e.to_string())?;
         // A PDF shows its title in the viewer's title bar only when it is the document's own, not the
         // file name it was titled after, as `document.export` writes it.
         let own_title = fileio::has_own_title(&doc);
-        let doc = fileio::titled_for_export(&doc, st.path.as_deref(), f.id).map_or(doc, std::sync::Arc::new);
+        let titled = fileio::titled_for_export(&doc, st.path.as_deref(), f.id).map(|d| doc.with_art(d));
+        let doc = titled.unwrap_or(doc);
         let expanded = match checked {
             std::borrow::Cow::Borrowed(_) => None,
             std::borrow::Cow::Owned(options) => Some(options),
@@ -184,7 +183,7 @@ struct Export {
     selection: bool,
     params: Value,
     expanded: Option<Value>,
-    doc: Arc<vectorcraft_doc::Document>,
+    doc: vectorcraft_doc::OutputDocument,
     /// Where the document's links are looked for from.
     links: LinkPaths,
     document_fonts: Option<Arc<vectorcraft_engine::cmd::documentfonts::DocumentFonts>>,

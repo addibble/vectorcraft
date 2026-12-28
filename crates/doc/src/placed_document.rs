@@ -2443,14 +2443,14 @@ impl Document {
     /// the art of a placed file whose resources are not in this document, those of the read whose art
     /// that file shows here ([`PlacedDocument::art_read`]).
     pub fn placed_blob(&self, key: &str) -> Option<ImageBlob> {
-        if let Some(blob) = self.images.get(key) {
-            return Some(blob.clone());
+        if let Some(blob) = self.picture(key) {
+            return Some(blob.into_owned());
         }
         if nesting(key) > MAX_DEPTH {
             return None;
         }
         let (outer, local) = key.rsplit_once('/')?;
-        self.shown_read(outer.strip_prefix(RESOURCE_PREFIX)?, None).0?.doc.images.get(local).cloned()
+        self.shown_read(outer.strip_prefix(RESOURCE_PREFIX)?, None).0?.doc.picture(local).map(std::borrow::Cow::into_owned)
     }
 }
 
@@ -4148,6 +4148,12 @@ impl Document {
     fn baked(&self, key: &str) -> Option<&BakedArt> {
         let named = self.placed_reads.brush_dependencies.is_some() || !names_brush_owners();
         self.placed_reads.baked.get(key).filter(|baked| named && MOST_BAKED.get().is_some_and(|limit| baked.count <= limit))
+    }
+
+    /// A picture mounted from a placed file belongs to that file, even when
+    /// its art is drawn with the containing document's resources.
+    pub fn mounted_picture(&self, key: &str) -> bool {
+        self.placed_reads.mounted.images.contains(key)
     }
 
     /// The files that this prepared document read.

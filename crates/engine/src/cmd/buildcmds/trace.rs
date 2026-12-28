@@ -124,6 +124,9 @@ impl TracePresetChanges {
     }
 }
 
+/// The document, the image object, the file it shows and its size in pixels ([`Session::trace_source_image`]).
+type TraceSource<'a> = (&'a Document, &'a Node, std::borrow::Cow<'a, ImageBlob>, (u32, u32));
+
 impl Session {
     /// Samples Ignore Color in the source image's pixel space, using the same colors Image Trace
     /// traces: display sRGB through the chosen CMYK profile for readable CMYK inks within the
@@ -140,6 +143,7 @@ impl Session {
     /// CMYK image: its decoded RGB is not what is traced.
     pub fn try_trace_ignore_sample(&self, id: NodeId, pixel: Point) -> std::result::Result<Option<[u8; 3]>, TooLarge> {
         let Some((d, node, blob, object)) = self.trace_source_image(id) else { return Ok(None) };
+        let blob = &*blob;
         let decoded = if pixel.is_finite() { blob.sample_object_with_profile(pixel.x, pixel.y, object, 1) } else { None };
         let Some((mut sample, icc, model)) = decoded.filter(|(sample, ..)| sample[3] != 0) else { return Ok(None) };
         if cmyk_canvas_size(blob)
@@ -160,13 +164,13 @@ impl Session {
     }
 
     /// The image that image or trace group `id` of the active document traces: the document, the
-    /// image object, its file and its size in pixels.
-    fn trace_source_image(&self, id: NodeId) -> Option<(&Document, &Node, &ImageBlob, (u32, u32))> {
+    /// image object, the file it shows and its size in pixels.
+    fn trace_source_image(&self, id: NodeId) -> Option<TraceSource<'_>> {
         let d: &Document = &self.active()?.doc;
         let node = d.node(id)?;
         let node: &Node = if is_trace_group(node) { node.children()?.first()? } else { node };
         let NodeKind::Image(image) = &node.kind else { return None };
-        Some((d, node, d.images.get(&image.key)?, (image.width, image.height)))
+        Some((d, node, d.picture(&image.key)?, (image.width, image.height)))
     }
 
     /// A number that grows each time the saved tracing presets change: saved, renamed or deleted
@@ -1433,7 +1437,8 @@ fn prepare(s: &Session, c: &str, p: &Value) -> Result<Prepared> {
     if by_color && s.doc()?.doc.node(target).is_some_and(vectorcraft_render::effects::has_pathfinder) {
         return Err(bad(c, LIVE_PATHFINDER_BY_COLOR));
     }
-    let blob = s.doc()?.doc.images.get(&image.key).ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", image.key)))?;
+    let blob = s.doc()?.doc.picture(&image.key).ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", image.key)))?;
+    let blob = &*blob;
     let bytes = Arc::clone(&blob.bytes);
     let d = &s.doc()?.doc;
     // The image object itself: the target, or the first child of the trace group it is.

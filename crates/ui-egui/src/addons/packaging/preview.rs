@@ -185,6 +185,8 @@ fn wrapped(angle: f64) -> f64 {
 struct PrintKey {
     uid: u64,
     revision: u64,
+    /// The linked files a host supplied ([`vectorcraft_engine::link_sources::generation`]).
+    linked: u64,
     /// The stroke trimming cache key, whose low bit is the render setting.
     trim: u64,
     fold_lines: bool,
@@ -374,6 +376,7 @@ impl View {
         let pkey = PrintKey {
             uid: key.0,
             revision: key.1,
+            linked: vectorcraft_engine::link_sources::generation(),
             trim: trim_key(),
             fold_lines,
             region: [region.x0.to_bits(), region.y0.to_bits(), region.x1.to_bits(), region.y1.to_bits()],
@@ -631,7 +634,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         crate::panels::empty_state(ui, "dc-cube", tl!("No document"), tl!("Open a document to preview its folded shape."));
         return;
     };
-    let (uid, revision, doc) = (st.uid, st.revision, st.doc.clone());
+    let (uid, revision, doc) = (st.uid, st.revision, vectorcraft_engine::link_sources::shown(&st.doc));
     let mut set = app.ui.fold_preview.clone().clamped();
     let words = Env::of(ui).words::<FoldPreviewWords>();
     let now = app.now();

@@ -726,6 +726,8 @@ pub struct WebRender {
 /// `include_artboard_fill` is off). With `rich_black`, pure CMYK black is drawn as RGB black
 /// (Appearance of Black › Printing / Exporting).
 pub fn render(doc: &Document, s: &WebSettings, rich_black: bool) -> std::result::Result<WebRender, String> {
+    // A template sublayer can supply a picture shared with the exported art.
+    let doc = doc.output_art();
     let doc = doc.without_edit_modes();
     let drawn = doc.without_template_sublayers();
     let art = art_measured(&drawn, s);

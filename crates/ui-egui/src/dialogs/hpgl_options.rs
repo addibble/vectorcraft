@@ -300,11 +300,7 @@ pub(super) fn automatic_pens(app: &VectorcraftApp, fields: &DialogFields, select
 /// [`io::export`] takes them ([`io::take_selection`]): with Export Selection the selection alone,
 /// without the artboard choice, else the whole document or, with Export Selected Art Only, its
 /// selected objects.
-fn source<'a>(
-    st: &'a vectorcraft_engine::DocState,
-    fields: &DialogFields,
-    selection: bool,
-) -> Result<(std::borrow::Cow<'a, vectorcraft_doc::Document>, Value), String> {
+fn source(st: &vectorcraft_engine::DocState, fields: &DialogFields, selection: bool) -> Result<(vectorcraft_doc::OutputDocument, Value), String> {
     let params = Value::Object(form::json_of(&rows(), fields));
     let (selection, params) = io::take_selection(&super::export_as::exported(selection, params))?;
     if !selection {
@@ -312,7 +308,7 @@ fn source<'a>(
         return Ok((doc, params));
     }
     let (doc, _) = fileio::selection_doc(st, "document.exportSelection", "hpgl").map_err(|e| e.to_string())?;
-    Ok((std::borrow::Cow::Owned(doc), params))
+    Ok((doc, params))
 }
 
 /// Choose Pen Table (`on`) or One Pen per Color. Pen Table shows the table set aside when One Pen

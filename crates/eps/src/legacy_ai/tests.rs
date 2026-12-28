@@ -1276,7 +1276,7 @@ fn colorized_images_keep_their_color() {
     let mut found = vec![];
     read.walk(|n| {
         if let NodeKind::Image(im) = &n.kind {
-            found.push((read.image_blob(im).and_then(ImageBlob::coverage), n.extras().colorize.as_deref().cloned()));
+            found.push((read.image_blob(im).as_deref().and_then(ImageBlob::coverage), n.extras().colorize.as_deref().cloned()));
         }
     });
     let want: Vec<u8> = mask.iter().map(|&v| 255 - v).collect();
@@ -4975,7 +4975,7 @@ fn a_colorized_image_mask_run_as_its_program_keeps_its_color() {
         page.document.walk(|n| {
             if let NodeKind::Image(im) = &n.kind {
                 found.push((
-                    page.document.image_blob(im).and_then(ImageBlob::gray_source).is_some(),
+                    page.document.image_blob(im).as_deref().and_then(ImageBlob::gray_source).is_some(),
                     n.extras().colorize.as_deref().cloned(),
                     n.colorize_overprints(),
                 ));
@@ -6997,7 +6997,10 @@ fn a_colorized_image_mask_from_another_app_comes_in_from_its_layers() {
         let mut found = vec![];
         read.document.walk(|n| {
             if let NodeKind::Image(im) = &n.kind {
-                found.push((read.document.image_blob(im).and_then(ImageBlob::gray_source).is_some(), n.extras().colorize.as_deref().cloned()));
+                found.push((
+                    read.document.image_blob(im).as_deref().and_then(ImageBlob::gray_source).is_some(),
+                    n.extras().colorize.as_deref().cloned(),
+                ));
             }
         });
         if paint == spot {

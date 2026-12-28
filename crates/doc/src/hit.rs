@@ -236,7 +236,7 @@ fn image_covers(doc: &Document, n: &Node, im: &ImageObject, p: Point) -> bool {
 /// is known ([`ImageDecodes`])?
 fn shows_pixels(doc: &Document, n: &Node, im: &ImageObject) -> bool {
     let shown = doc.shown_image(n, im);
-    doc.image_blob(&shown).is_some_and(|blob| IMAGE_DECODES.get().is_none_or(|(decodes, _)| decodes(blob)))
+    doc.image_blob(&shown).as_deref().is_some_and(|blob| IMAGE_DECODES.get().is_none_or(|(decodes, _)| decodes(blob)))
 }
 
 /// The shapes that an image's own fills and strokes paint, or the fills and strokes of the art of a

@@ -2578,6 +2578,32 @@ fn a_cmyk_image_masked_by_a_grey_image_of_its_grid_writes_it_as_its_smask() {
     assert!(String::from_utf8_lossy(&bytes).contains("/S/Luminosity"), "a luminosity soft mask");
 }
 
+#[test]
+fn a_supplied_cmyk_image_shares_a_mask_only_on_its_actual_grid() {
+    let mask = |side| png(image::GrayImage::from_fn(side, side, |_, y| image::Luma([if y < side / 2 { 255 } else { 0 }])));
+    let mut d = masked_doc(mask(512), true, false);
+    d.update_images(
+        |_| true,
+        |im| {
+            im.width = 512;
+            im.height = 512;
+            im.xf = Affine::scale(40.0 / 512.0);
+            im.link = Some(vectorcraft_doc::LinkInfo::new(&im.key));
+        },
+    );
+    // As in an output snapshot where the host supplied a smaller rendition.
+    let jpg = cmyk_jpeg(&flat([0, 102, 255, 0], 256 * 256), 256, 256);
+    d.images.insert("img".into(), ImageBlob::new("image/jpeg", jpg));
+    let (bytes, masks) = export_smasks(&d);
+    assert!(masks == [None] && String::from_utf8_lossy(&bytes).contains("/S/Luminosity"), "keep the finer mask separate");
+    d.images.insert("alpha".into(), ImageBlob::new("image/png", mask(256)));
+    let (bytes, masks) = export_smasks(&d);
+    let alpha = masks[0].as_ref().expect("the same grid shares a soft mask");
+    let side = written(&bytes).into_iter().find(|w| w.space == "DeviceCMYK").unwrap().width as usize;
+    assert_eq!(alpha.len(), side * side);
+    assert!(alpha[0] > alpha[alpha.len() - 1]);
+}
+
 /// A distorted CMYK image whose mask is a gray image distorted to the same corners keeps the
 /// mask on its pixel grid: every piece of its mesh draws the image with the mask as its `/SMask`,
 /// with a color mask on the image too.

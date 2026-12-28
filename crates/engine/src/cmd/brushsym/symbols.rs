@@ -222,14 +222,19 @@ fn instances_in<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> Vec<NodeId> {
 /// The symbols that the objects of `n` (its opacity masks included) show, pushed onto `out`: as an
 /// instance, as an inline graphic of type, or as a graphic of a type path's or their own 3D effect.
 pub(super) fn art_symbols(n: &Node, out: &mut Vec<String>) {
+    vectorcraft_doc::swatches::walk_with_masks(n, &mut |m| match &m.kind {
+        NodeKind::SymbolInstance { symbol, .. } => out.push(symbol.clone()),
+        NodeKind::Text(t) => out.extend(t.runs.iter().filter_map(|r| r.inline.as_ref()).map(|inline| inline.symbol.clone())),
+        _ => {}
+    });
+    art_graphic_symbols(n, out);
+}
+
+/// The symbols of [`art_symbols`] that are shown as a graphic of a type path's or an object's own 3D effect.
+pub(super) fn art_graphic_symbols(n: &Node, out: &mut Vec<String>) {
     vectorcraft_doc::swatches::walk_with_masks(n, &mut |m| {
-        match &m.kind {
-            NodeKind::SymbolInstance { symbol, .. } => out.push(symbol.clone()),
-            NodeKind::Text(t) => {
-                out.extend(t.runs.iter().filter_map(|r| r.inline.as_ref()).map(|inline| inline.symbol.clone()));
-                out.extend(t.type_path_paint.as_deref().into_iter().flat_map(vectorcraft_render::effects::appearance_graphic_symbols));
-            }
-            _ => {}
+        if let NodeKind::Text(t) = &m.kind {
+            out.extend(t.type_path_paint.as_deref().into_iter().flat_map(vectorcraft_render::effects::appearance_graphic_symbols));
         }
         // A graphic on a 3D object draws its symbol's art too, and a piece of a Shaper group that is
         // hidden now takes its look again when it reappears.

@@ -15,7 +15,7 @@ pub mod bevels;
 pub mod bookmarks;
 pub mod bristle_strokes;
 pub mod brushlib;
-mod brushsym;
+pub(crate) mod brushsym;
 mod buildcmds;
 pub mod clipboard;
 mod colorcmds;

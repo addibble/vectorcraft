@@ -3706,8 +3706,7 @@ fn write_claimed(
     // action records, the file is written before the command returns, so its step comes before the
     // edits that follow it, from the document it wrote.
     let enabled = app.session.prefs.background_save && target.is_some() && app.ui.recording.is_none();
-    // The work writes the file; the copy makes it the document's own afterwards.
-    let done = job.clone();
+    let done = job.completion(uid);
     // Capture the caller before background work leaves the request: it must never open a panel
     // or error dialog later, when answering_control has been reset.
     let by_control = app.automation_asked();
@@ -3929,7 +3928,7 @@ fn write_claimed(
             return Ok(asked);
         }
         // The document may have closed meanwhile: the file is written all the same.
-        done.complete(&mut app.session, uid);
+        done(&mut app.session);
         if let Some(note) = draft_note {
             prepend_save_note(&mut r, note);
         }

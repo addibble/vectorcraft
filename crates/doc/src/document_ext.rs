@@ -11,8 +11,8 @@ use super::{
 
 impl Document {
     /// The pixels image `im` shows: its own ([`ImageObject::pixels`]) or this document's.
-    pub fn image_blob<'a>(&'a self, im: &'a ImageObject) -> Option<&'a ImageBlob> {
-        im.pixels.as_deref().or_else(|| self.images.get(&im.key))
+    pub fn image_blob<'a>(&'a self, im: &'a ImageObject) -> Option<std::borrow::Cow<'a, ImageBlob>> {
+        im.pixels.as_deref().map(std::borrow::Cow::Borrowed).or_else(|| self.picture(&im.key))
     }
 
     /// The process inks (C, M, Y, K, 0..1) spot plate `plate` of an image prints as in `cms`'s

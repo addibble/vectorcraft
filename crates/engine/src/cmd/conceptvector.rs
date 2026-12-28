@@ -210,7 +210,7 @@ fn source(s: &Session, c: &str, p: &Value) -> Result<(NodeId, ImageObject, Arc<V
     if !d.is_editable(id) {
         return Err(bad(c, LOCKED));
     }
-    let blob = d.images.get(&image.key).ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", image.key)))?;
+    let blob = d.picture(&image.key).ok_or_else(|| EngineError::Other(format!("image data `{}` is missing", image.key)))?;
     Ok((id, image.clone(), Arc::clone(&blob.bytes)))
 }
 
@@ -576,7 +576,8 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
     // The same document, the same object showing the same pixels where they were.
     let st = s.doc()?;
     let now = st.doc.node(source).and_then(shown_image);
-    let same_pixels = || st.doc.images.get(&image.key).is_some_and(|b| Arc::ptr_eq(&b.bytes, &bytes) || *b.bytes == *bytes);
+    // A linked image may show its preview then and its file, supplied since, now: the same picture.
+    let same_pixels = || st.doc.stored_picture(&image.key).is_some_and(|b| b.is_proxy() || Arc::ptr_eq(&b.bytes, &bytes) || *b.bytes == *bytes);
     let current = st.uid == doc && now.is_some_and(|i| i.key == image.key && i.xf == image.xf && i.width == image.width && i.height == image.height);
     if !current || !same_pixels() {
         return Err(stale());

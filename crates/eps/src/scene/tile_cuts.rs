@@ -402,7 +402,7 @@ impl Scene<'_> {
     /// or is discarded white that knocks out on its own on an in-RIP page.
     fn settles_image(&self, n: &Node, im: &ImageObject) -> bool {
         let Some(paint @ Paint::Solid { .. }) = n.extras().colorize.as_deref() else { return false };
-        if !self.draws_colorized(self.doc.image_blob(&self.doc.shown_image(n, im))) {
+        if !self.draws_colorized(self.doc.image_blob(&self.doc.shown_image(n, im)).as_deref()) {
             return false;
         }
         let discarded = self.discards_image_white(paint);

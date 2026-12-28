@@ -3438,7 +3438,7 @@ impl Writer<'_> {
         let shown = self.doc.shown_image(n, im);
         let im = &*shown;
         if let Some(Paint::Solid { color, swatch, .. }) = n.extras().colorize.as_deref()
-            && let Some(blob) = self.doc.image_blob(im)
+            && let Some(blob) = self.doc.image_blob(im).as_deref()
             && blob.gray_source().is_some()
         {
             self.colorized_image(n, im, *color, swatch.as_deref(), blob);

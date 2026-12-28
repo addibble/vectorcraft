@@ -402,7 +402,8 @@ impl Exporter<'_> {
         let [n] = art else { return false };
         let NodeKind::Image(im) = &n.kind else { return false };
         let shown = self.doc.shown_image(n, im);
-        let Some(blob) = self.doc.image_blob(&shown) else { return false };
+        let picture = self.doc.image_blob(&shown);
+        let Some(blob) = picture.as_deref() else { return false };
         let kept = self.opaque_images.entry(Arc::as_ptr(&blob.bytes).addr());
         kept.or_insert_with(|| (blob.clone(), crate::images::is_alpha_free(&blob.bytes) || blob.is_opaque())).1
     }

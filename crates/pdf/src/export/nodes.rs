@@ -1583,7 +1583,8 @@ impl Exporter<'_> {
             // Only images with the same corners share a pixel grid. A separated PSD needs
             // the mask around its entire group of process and spot images.
             (NodeKind::Image(im), Some(m))
-                if n.image_quad() == m.art.image_quad() && !self.doc.image_blob(im).is_some_and(vectorcraft_doc::ImageBlob::is_psd_separated) =>
+                if n.image_quad() == m.art.image_quad()
+                    && !self.doc.image_blob(im).as_deref().is_some_and(vectorcraft_doc::ImageBlob::is_psd_separated) =>
             {
                 Some(self.image_with_mask(n, im, m))
             }
@@ -1887,7 +1888,7 @@ impl Exporter<'_> {
     #[inline(never)]
     fn image_art(&mut self, s: &mut Surface, n: &Node, im: &vectorcraft_doc::ImageObject, masked: Option<Box<MaskedImage>>) {
         match (n.extras().colorize.as_deref(), self.doc.shown_image(n, im)) {
-            (Some(p @ Paint::Solid { .. }), im) if self.doc.image_blob(&im).is_none_or(vectorcraft_doc::ImageBlob::takes_colorize) => {
+            (Some(p @ Paint::Solid { .. }), im) if self.doc.image_blob(&im).as_deref().is_none_or(vectorcraft_doc::ImageBlob::takes_colorize) => {
                 let im = &*im;
                 let pixels = Rect::new(0.0, 0.0, im.width.max(1).into(), im.height.max(1).into());
                 if writable(s, im.xf, pixels) {

@@ -779,3 +779,55 @@ fn on_the_web_a_paste_read_after_another_document_shows_pastes_nothing_in_it() {
     app.paste_from_host(&ctx, picture(), egui::Modifiers::COMMAND, origin);
     assert_eq!(count(&app), 1);
 }
+
+#[test]
+fn the_formats_of_a_deferred_copy_share_the_picture_seen_at_copy() {
+    use vectorcraft_doc::{ImageBlob, ImageObject, LinkInfo, NodeId};
+    let (mut app, _) = app();
+    let path = "clipboard-photo.png";
+    let png = |red| {
+        let mut data = vec![];
+        image::RgbImage::from_pixel(32, 32, image::Rgb([red, 30, 80]))
+            .write_to(&mut std::io::Cursor::new(&mut data), image::ImageFormat::Png)
+            .unwrap();
+        data
+    };
+    let mut clip = InternalClipboard::default();
+    let mut preview = ImageBlob::png(png(10));
+    preview.proxy = Some(preview.bytes.clone());
+    let key = "preview".to_string();
+    clip.images.insert(key.clone(), preview);
+    let im = ImageObject {
+        key,
+        width: 32,
+        height: 32,
+        xf: craft_geom::Affine::IDENTITY,
+        link: Some(LinkInfo::new(path)),
+        placement: Default::default(),
+        pixels: None,
+    };
+    clip.nodes.push(Node::new(NodeId(1), NodeKind::Image(Box::new(im))));
+    app.session.add_document(clip.to_document(), None);
+    let clip = Arc::new(clip);
+    app.session.execute("links.addSources", &json!({"sources":[{"path":path, "url":"file"}]})).unwrap();
+    let prepare = || crate::sysclip::copy_parts(&clip, true, true, true, &Arc::default());
+    let before = prepare();
+    let supply = |app: &mut VectorcraftApp, red| {
+        app.session.execute("links.supplySource", &json!({"path":path,"dataBase64":vectorcraft_format::base64_encode(&png(red))})).unwrap();
+    };
+    supply(&mut app, 200);
+    let after = prepare();
+    supply(&mut app, 100);
+    for (parts, expected) in [(before, 10), (after, 200), (prepare(), 100)] {
+        let data = parts
+            .into_iter()
+            .find_map(|part| match part {
+                CopyPart::Later { mime, render } if mime == PNG => render(),
+                _ => None,
+            })
+            .unwrap();
+        let img = image::load_from_memory(&data).unwrap().to_rgb8();
+        assert_eq!(img.get_pixel(img.width() / 2, img.height() / 2)[0], expected);
+    }
+    assert!(clip.images["preview"].is_proxy());
+}

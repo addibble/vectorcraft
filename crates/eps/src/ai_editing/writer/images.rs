@@ -577,7 +577,7 @@ impl Writer<'_> {
         let doc = self.doc;
         // As it is most likely read when it is written, so that it is read once.
         let in_profile = self.images_in_profile && !self.image_placed(im);
-        doc.image_blob(im).and_then(|b| self.samples(b, in_profile)).is_some()
+        doc.image_blob(im).and_then(|b| self.samples(&b, in_profile)).is_some()
     }
 
     /// Whether the pixels of image `blob` of node `n` are written as numbers in the document's RGB
@@ -611,7 +611,8 @@ impl Writer<'_> {
     /// alpha channel opens as an opacity mask. `None` when its pixels can't be read.
     pub(super) fn written_image_bytes(&mut self, n: &Node, im: &ImageObject) -> Option<(usize, bool)> {
         let doc = self.doc;
-        let blob = doc.image_blob(im)?;
+        let picture = doc.image_blob(im);
+        let blob = picture.as_deref()?;
         let placed = self.image_placed(im);
         let read = self.samples(blob, self.image_in_profile(n, blob, placed))?;
         let written = self.colorized(n, blob, &read, placed).unwrap_or(read);
@@ -640,7 +641,8 @@ impl Writer<'_> {
     /// True when the image is written as an image.
     pub(super) fn image(&mut self, n: &Node, im: &ImageObject, xy: Xy) -> bool {
         let doc = self.doc;
-        let blob = doc.image_blob(im);
+        let picture = doc.image_blob(im);
+        let blob = picture.as_deref();
         let older = self.version.number().is_some();
         let placed = self.image_placed(im);
         let in_profile = blob.is_some_and(|b| self.image_in_profile(n, b, placed));
@@ -986,7 +988,7 @@ impl Writer<'_> {
         let NodeKind::Image(im) = &n.kind else { return false };
         let im = self.doc.shown_image(n, im);
         let placed = self.image_placed(&im);
-        self.image_written(self.doc.image_blob(&im).map(|b| &b.bytes), placed)
+        self.image_written(self.doc.image_blob(&im).as_deref().map(|b| &b.bytes), placed)
     }
 
     /// Whether the image whose data is `data` is written already: whole ([`Writer::whole_images`]),

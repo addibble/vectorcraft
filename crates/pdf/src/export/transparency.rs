@@ -1303,7 +1303,8 @@ impl<'s, 'a> Search<'s, 'a> {
     /// [`Self::pixels`] of image `im` of `n`, as it is shown.
     fn image(&mut self, n: &Node, im: &ImageObject) -> bool {
         let shown = self.ex.doc.shown_image(n, im);
-        let Some(blob) = self.ex.doc.image_blob(&shown) else { return false };
+        let picture = self.ex.doc.image_blob(&shown);
+        let Some(blob) = picture.as_deref() else { return false };
         // Opaque colorization writes the image's own alpha at 8 bits.
         let colorized = n.colorize_opaque() && matches!(n.extras().colorize.as_deref(), Some(Paint::Solid { .. })) && blob.takes_colorize();
         self.pixels(blob, self.ex.sixteen_bit && !colorized)

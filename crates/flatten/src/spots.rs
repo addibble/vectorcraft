@@ -386,7 +386,7 @@ impl Spots {
         let colorized = colorized(d, n);
         if let NodeKind::Image(im) = &mut n.kind
             && !colorized
-            && let Some(source) = d.image_blob(im)
+            && let Some(source) = d.image_blob(im).as_deref()
         {
             let key = format!("{}\u{0}process", source.content_key());
             if let Some(process) = images.get(&key).cloned().or_else(|| self.process_image(d, source)) {
@@ -667,7 +667,7 @@ fn keep_overprints(n: &mut Node, keeps: &dyn Fn(&Paint, Place) -> bool) {
 fn colorized(d: &Document, n: &Node) -> bool {
     n.extras().colorize.as_deref().and_then(Paint::color).is_some()
         && match &n.kind {
-            NodeKind::Image(im) => d.image_blob(im).is_some_and(ImageBlob::takes_colorize),
+            NodeKind::Image(im) => d.image_blob(im).as_deref().is_some_and(ImageBlob::takes_colorize),
             _ => false,
         }
 }
@@ -677,7 +677,8 @@ fn colorized(d: &Document, n: &Node) -> bool {
 /// for another object.
 fn plate_inks(d: &Document, n: &Node) -> (Vec<String>, bool) {
     let NodeKind::Image(im) = &n.kind else { return (vec![], true) };
-    let Some(blob) = d.image_blob(im) else { return (vec![], true) };
+    let picture = d.image_blob(im);
+    let Some(blob) = picture.as_deref() else { return (vec![], true) };
     let mut inks: Vec<String> = blob.spot_plates().into_iter().map(|(name, _)| name).filter(|name| spot_color(d, name).is_some()).collect();
     if inks.is_empty() || colorized(d, n) {
         return (vec![], true);
@@ -702,7 +703,8 @@ pub fn uncolor(d: &Document, n: &mut Node, ink: Option<&str>, images: &mut BTree
         && !colorized
     {
         // Match the renderer's source, including pixels carried by the image itself.
-        let source = d.image_blob(im);
+        let picture = d.image_blob(im);
+        let source = picture.as_deref();
         let key = format!("{}\u{0}plate", source.map_or_else(|| im.key.clone(), ImageBlob::content_key));
         let plate = images.get(&key).cloned().or_else(|| {
             let source = source?;

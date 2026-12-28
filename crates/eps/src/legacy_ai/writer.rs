@@ -510,7 +510,8 @@ impl<'a> Writer<'a> {
             NodeKind::Image(im) if !n.is_distorted_image() || self.nest >= MAX_NEST => {
                 self.lock(locked);
                 let shown = self.doc.shown_image(n, im);
-                let blob = self.doc.image_blob(&shown);
+                let picture = self.doc.image_blob(&shown);
+                let blob = picture.as_deref();
                 // A colorize color the renderer draws the image in.
                 let colorize =
                     n.extras().colorize.as_deref().filter(|p| matches!(p, Paint::Solid { .. }) && blob.is_some_and(ImageBlob::takes_colorize));

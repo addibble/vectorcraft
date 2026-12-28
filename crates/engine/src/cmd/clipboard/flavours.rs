@@ -484,7 +484,7 @@ impl Clipboard {
     /// when there are no objects or their visual bounds have no area.
     fn cropped(&self) -> Option<(Document, Rect, Vec<String>)> {
         let visual = self.bounds().filter(has_area)?;
-        let doc = self.shown_document();
+        let doc = self.output_document();
         // The visual bounds, with room for rounding.
         let whole = visual.inflate(0.01, 0.01);
         let (b, notes) = match fileio::svg_art_page_bounds(&doc, false).filter(has_area) {
@@ -510,7 +510,7 @@ impl Clipboard {
     /// converted through the active color spaces: those of the payload when it is a fallback in one.
     #[cfg(feature = "craft-objects")]
     pub(super) fn png_over(&self, b: Rect, scale: f64) -> Result<Png> {
-        self.with_copy_scope(|| png_of(&fileio::with_single_artboard(self.shown_document(), b, "Clipboard"), self.copy_scope.links.base(), b, scale))
+        self.with_copy_scope(|| png_of(&fileio::with_single_artboard(self.output_document(), b, "Clipboard"), self.copy_scope.links.base(), b, scale))
     }
 
     /// The PNG Copy offers, at [`png_scale`], with the encoder's warnings. Brush art and effects can
@@ -624,13 +624,14 @@ impl Clipboard {
     /// [`Self::flavours`], with the warnings of the SVG, PDF, EMF and PNG encoders, each once (an
     /// image that couldn't be decoded, type in the fallback font).
     pub fn flavours_with_warnings(&self, svg: bool, pdf: bool, emf: bool) -> (Vec<Flavour>, Vec<String>) {
-        let types = self.flavour_types(svg, pdf, emf);
-        let svg = types.contains(&SVG).then(|| self.copy_svg()).flatten();
+        let clip = self.for_output();
+        let types = clip.flavour_types(svg, pdf, emf);
+        let svg = types.contains(&SVG).then(|| clip.copy_svg()).flatten();
         let mut out = vec![];
         let mut warnings: Vec<String> = self.copy_note().into_iter().collect();
         let mut changes_look = false;
         for mime in types {
-            let made = self.flavour_data(mime, || svg.clone());
+            let made = clip.flavour_data(mime, || svg.clone());
             changes_look |= made.changes_look;
             for w in made.notes {
                 if !warnings.contains(&w) {

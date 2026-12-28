@@ -25,6 +25,7 @@ pub use images::{image_cached, image_decodable, image_known_decodable, keep_deco
 mod ink;
 pub use ink::{CmykProfiles, cmyk_rgba, display_inks, keep_cmyk_profiles};
 pub use renderer::{RegionCoverage, RegionSample};
+pub mod link_notes;
 mod live;
 mod lru;
 mod paint;
@@ -59,7 +60,9 @@ pub use brush_fx::instance_art;
 pub use changed::{Changed, DrawnAround, Moved, changed, moved_rigidly, placed_area, view_pixels};
 pub use effects::stroke::width_outline;
 pub use fx::{PluginEffectObjects, casts_alone, each_brushed_stroke, pinned_appearance_for_geometry_edit, plugin_overlays, solid_hides_brushes};
-pub use images::{IMAGE_CACHE_MAX, follow_installed_memory, image_cache_bytes, installed_memory, newly_undecodable, set_image_cache_budget};
+pub use images::{
+    IMAGE_CACHE_MAX, follow_installed_memory, image_cache_budget, image_cache_bytes, installed_memory, newly_undecodable, set_image_cache_budget,
+};
 pub use live::{JoinedPieces, expand_live, joined_warp_pieces};
 pub use pattern::{render_pattern_swatch, render_pattern_swatch_words, strict_pattern_nesting_failures};
 pub use stacked::STACK_WORK_BUDGET;
@@ -84,7 +87,7 @@ pub fn color_settings_key(cms: &vectorcraft_color::cms::Cms) -> u64 {
 pub fn shows_embedded_profile(doc: &Document, n: &Node) -> bool {
     n.extras().embedded_profile
         && doc.color_mode != vectorcraft_doc::ColorMode::Cmyk
-        && matches!(&n.kind, NodeKind::Image(im) if doc.image_blob(im).is_some_and(vectorcraft_doc::ImageBlob::is_cmyk))
+        && matches!(&n.kind, NodeKind::Image(im) if doc.image_blob(im).as_deref().is_some_and(vectorcraft_doc::ImageBlob::is_cmyk))
 }
 
 /// Art made to measure an object ([`Renderer::measured`]): the object, its art, and the key of

@@ -8,7 +8,7 @@ use std::hash::{Hash as _, Hasher as _};
 
 use vectorcraft_doc::{SymbolSwap, SymbolVariant, TextKind, VariantLookup, symbol_overrides};
 
-use super::symbols::{art_symbols, rename_everywhere, selected_instances};
+use super::symbols::{art_graphic_symbols, art_symbols, rename_everywhere, selected_instances};
 use super::{
     Arc, Document, EngineError, Node, NodeId, NodeKind, Result, Session, Symbol, SymbolRegistration, Value, bad, brush, dynamic, given, ids_json,
     json, named_ids, set_natural_size,
@@ -264,7 +264,7 @@ fn show_everywhere(d: &mut Document, names: &[(String, String)]) {
 /// designs, pattern tiles and the tiles that pattern editing's Cancel puts back, the art of the
 /// document's brushes and graphic styles, the symbols `also`, and the art of every symbol one of
 /// those places. A variant's base symbol counts with the variant.
-pub(super) fn placed_symbols(d: &Document, also: Vec<String>) -> BTreeSet<String> {
+pub(crate) fn placed_symbols(d: &Document, also: Vec<String>) -> BTreeSet<String> {
     let mut todo = also;
     let lib = brush::library(d);
     let patterns = d.patterns.iter().chain(d.pattern_edit.iter().filter_map(|pe| pe.original.as_ref()));
@@ -285,6 +285,19 @@ pub(super) fn placed_symbols(d: &Document, also: Vec<String>) -> BTreeSet<String
         }
     }
     used
+}
+
+/// The symbols that `d` shows otherwise than by an instance or in type, at a size their placement doesn't tell:
+/// in the art of its brushes, and as graphics of the 3D effects of its graphic styles and of the art it places.
+pub(crate) fn symbols_shown_as_graphics(d: &Document) -> BTreeSet<String> {
+    let mut shown = vec![];
+    brush::library(d).iter().flat_map(|b| b.art()).for_each(|n| art_symbols(n, &mut shown));
+    shown.extend(d.graphic_styles.iter().flat_map(|g| vectorcraft_render::effects::appearance_graphic_symbols(&g.appearance)));
+    let placed = placed_symbols(d, vec![]);
+    let symbols = d.symbols.iter().filter(|s| placed.contains(&s.name)).map(|s| &*s.art);
+    let trees = d.layers.iter().map(|l| &**l).chain(d.graph_designs.iter().map(|g| &*g.art));
+    trees.chain(d.patterns.iter().flat_map(|p| p.art.iter().map(|n| &**n))).chain(symbols).for_each(|n| art_graphic_symbols(n, &mut shown));
+    shown.into_iter().collect()
 }
 
 /// Delete the variants that neither the art nor a symbol of the Symbols panel draws.

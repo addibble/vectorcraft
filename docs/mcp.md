@@ -22675,7 +22675,8 @@ reduced size"; the document keeps the whole file) or, when it can't be read that
 allowance has bytes, drawn as a crossed gray box on the canvas and left out of exports ("too large to draw", with the memory it needs and the allowance, or without them for a TIFF refused for how it is laid out, such as one of more than 2,097,152 strips or tiles); `document.open` and `file.place` say the same in their `warnings`, which also count a TIFF's extra channels that aren't shown: those besides one alpha channel, but return an error for a TIFF file refused for its layout; an image of at most 134,217,728 pixels, 33,554,432 in the web app, never has a `note` in `links.list`, also when its TIFF is refused for its layout). `links.info {id?}` is the Link Info: `image.info`'s fields plus
 `status`, `format`, the file's `ppi` and the `effectivePpi`, `scale` (% of 100%), `rotation` (degrees,
 counter-clockwise), `placement` and, for a linked file, `fileName`, `location`, `fileSize`, `created`, `modified`, and
-`subject` when the file names its main subject (below).
+`subject` when the file names its main subject (below). A host sidecar in pixel units uses the linked image's
+pixel dimensions even in a symbol, pattern, opacity mask or stored brush.
 With automation read roots, a file outside them has no `path` or `found` in `links.list` and `links.check`, and no
 `link`, `path`, `location`, `fileSize` or `modified` in `links.info`; its row keeps the file's name.
 An image placed from a DCS file has the `format` `DCS`. `links.list {dcsTransparency: true}` (the panel menu's Show
@@ -22769,6 +22770,59 @@ Draft #5804 adds a local, native-picker-only raster editor override when Use Sys
 {"name":"run_command","arguments":{"command":"links.placementOptions","params":{"ids":[12,13,14],"preserve":"subject","key":12}}}
 {"name":"run_command","arguments":{"command":"links.unembed","params":{"id":14,"path":"/tmp/logo.png"}}}
 {"name":"run_command","arguments":{"command":"links.unembed","params":{"ids":[14,15],"folder":"/tmp/images"}}}
+```
+
+Link sources are for a build that reads no files (the web): a page that embeds VectorCraft lists the linked files it can
+supply with `links.addSources {sources: [{path, url}], resolution?}` (`path` is what links name, their relative path or
+else their path; `url` is where the page serves the file at a size, `{width}`, `{height}` and `{side}`, the longer, filled
+in; `resolution`, default 300 ppi, is the host's output resolution). A linked image shows its saved preview until it is
+drawn larger than the preview along either edge (including on the first draw of a missing-file tile). The file is then fetched at the size its largest placement needs at that resolution (never fewer
+pixels than the preview has, never more than the file has; for a missing-file tile, whose file's size isn't known, up to 16,384 pixels
+per side, and a fetch with fewer pixels is taken whole for the tile unless another placement shows that
+the file has more pixels, even when the budget leaves it out), shown in the preview's place wherever the document is drawn, exported or
+printed, and fetched again larger when the image is resized larger. For a missing-file tile inside a symbol,
+the largest instance determines the request size before effects. A pending larger request supersedes a smaller one even at the same URL. A source given a new URL is fetched again from it, and what the
+old one still sends is dropped. Returning to a URL starts a separate fetch. Neither late pixels nor a cancellation from the first fetch count. What arrives is kept outside the document, so it is no edit: nothing is saved, journaled
+or undone, no document's revision moves, and undo never brings back the preview. It may have fewer pixels than the file, so commands
+that edit the document work on the document as it is; only those that make pixels from what it shows (Rasterize, Expand Appearance)
+use it. When exporting EPS or AI, the drawn pages use supplied pixels. Saving to another folder matches sources by the paths in the open drawing before updating relative paths for the copy. The native document inside keeps its own previews even with Include Linked Files if the original files are missing. A path is one file in every open document: give each file a path of its own. When several paths supply the same picture,
+each document shows the largest usable answer among its own paths. Exporting a selection uses that same answer even when the supplying link lies outside the selection. A copy in another package with different paths fetches its own pixels.
+Native files and templates draw their PNG preview and optional PDF from their own pictures, independent of host supplies.
+PDF export and the Summary check use supplied pictures before checking for missing files and reporting preview warnings.
+An open Summary updates those warnings when the pictures supplied for the drawing change.
+A background job for another format or for print uses the pictures available when the job was prepared.
+The picture formats offered by Copy share that choice at Copy time. The editable clipboard keeps the original links and previews.
+The Print dialog
+refreshes its preview when the pictures supplied for that document change. A confirmed preview prints as shown.
+Pictures inside a placed document use that file's own resources, including its saved previews when
+the originals are missing. Host sources apply to the open documents themselves, including their symbols and brushes.
+Drawing and loading skip pictures already stored in full. They share a pending fetch across paths for the
+same picture and can try another path when the first fails or its file does not fit the budget. A missing-file tile imported without dimensions says nothing about the file's
+proportions. Supply the upright picture in its own proportions and it fills the imported frame. A file cut short, with fewer pixels than the preview, not in the linked
+file's proportions, or turned or flipped by its EXIF orientation (a host supplies files upright), is refused and its source counts as failed until given again or supplied after all. A link with a source counts as found (`ok` in `links.list` and `links.check`, and in the
+Links panel) until its fetch fails. A source may carry `sidecar`, the file's XMP sidecar as text (what `<name>.xmp` beside
+it would hold): its main subject, in the file's own pixels, is the link's for Link Info and Placement Options › Preserve: Subject, before the one the
+link kept; giving a path a new sidecar changes no pixels. Journal replay of Placement Options uses the subject regions and key seen on OK. A recorded action resolves them again.
+`links.supplySource {path, dataBase64}` hands a host's own copy of a source's file in (up to 256 MiB decoded from base64, PNG, JPEG, GIF, WebP, TIFF or BMP: a source's file is drawn as it is, so not PSD, TGA, HEIC or the other formats Open converts)
+(answering for its own resolution, measured along its longer side with one pixel of rounding; the web build hands in what it fetched itself). `links.loadSources` asks for every linked image of the active document at once,
+including stored brush art, drawn or not. It considers the largest placement first when multiple picture keys name the same path.
+For a URL that takes a size, a smaller placement can still load if the larger rendition does not fit.
+The editor remembers the byte costs of different sizes while the URL stays the same. It
+answers `{loaded, loading, failed, overBudget}`: a host calls it until `loading` is 0 before printing, and refuses to
+print while `failed` is more than 0 (those show and print their previews). `overBudget` counts the failed images whose
+supplied pixels do not fit the linked budget beside the others kept and retries in flight (a larger answer replaces any smaller one for the same path). A file larger than the budget alone is refused when
+supplied. Raise the budget with `view.imageCache` and call again. For a URL that takes a size, lowering the output resolution or shrinking the placement lets `links.loadSources` try a smaller rendition.
+Drawing another tab does not retry a larger size that the budget dropped. Call `links.loadSources` there to retry it. `view.imageCache {decoded?,
+linked?}` sets the budgets, in bytes, of the decoded images all views share and of the pixels link sources supplied (the
+least recently drawn go past them: decoded again when next drawn, or, for supplied pixels, fetched again by `links.loadSources`; each from 16 MB to the installed memory, 2 GB
+on the web) and answers both with the bytes held now. At most 100000 paths are sources at once.
+Illustrator draws linked images from a preview and reads the file for output, with no setting for the preview's
+resolution (https://community.adobe.com/t5/illustrator-discussions/linked-file-preview-resolution/m-p/14871637).
+
+```json
+{"name":"run_command","arguments":{"command":"links.addSources","params":{"sources":[{"path":"pictures/ace.png","url":"pictures/ace.png?side={side}"}]}}}
+{"name":"run_command","arguments":{"command":"links.loadSources","params":{}}}
+{"name":"run_command","arguments":{"command":"view.imageCache","params":{"decoded":1073741824,"linked":536870912}}}
 ```
 
 ## Package and Document Info
@@ -24400,6 +24454,7 @@ puff without facets ([three-d.md](three-d.md#3d-meshes)). Every corner also has 
 (`vt`, `TEXCOORD_0`, `primvars:st`), laid out for each kind of face as three-d.md describes. A mesh whose lists do not
 match, or that holds a value that is not a number, stops the export with "The 3D object's mesh is incomplete or holds a
 value that is not a number", and nothing is written. Files that would share a name get `-2`, `-3` and so on.
+A background 3D export uses linked pictures available when the job was prepared.
 A solid painted with a gradient or a pattern gets a PNG texture of that paint as it lies on the art before the 3D
 effect, flat and unlit. Every face shows the point of the art it is made from: a wall or bevel the point in front of it,
 with the twist and taper undone, a Revolve's surface the point of the profile that sweeps through it, and a Revolve's
@@ -29116,8 +29171,8 @@ each colour keeping its colour model: `adjust.brightnessContrast`, `adjust.curve
 (`effect.list` documents their parameters). Apply them with `effect.apply` like any effect, or with `item` to recolour
 one fill or stroke; they stay editable (`effect.setParams`), export with the adjusted colours (an adjusted image as a
 recoloured copy, embedded: a linked image's no longer shows its file) and become permanent with
-`effect.expandAppearance`. The link itself stays as it is, and so does its file. A linked image whose file isn't loaded,
-only its preview, shows the preview recolored, exports as without the adjustment, and stops `effect.expandAppearance` with
+`effect.expandAppearance`. The link itself stays as it is, and so does its file. The pixels a link source supplied are
+recolored in the preview's place. Expand Appearance embeds the recolored copy at the supplied pixel dimensions and keeps the placed size, even for a reduced copy. A linked image whose file isn't loaded or supplied, only its preview, shows the preview recolored, exports as without the adjustment, and stops `effect.expandAppearance` with
 an error; one showing the missing-file placeholder keeps the placeholder's colors. Patterns and the shadows and glows of
 raster effects keep their colours. Edit Colors, an edit, leaves linked images alone.
 

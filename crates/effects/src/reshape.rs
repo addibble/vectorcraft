@@ -1613,7 +1613,7 @@ pub(crate) fn keeps_outline(pixels: &Weak<Vec<u8>>) -> bool {
 /// those pixels are: a caller that asks while another thread traces the same pixels waits for that
 /// trace.
 pub(crate) fn opaque_area(docs: &[Option<&Document>], im: &ImageObject) -> Option<PathData> {
-    let blob = im.pixels.as_deref().or_else(|| docs.iter().flatten().find_map(|d| d.images.get(&im.key)))?;
+    let blob = im.pixels.as_deref().map(std::borrow::Cow::Borrowed).or_else(|| docs.iter().flatten().find_map(|d| d.picture(&im.key)))?;
     let bytes = &blob.bytes;
     let cell = {
         let mut o = OUTLINES.lock().unwrap_or_else(PoisonError::into_inner);

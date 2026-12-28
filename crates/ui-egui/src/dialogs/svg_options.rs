@@ -4,7 +4,6 @@
 //! them as `svg: {…}`. Show in Browser (`file.export.svg.browser`) writes the SVG the choices give
 //! to a temporary folder and opens it in the default browser, leaving the dialog open.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 pub use vectorcraft_ui_dialogs::svg_options::Mode;
 pub(super) use vectorcraft_ui_dialogs::svg_options::first_use;
@@ -262,7 +261,7 @@ pub(super) fn preview_params(app: &VectorcraftApp, mode: Mode, selection: bool, 
     Ok(super::export_as::exported(selection, json!({ "svg": written_options(&app.session, mode, f)? })))
 }
 
-type SelectionCrop = fn(&vectorcraft_engine::DocState, &str, &str) -> vectorcraft_engine::Result<(vectorcraft_doc::Document, craft_geom::Rect)>;
+type SelectionCrop = fn(&vectorcraft_engine::DocState, &str, &str) -> vectorcraft_engine::Result<(vectorcraft_doc::OutputDocument, craft_geom::Rect)>;
 
 /// The SVG file that the SVG options `svg` write for one page of the document `st`, and the
 /// document it is drawn from. With `selection` (Export Selection) the page is the selection alone,
@@ -270,12 +269,12 @@ type SelectionCrop = fn(&vectorcraft_engine::DocState, &str, &str) -> vectorcraf
 /// document's artboards as OK checks them, or what the options write without artboards (also for
 /// a document that has none). Linked scripts and images are checked against the read roots in
 /// force first.
-pub(crate) fn encode_page<'a>(
-    st: &'a vectorcraft_engine::DocState,
+pub(crate) fn encode_page(
+    st: &vectorcraft_engine::DocState,
     svg: &Value,
     selection: bool,
     crop: SelectionCrop,
-) -> Result<(Cow<'a, vectorcraft_doc::Document>, fileio::Encoded), String> {
+) -> Result<(vectorcraft_doc::OutputDocument, fileio::Encoded), String> {
     let mut opts = svg.clone();
     if let Some(o) = opts.as_object_mut() {
         if selection {
@@ -301,9 +300,9 @@ pub(crate) fn encode_page<'a>(
     fileio::check_linked_scripts("document.export", "svg", st, &params).map_err(|e| e.to_string())?;
     let (doc, crop_fallback) = if selection {
         let (cropped, fallback) = with_lobe_fallback(|| crop(st, "document.exportSelection", "svg"));
-        (Cow::Owned(cropped.map_err(|e| e.to_string())?.0), fallback)
+        (cropped.map_err(|e| e.to_string())?.0, fallback)
     } else {
-        (Cow::Borrowed(&*st.doc), false)
+        (st.doc.output(), false)
     };
     fileio::check_linked_images("document.export", "svg", st, &doc, &params).map_err(|e| e.to_string())?;
     let mut enc = fileio::encode_all_with_base(&doc, "svg", &params, LinkBase::of(st)).map_err(|e| e.to_string())?;

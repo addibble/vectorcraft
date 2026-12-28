@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use vectorcraft_doc::{AppearanceItem, Document, Node, NodeId, NodeKind, SymbolBoxes};
+use vectorcraft_doc::{AppearanceItem, Document, Node, NodeId, NodeKind, OutputDocument, SymbolBoxes};
 use vectorcraft_render::effects::stroke::{STROKE_OUTLINE_LOBES, trims_inner_lobes, with_lobe_fallback, without_lobe_fallback};
 
 use crate::DocState;
@@ -199,17 +199,19 @@ pub fn encode_native_into(w: &mut dyn std::io::Write, doc: &Document, f: &Format
 /// Prepares the document to export in format `f` (see [`export_source`]). For TXT,
 /// `selectionOnly: true` uses the selected artwork's text. A `.ai` or `.ait` file uses the view's
 /// active artboard ([`DocState::active_artboard`]), as a save does. The open document is unchanged.
-pub fn export_doc<'a>(st: &'a DocState, f: &Format, p: &Value, cmd: &str) -> Result<Cow<'a, Document>> {
+pub fn export_doc(st: &DocState, f: &Format, p: &Value, cmd: &str) -> Result<OutputDocument> {
     check_switches(p, &["selectedOnly"], cmd)?;
     if f.id == "eps" && switch_or(p, "selectedOnly", false, cmd)? {
         super::eps::check_scoped_export(p, cmd)?;
     }
     if switch_or(p, "selectionOnly", false, cmd)? && f.id == "txt" {
-        return selection_doc(st, cmd, f.id).map(|(doc, _)| Cow::Owned(doc));
+        return selection_doc(st, cmd, f.id).map(|(doc, _)| doc);
     }
     let mut doc = export_source(st, p)?;
     if let Some(id) = super::save::moved_active_artboard(st, &doc, f) {
-        doc.to_mut().opened_artboard = Some(id);
+        let mut art = (*doc).clone();
+        art.opened_artboard = Some(id);
+        doc = doc.with_art(art);
     }
     Ok(doc)
 }
@@ -217,15 +219,18 @@ pub fn export_doc<'a>(st: &'a DocState, f: &Format, p: &Value, cmd: &str) -> Res
 /// The document an export of `st` writes: the whole document, or with `selectedOnly` just the
 /// selected objects, each in its layers and groups (a clipping group keeps its clipping path), and
 /// the resources they use ([`cut_to_layers`]).
-pub fn export_source<'a>(st: &'a DocState, p: &Value) -> Result<Cow<'a, Document>> {
+pub fn export_source(st: &DocState, p: &Value) -> Result<OutputDocument> {
+    let doc = st.doc.output();
     if !switch_or(p, "selectedOnly", false, "document.export")? {
-        return Ok(Cow::Borrowed(&*st.doc));
+        return Ok(doc);
     }
     let keep: HashSet<NodeId> = edit::roots_of(&st.doc, st.selection.in_paint_order(&st.doc)).into_iter().collect();
     if keep.is_empty() {
         return Err(bad("document.export", "select something to export (or turn off selectedOnly)"));
     }
-    Ok(Cow::Owned(cut_to_layers(&st.doc, enclosed(&st.doc, &keep, false))))
+    // Another placement of a selected picture may be the one the host
+    // supplied. Resolve before the crop removes that link.
+    Ok(doc.with_art(cut_to_layers(&doc, enclosed(&doc, &keep, false))))
 }
 
 /// The layers of `doc` with only the objects in `keep` (whole, with everything inside them), each
@@ -1076,13 +1081,14 @@ pub fn expand_export_presets<'a>(s: &Session, cmd: &str, f: &Format, p: &'a Valu
 }
 
 /// Prepares the export document and its PDF title setting.
-fn source<'a>(s: &'a Session, f: &Format, p: &Value, cmd: &str) -> Result<(Cow<'a, Document>, bool)> {
+fn source(s: &Session, f: &Format, p: &Value, cmd: &str) -> Result<(OutputDocument, bool)> {
     let st = s.doc()?;
     let doc = export_doc(st, f, p, cmd)?;
     // The objects written (all, or with selectedOnly the selected ones) are checked.
     check_images_in(cmd, f.id, &doc, crate::cmd::links::LinkBase::of(st), p)?;
     let display_doc_title = super::has_own_title(&doc);
-    Ok((super::titled_for_export(&doc, st.path.as_deref(), f.id).map_or(doc, Cow::Owned), display_doc_title))
+    let titled = super::titled_for_export(&doc, st.path.as_deref(), f.id).map(|d| doc.with_art(d));
+    Ok((titled.unwrap_or(doc), display_doc_title))
 }
 
 /// Returns the selected artwork in its original layers and groups (see [`isolated`]) with one
@@ -1091,9 +1097,9 @@ fn source<'a>(s: &'a Session, f: &Format, p: &Value, cmd: &str) -> Result<(Cow<'
 /// enclosing clipping paths are left out. Type hidden by its clips is measured and exported without
 /// them. HP-GL and formats that apply no clips use their own crops ([`CropKind`]). The error for
 /// a selection with no exportable artwork names `cmd`.
-pub fn selection_doc(st: &DocState, cmd: &str, format: &str) -> Result<(Document, craft_geom::Rect)> {
+pub fn selection_doc(st: &DocState, cmd: &str, format: &str) -> Result<(OutputDocument, craft_geom::Rect)> {
     let ids = artwork_of(st);
-    let doc = &st.doc;
+    let doc = &st.doc.output();
     let kind = CropKind::of(format);
     let isolated = match kind {
         CropKind::Plot | CropKind::Drawing => crop_by(doc, &ids, kind).map(|b| (cut_out(doc, &ids, b, "Selection"), b)),
@@ -1113,7 +1119,7 @@ pub fn selection_doc(st: &DocState, cmd: &str, format: &str) -> Result<(Document
         }
         d.layers = vec![Arc::new(layer)];
     }
-    Ok((d, bounds))
+    Ok((doc.with_art(d), bounds))
 }
 
 /// The bounds of the objects `ids` that are or hold type, without the clips around them; `None` when
@@ -1372,10 +1378,11 @@ impl OutputCrops {
     /// For the crops of objects `ids` of `doc`, each alone or some together: the files that just
     /// other objects show are not opened ([`all_crops`]).
     pub(crate) fn of(doc: &Document, ids: &[NodeId]) -> Self {
-        let part = all_crops(doc, ids);
+        let doc = doc.output_art().into_owned();
+        let part = all_crops(&doc, ids);
         let (relinked, once): (PlacedLinks, PlacedLinks) = placed_links(&part).into_iter().partition(|(_, links)| links.len() > 1);
-        let shared = with_placed_files(doc, &part, &once).into_owned();
-        Self::over(doc.clone(), shared, &part, relinked)
+        let shared = with_placed_files(&doc, &part, &once).into_owned();
+        Self::over(doc, shared, &part, relinked)
     }
 
     /// The crops of the objects in `part` of `doc`, with the files in `links` put back in `shared`.
@@ -1558,7 +1565,7 @@ struct Selected {
     /// The options of the command as the encoder takes them.
     params: Value,
     /// The selected objects alone, on one artboard of their own.
-    doc: Document,
+    doc: OutputDocument,
     /// Where the links of the objects are looked for from: the document they are in.
     links: LinkPaths,
     bounds: craft_geom::Rect,
@@ -1607,7 +1614,7 @@ fn selected(s: &Session, p: &Value, path: Option<&str>) -> Result<Selected> {
     // The selected objects' links are looked for from the document they are in.
     let links = LinkPaths::of(st);
     check_images_in(C, f.id, &d, links.base(), &p)?;
-    let doc = for_format(C, f, &p, &d).unwrap_or(d);
+    let doc = for_format(C, f, &p, &d).map(|art| d.with_art(art)).unwrap_or(d);
     Ok(Selected { f, params: p, doc, links, bounds, lobe_fallback, unused })
 }
 

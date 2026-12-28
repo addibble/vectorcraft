@@ -165,6 +165,7 @@ impl ThumbSource<NavKey> for NavThumbs {
     fn revision(&self, _key: &NavKey, _request: &ThumbRequest) -> Revision {
         let mut hasher = DefaultHasher::new();
         self.revision.hash(&mut hasher);
+        vectorcraft_engine::link_sources::generation().hash(&mut hasher);
         [self.region.x0, self.region.y0, self.region.x1, self.region.y1].map(f64::to_bits).hash(&mut hasher);
         self.trim.hash(&mut hasher);
         Revision::new(hasher.finish())
@@ -249,7 +250,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         super::empty_state(ui, "map", tl!("No document"), tl!("Open a document to navigate it."));
         return;
     };
-    let (doc, uid, revision) = (st.doc.clone(), st.uid, st.revision);
+    let (doc, uid, revision) = (vectorcraft_engine::link_sources::shown(&st.doc), st.uid, st.revision);
     // A drag in progress: every pointer move makes a new revision. The picture waits for its end.
     let busy = st.interaction.is_some() || app.session.tool_busy();
     let Some(view) = app.canvas_view() else { return };

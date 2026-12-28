@@ -133,7 +133,7 @@ impl Objects<'_> {
             NodeKind::Path { .. } | NodeKind::Compound { .. } | NodeKind::Text(_) | NodeKind::Mesh(_) => false,
             NodeKind::Image(im) => {
                 let shown = self.doc.shown_image(n, im);
-                if n.extras().colorize.is_some() && self.doc.image_blob(&shown).is_none_or(vectorcraft_doc::ImageBlob::takes_colorize) {
+                if n.extras().colorize.is_some() && self.doc.image_blob(&shown).as_deref().is_none_or(vectorcraft_doc::ImageBlob::takes_colorize) {
                     return self.options.counts_colorize(self.doc, n);
                 }
                 self.options.see_through_keys().is_some_and(|keys| keys.contains(&im.key) || keys.contains(&shown.key))

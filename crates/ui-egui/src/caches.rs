@@ -700,6 +700,8 @@ pub struct CacheKey {
     /// ([`vectorcraft_render::draws_placed_documents`]): a frame drawn before it can show art kept
     /// while a file that the placed one links to was missing. 0 until then.
     pub stand_ins: u64,
+    /// [`vectorcraft_engine::link_sources::generation`]: the linked files a host supplied.
+    pub linked: u64,
     /// View › Pixel Preview: the document pixels rendered (x0, y0, x1, y1), one per point, shown
     /// with hard edges. None: the art is rendered for the screen.
     pub pixel: Option<[i64; 4]>,

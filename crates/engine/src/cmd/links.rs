@@ -49,7 +49,9 @@ pub(crate) use vectorcraft_import::load::{kept_unread, readable, readable_and_ke
 
 use super::fileio::{self, FileBytes, RasterImage, absolute_path, file_created, file_stamp, read_file, write_file};
 use super::place::dcs::{PlateComparison, PlateFingerprints, compare_plate_files, compare_plate_files_with};
-use super::{CommandSpec, EngineError, Result, Session, bad, bool_or, cmd, has_doc, ids_param, object_param, str_param, switch_or, text_param};
+use super::{
+    CommandSpec, EngineError, Result, Session, always, bad, bool_or, cmd, has_doc, ids_param, object_param, str_param, switch_or, text_param,
+};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -145,7 +147,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Link Info",
             [],
             None,
-            "{id?, metadataOnly?: false} an image's or placed document's Link Info (default: the one selected) → image.info's fields (id, name, linked, link, colorMode, pixelWidth, pixelHeight, width, height) and status: ok|modified|missing|embedded, format, ppi: [x, y] (the file's), effectivePpi: [x, y] (at its placed size), scale: [x%, y%] (of its 100% size), rotation (degrees, counter-clockwise), placement: {preserve, align, clip}; linked images also fileName, location (its folder), page?, fileSize? (bytes), modified?, created? (ms since the Unix epoch), refused? (why the path is not followed), subject? ({left, top, right, bottom}: its main subject as fractions of it, from its XMP sidecar or its own XMP when last read); a placed document has document: true, pageWidth and pageHeight (pt) instead of pixels, ppi and colorMode, and its scale is of its artboard's or page's 100% size; under automation read roots, a link whose file is outside the roots has no link, path or location, and fileSize and modified come only from the file. With metadataOnly: true, the reply contains only a placed document's stored id, fileName, format, document: true, pageWidth, pageHeight and optional page. It does not read or check the source file. metadataOnly must be true or false, and true requires a placed document.",
+            "{id?, metadataOnly?: false} an image's or placed document's Link Info (default: the one selected) → image.info's fields (id, name, linked, link, colorMode, pixelWidth, pixelHeight, width, height) and status: ok|modified|missing|embedded, format, ppi: [x, y] (the file's), effectivePpi: [x, y] (at its placed size), scale: [x%, y%] (of its 100% size), rotation (degrees, counter-clockwise), placement: {preserve, align, clip}; linked images also fileName, location (its folder), page?, fileSize? (bytes), modified?, created? (ms since the Unix epoch), refused? (why the path is not followed), subject? ({left, top, right, bottom}: its main subject as fractions of it, from the host sidecar if supplied, else from the sidecar or image XMP when last read, including in stored art); a placed document has document: true, pageWidth and pageHeight (pt) instead of pixels, ppi and colorMode, and its scale is of its artboard's or page's 100% size; under automation read roots, a link whose file is outside the roots has no link, path or location, and fileSize and modified come only from the file. With metadataOnly: true, the reply contains only a placed document's stored id, fileName, format, document: true, pageWidth, pageHeight and optional page. It does not read or check the source file. metadataOnly must be true or false, and true requires a placed document.",
             has_doc,
             info
         ),
@@ -154,11 +156,157 @@ pub fn specs() -> Vec<CommandSpec> {
             "Placement Options",
             [],
             None,
-            "{ids?: [image or placed document ids] (default: the selected ones), preserve?: transforms|bounds (default)|fileDimensions|fit|fill|subject, align?: topLeft|top|topRight|left|center (default)|right|bottomLeft|bottom|bottomRight (where the new art sits; not for bounds), clip?: false (clip it to the old bounds where it is larger), target?: {x, y, width, height} (subject only: where the subjects go now, in the document), key?: id (subject only: place each subject like this object's, in the same place and at the same size relative to the frame clipping it; default with preserve subject: the selection's key object, as Align's, when it is one of ids)} how a file read again (links.relink, links.update) takes each image's place: transforms keeps its scale (relative to each file's 100% size), rotation and position; bounds stretches it into the old bounds; fileDimensions puts it at 100%, unrotated; fit and fill scale it proportionally to fit inside or cover the old bounds; subject scales it proportionally so its subject (the IPTC image region with the role mainSubjectArea in its XMP sidecar, <name>.xmp beside it, or in its own XMP; Link Info's subject; else all of it) fits inside the old one's place. Subject on OK puts each subject inside target (which clip then clips the art to), or the key's place, else the frame clipping the art (a clip group around it, turned with it; with nothing clipping it, the subject stays where it is). Setting them also applies them at once to each linked image and placed document, from the file it already shows (nothing is read): fit and fill put a stretched or sheared image back in proportion inside or over its bounds, as align says, fileDimensions puts it at its file's 100% size, unrotated; bounds and transforms move nothing; with clip, art now larger than its bounds is clipped to them in a clip group of its own, which later options place the art in (transforms keeps it where it is) and which clip: false removes (a clip group the user made is never reshaped); embedded images, images changed by Perspective Distort or Free Distort, and objects outside the layers (in symbols, patterns or masks) keep their place. Without options → {ids: [the images read], placement} of the first image, mixed?: [the options, of preserve, align and clip, that differ between the images]; else one undo step (none when nothing changes) → {ids, placement, applied: [ids that moved, changed size, or were clipped or let out], embedded?: [embedded image ids, left in place], previewing?: [linked image ids fileDimensions left in place: only their preview is loaded]}",
+            "{ids?: [image or placed document ids] (default: the selected ones), preserve?: transforms|bounds (default)|fileDimensions|fit|fill|subject, align?: topLeft|top|topRight|left|center (default)|right|bottomLeft|bottom|bottomRight (where the new art sits; not for bounds), clip?: false (clip it to the old bounds where it is larger), target?: {x, y, width, height} (subject only: where the subjects go now, in the document), key?: id (subject only: place each subject like this object's, in the same place and at the same size relative to the frame clipping it; default with preserve subject: the selection's key object, as Align's, when it is one of ids)} how a file read again (links.relink, links.update) takes each image's place: transforms keeps its scale (relative to each file's 100% size), rotation and position; bounds stretches it into the old bounds; fileDimensions puts it at 100%, unrotated; fit and fill scale it proportionally to fit inside or cover the old bounds; subject scales it proportionally so its subject (the IPTC image region with the role mainSubjectArea in its XMP sidecar, <name>.xmp beside it, or in its own XMP; Link Info's subject; else all of it) fits inside the old one's place. Journal replay uses the subject regions and key seen on OK. Subject on OK puts each subject inside target (which clip then clips the art to), or the key's place, else the frame clipping the art (a clip group around it, turned with it; with nothing clipping it, the subject stays where it is). Setting them also applies them at once to each linked image and placed document, from the file it already shows (nothing is read): fit and fill put a stretched or sheared image back in proportion inside or over its bounds, as align says, fileDimensions puts it at its file's 100% size, unrotated; bounds and transforms move nothing; with clip, art now larger than its bounds is clipped to them in a clip group of its own, which later options place the art in (transforms keeps it where it is) and which clip: false removes (a clip group the user made is never reshaped); embedded images, images changed by Perspective Distort or Free Distort, and objects outside the layers (in symbols, patterns or masks) keep their place. Without options → {ids: [the images read], placement} of the first image, mixed?: [the options, of preserve, align and clip, that differ between the images]; else one undo step (none when nothing changes) → {ids, placement, applied: [ids that moved, changed size, or were clipped or let out], embedded?: [embedded image ids, left in place], previewing?: [linked image ids fileDimensions left in place: only their preview is loaded]}",
             has_doc,
             placement_options
         ),
+        cmd!(
+            query "links.addSources",
+            "Add Link Sources",
+            [],
+            None,
+            "{sources: [{path: the path links name (their relative path, else their path), url: where the host serves the file at a size, `{width}`, `{height}` and `{side}` (the longer) replaced by the pixels asked for (for the web build, relative to the page), sidecar?: the file's XMP sidecar as text (at most 256 KB: what <name>.xmp beside it would hold; its main subject, an IPTC image region in the file's pixels (a supplied file is upright), is the link's for Link Info and Placement Options › Preserve: Subject, before what the link kept; a new sidecar for a path changes no pixels)}] (1 to 100000; at most 100000 paths are sources at once), resolution?: 300 (ppi, 1 to 2400: the most a placement is asked for at, the host's output resolution)} linked files a host can supply where VectorCraft reads no files (the web build): an image linking one shows its saved preview until it is drawn larger than that preview along either edge, then the file is fetched at the size its largest placement needs at that resolution (never fewer pixels than the preview has, never more than the file has, or up to 16384 pixels a side for a missing-file tile with unknown dimensions, where a smaller fetched image counts as the whole file for the tile unless another placement establishes a larger file size) and drawn in the preview's place, and used for PDF export; resized larger, it is fetched again, superseding the previous request even at the same URL. What arrives is kept outside the document, the least recently drawn dropped first past view.imageCache's linked budget (drawn again, only links.loadSources retries a dropped size even if another tab has since loaded a smaller one). A link with a source counts as found (status ok in links.list, links.check and the Links panel) until its fetch fails. A path already a source takes the new URL (its file is asked for again from it; the pixels the old one supplied, and what is on its way from it, are dropped); one that failed is asked for again (a failed source's images show and print their previews, or the fewer pixels supplied before it failed). PDF output and its Summary check for supplied pictures before warning that a preview will print. The open Summary follows changes to that drawing’s pictures. A selection export or Copy can use another placement’s source for the same picture in that document. The picture formats on the system clipboard use the answers at Copy time. The editable clipboard keeps its links and previews. Native files and templates use their own pictures for the preview and PDF. A background job for another format uses the pictures available when prepared, matching sources before saving to a different folder changes relative paths. Print preview refreshes when that document's supplied pictures change. Pictures inside a placed document use that file's own resources. Sources are the editor's, shared by every open document: a path names the same file in all of them, so a host gives each file a path of its own (content-addressed, say). Not an edit: nothing is saved, journaled or undone → {added, sources (how many there are now), resolution}",
+            always,
+            add_sources
+        ),
+        cmd!(
+            query "links.supplySource",
+            "Supply Link Source",
+            [],
+            None,
+            "{path, dataBase64: the file's pixels (PNG, JPEG, GIF, WebP, TIFF or BMP as the image decoder reads them, at most 256 MiB decoded from base64: not PSD, TGA, HEIC or the other formats Open converts; there may be fewer than the file has, in its proportions to the pixel (the shape of a missing-file tile with no known dimensions is ignored); refused, and the source failed, when they are cut short, of another shape, or turned or flipped by their EXIF orientation: supply it upright)} a host's own copy of a link source's file (path given by links.addSources first) (the web build hands in what its fetches bring itself): kept for every linked image of the open documents that links path, drawn in its preview's place and used for drawn output, never as an original in a native attachment, even with includeLinked (the largest matching answer among each document's own paths); it answers for its own resolution, measured along the longer side with one pixel of rounding. Not an edit (no revision moves) → {images (how many images, by content, it is kept for), pixelWidth, pixelHeight}",
+            always,
+            supply_source
+        ),
+        cmd!(
+            query "links.loadSources",
+            "Load Link Sources",
+            [],
+            None,
+            "{} ask for every linked image of the active document, including stored brush art, that has a source and lacks the pixels its placements need at the sources' resolution, drawn or not (before printing or exporting: call again until loading is 0; the largest need for a path is considered first; a missing-file tile in a symbol uses the largest instance size before effects; a smaller placement can still load at its own cost when the URL takes a size; paths for one picture share a pending fetch and another can serve if one fails or does not fit) → {loaded, loading, failed, overBudget} (images, by content; failed: their source failed or their pixels do not fit, so they show and print their previews; overBudget: of those, the ones supplied whose pixels do not fit view.imageCache's linked budget beside the others kept and retries in flight (a replacement counts once). Raise the budget and call again, or ask for a smaller size by reducing the placement or output resolution when the URL takes a size)",
+            has_doc,
+            load_sources
+        ),
+        cmd!(
+            query "view.imageCache",
+            "Image Cache",
+            [],
+            None,
+            "{decoded?: bytes (the decoded images all views share; default an eighth of memory up to 1 GB, 256 MB on the web), linked?: bytes (the encoded pixels link sources supplied; default 512 MB, 128 MB on the web)} set the budgets (at least 16 MB each, at most the installed memory, 2 GB on the web; past one, the least recently drawn go: a decoded image is decoded again when next drawn, and a supplied file shows its preview until links.loadSources asks for it) → {decoded: {budget, bytes}, linked: {budget, bytes}} (the bytes held now)",
+            always,
+            image_cache
+        ),
     ]
+}
+
+// ---------- link sources ----------
+
+/// The most sources one `links.addSources` call may give.
+const MAX_LINK_SOURCES: usize = 100_000;
+/// The largest sidecar a source may carry: a sidecar of regions is a few kilobytes.
+const MAX_SIDECAR: usize = 256 << 10;
+
+/// `links.addSources`: the files a host can supply, checked and registered with
+/// [`crate::link_sources`].
+fn add_sources(_: &mut Session, p: &Value) -> Result<Value> {
+    const C: &str = "links.addSources";
+    let list = p.get("sources").and_then(Value::as_array).ok_or_else(|| bad(C, "give sources, a list of sources each with a path and a url"))?;
+    if list.is_empty() || list.len() > MAX_LINK_SOURCES {
+        return Err(bad(C, format!("give 1 to {MAX_LINK_SOURCES} sources")));
+    }
+    let resolution = match p.get("resolution") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_f64().filter(|r| r.is_finite() && (1.0..=2400.0).contains(r)).ok_or_else(|| bad(C, "resolution is 1 to 2400 ppi"))?),
+    };
+    let mut sources = Vec::with_capacity(list.len());
+    for (i, src) in list.iter().enumerate() {
+        let text = |key: &str, max: usize| -> Result<String> {
+            let v = src.get(key).and_then(Value::as_str).unwrap_or("");
+            if v.trim().is_empty() || v.len() > max {
+                return Err(bad(C, format!("sources[{i}].{key} is 1 to {max} characters")));
+            }
+            Ok(v.to_string())
+        };
+        let sidecar = match src.get("sidecar") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(
+                v.as_str()
+                    .filter(|x| x.len() <= MAX_SIDECAR)
+                    .ok_or_else(|| bad(C, format!("sources[{i}].sidecar is the XMP sidecar's text, at most {MAX_SIDECAR} bytes")))?
+                    .to_string(),
+            ),
+        };
+        // The path as it is, which links are matched by; around a URL, spaces mean nothing.
+        let url = text("url", 4096)?.trim().to_string();
+        sources.push((text("path", 4096)?, crate::link_sources::LinkSource { url, sidecar }));
+    }
+    // Links supplied now count as found: the Links panel looks again, by the sources' generation
+    // (not an edit, so no document's revision moves).
+    let added = crate::link_sources::add(sources, resolution).map_err(|e| bad(C, e))?;
+    let (count, resolution) = crate::link_sources::summary();
+    Ok(json!({ "added": added, "sources": count, "resolution": resolution }))
+}
+
+/// `links.supplySource`: a source's file, as base64, kept for the images linking it.
+fn supply_source(s: &mut Session, p: &Value) -> Result<Value> {
+    const C: &str = "links.supplySource";
+    let path = str_param(p, "path").filter(|p| !p.is_empty()).ok_or_else(|| bad(C, "give the path links name"))?;
+    let data = str_param(p, "dataBase64").ok_or_else(|| bad(C, "give the file as dataBase64"))?;
+    let bytes = source_bytes(path, data, crate::link_sources::MAX_SUPPLIED)?;
+    let (images, (w, h)) = crate::link_sources::supply(s, path, bytes).map_err(|e| bad(C, e))?;
+    Ok(json!({ "images": images, "pixelWidth": w, "pixelHeight": h }))
+}
+
+fn source_bytes(path: &str, data: &str, max: usize) -> Result<Vec<u8>> {
+    const C: &str = "links.supplySource";
+    // Check the file length before allocating it. Padding is not part of the file.
+    if vectorcraft_format::base64_decoded_len(data) > max as u64 {
+        return Err(bad(C, format!("{path} is larger than {} MB", max >> 20)));
+    }
+    vectorcraft_format::base64_decode(data).ok_or_else(|| bad(C, "dataBase64 is not base64"))
+}
+
+/// `links.loadSources`: every linked image of the active document with a source asked for.
+fn load_sources(s: &mut Session, _: &Value) -> Result<Value> {
+    let l = crate::link_sources::load_all(&s.doc()?.doc);
+    Ok(json!({ "loaded": l.loaded, "loading": l.loading, "failed": l.failed, "overBudget": l.over_budget }))
+}
+
+/// The least an image cache's budget may be set to.
+const MIN_CACHE: u64 = 16 << 20;
+/// The most: half of a wasm32 tab's memory on the web, else the installed memory (64 GB where it
+/// can't be read).
+fn max_cache() -> u64 {
+    if cfg!(target_arch = "wasm32") { 2 << 30 } else { vectorcraft_render::installed_memory().unwrap_or(64 << 30) }
+}
+
+/// `view.imageCache`: the decoded images' and link sources' budgets, set and told.
+fn image_cache(_: &mut Session, p: &Value) -> Result<Value> {
+    const C: &str = "view.imageCache";
+    let budget = |key: &str| -> Result<Option<usize>> {
+        match p.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => {
+                let max = max_cache();
+                let b = v
+                    .as_u64()
+                    .filter(|b| (MIN_CACHE..=max).contains(b))
+                    .ok_or_else(|| bad(C, format!("{key} is a whole number of bytes, {MIN_CACHE} to {max}")))?;
+                Ok(Some(usize::try_from(b).unwrap_or(usize::MAX)))
+            }
+        }
+    };
+    let (decoded, linked) = (budget("decoded")?, budget("linked")?);
+    if let Some(b) = decoded {
+        vectorcraft_render::set_image_cache_budget(b);
+    }
+    if let Some(b) = linked {
+        crate::link_sources::set_budget(b);
+    }
+    Ok(json!({
+        "decoded": { "budget": vectorcraft_render::image_cache_budget(), "bytes": vectorcraft_render::image_cache_bytes() },
+        "linked": { "budget": crate::link_sources::budget(), "bytes": crate::link_sources::bytes() },
+    }))
 }
 
 // ---------- finding files ----------
@@ -394,7 +542,7 @@ fn groups_where(
         let place = place_of(link);
         let i = *index.entry((link.path.clone(), key.to_string(), document.is_some(), place.clone())).or_insert_with(|| {
             let plate_files = match document {
-                None => d.images.get(key).map(ImageBlob::plate_files).unwrap_or_default(),
+                None => d.stored_picture(key).map(ImageBlob::plate_files).unwrap_or_default(),
                 Some(_) => vec![],
             };
             out.push(Group {
@@ -990,7 +1138,8 @@ fn refused(link: &LinkInfo, doc_path: Option<&str>) -> Option<craft_docpath::Ref
 /// link keeps no time (it was read within [`STAMP_SETTLE_MS`] of the file's modification). A placed
 /// document's file is not held for that, and one of another size is changed without being read; the
 /// file of a link that keeps no hash, and one whose hash can't be taken on disk, is read as others. An
-/// image placed from a DCS file is modified when one of its plate files of their own changed.
+/// image placed from a DCS file is modified when one of its plate files of their own changed. A file not
+/// found that a host supplies ([`crate::link_sources`]) is OK, with nothing found.
 fn probe(g: &Group, base: LinkBase) -> (Status, Option<Found>) {
     probe_with_plates(g, base, None)
 }
@@ -999,7 +1148,9 @@ fn probe(g: &Group, base: LinkBase) -> (Status, Option<Found>) {
 fn probe_with_plates(g: &Group, base: LinkBase, scanned: Option<&BTreeSet<NodeId>>) -> (Status, Option<Found>) {
     #[cfg(test)]
     probe_gate::hold(&g.link.path);
-    let Some(mut f) = locate(&g.link, base) else { return (Status::Missing, None) };
+    // Not found here, but supplied by the host (a link source): found all the same.
+    let unread = || if crate::link_sources::sourced(&g.link) { Status::Ok } else { Status::Missing };
+    let Some(mut f) = locate(&g.link, base) else { return (unread(), None) };
     let l = &g.link;
     if !g.plate_files.is_empty()
         && (scanned.is_some_and(|ids| g.drawn_ids().any(|id| ids.contains(&id)))
@@ -1011,7 +1162,7 @@ fn probe_with_plates(g: &Group, base: LinkBase, scanned: Option<&BTreeSet<NodeId
     // a backup restored) has a new time and the same subject: read at each look until the link is
     // updated, as a file with a new time and the same content is.
     if g.document.is_none() && sidecar_moved(l, &f.path) {
-        let Ok(bytes) = f.read() else { return (Status::Missing, None) };
+        let Ok(bytes) = f.read() else { return (unread(), None) };
         let same = file_subject(&f.path, &bytes) == l.subject;
         f.bytes = Some(bytes);
         if !same {
@@ -1026,7 +1177,7 @@ fn probe_with_plates(g: &Group, base: LinkBase, scanned: Option<&BTreeSet<NodeId
     {
         return (if same { Status::Ok } else { Status::Modified }, Some(f));
     }
-    let Ok(bytes) = f.read() else { return (Status::Missing, None) };
+    let Ok(bytes) = f.read() else { return (unread(), None) };
     let same = match &l.hash {
         Some(h) => *h == hash_bytes(&bytes),
         // Linked before links kept a hash: the image the file decodes to.
@@ -1043,7 +1194,8 @@ fn probe_with_plates(g: &Group, base: LinkBase, scanned: Option<&BTreeSet<NodeId
 fn missing(g: &Group, base: LinkBase) -> bool {
     #[cfg(test)]
     probe_gate::hold(&g.link.path);
-    let Some(f) = locate(&g.link, base) else { return true };
+    let sourced = || crate::link_sources::sourced(&g.link);
+    let Some(f) = locate(&g.link, base) else { return !sourced() };
     let l = &g.link;
     if !g.plate_files.is_empty() && compare_plate_files(&g.plate_files, &f.path, false) == PlateComparison::Changed {
         return false;
@@ -1051,12 +1203,12 @@ fn missing(g: &Group, base: LinkBase) -> bool {
     if l.size == Some(f.size) && l.modified.is_some() && l.modified == f.modified {
         return false;
     }
-    fileio::read_file_head(&f.path, 0).is_err()
+    fileio::read_file_head(&f.path, 0).is_err() && !sourced()
 }
 
 /// Does `d` lack the full file content for `key`?
 pub(crate) fn previewing(d: &Document, key: &str) -> bool {
-    d.images.get(key).is_none_or(ImageBlob::is_proxy)
+    d.stored_picture(key).is_none_or(ImageBlob::is_proxy)
 }
 
 /// A linked raster image whose file is an EPS (Preferences › File Handling › Use Low Resolution
@@ -1097,7 +1249,7 @@ fn probe_dcs_file(f: &mut Found) -> Option<bool> {
 
 /// Returns the stored content that counts as read. A placed document can show its saved preview.
 pub(crate) fn read_blob<'a>(d: &'a Document, key: &str, placed_document: bool) -> Option<&'a ImageBlob> {
-    d.images.get(key).filter(|blob| placed_document || !blob.is_proxy())
+    d.stored_picture(key).filter(|blob| placed_document || !blob.is_proxy())
 }
 
 /// Whether the group needs to reread an unchanged file. A placed document can keep its preview.
@@ -1190,7 +1342,7 @@ pub(crate) fn linked_files(d: &Document, base: LinkBase) -> Vec<LinkedFile> {
 /// The content `d` holds of the file of group `g`, when it is the file's own.
 fn held_file(d: &Document, g: &Group) -> Option<Arc<Vec<u8>>> {
     let name = g.link.name();
-    let blob = d.images.get(&g.key).filter(|b| !b.is_proxy())?;
+    let blob = d.stored_picture(&g.key).filter(|b| !b.is_proxy())?;
     let named = fileio::format_for_name(name).or_else(|| fileio::readable_format_for_name(name));
     // A placed document's PostScript bytes are its file's own only when its name is one that
     // PostScript is read from (`.eps`, `.epsf`, `.ps`, a PostScript `.ai` or `.ait`).
@@ -1207,6 +1359,7 @@ fn held_file(d: &Document, g: &Group) -> Option<Arc<Vec<u8>>> {
 /// again (Preferences › Use Low Resolution Proxy for Linked EPS keeps the preview on screen only).
 /// If `sources` includes art left out of `d`, its links can supply the original pixels for a key
 /// whose included links could not be read.
+#[cfg(test)]
 pub(crate) fn full_linked_images<'a>(d: &'a Document, sources: &Document, base: LinkBase) -> (Cow<'a, Document>, Vec<String>) {
     output_linked_images(d, sources, base, OutputArt::All)
 }
@@ -1402,7 +1555,7 @@ pub(super) fn output_linked_images_with_cache<'a>(
         |n, mask, symbol_root| art.includes(n, mask, symbol_root),
         |n, _| {
             let NodeKind::Image(im) = &n.kind else { return };
-            let Some(blob) = d.image_blob(im).filter(|_| im.link.is_some()) else { return };
+            let Some(blob) = im.pixels.as_deref().or_else(|| d.stored_picture(&im.key)).filter(|_| im.link.is_some()) else { return };
             if blob.is_proxy() {
                 keys.insert(im.key.clone());
                 let hash = im.link.as_ref().and_then(|link| link.hash.clone());
@@ -1433,7 +1586,7 @@ pub(super) fn output_linked_images_with_cache<'a>(
                 continue;
             }
             let links = tried.entry(g.key.clone()).or_default();
-            let preview = d.images.get(&g.key).map(|b| &b.bytes);
+            let preview = d.stored_picture(&g.key).map(|b| &b.bytes);
             // A link without a relative path is looked for only at places the others are looked for at too.
             let relatives = std::iter::once(g.link.relative.clone()).chain(g.other_relatives.into_iter().filter(Option::is_some));
             let mut seen = BTreeSet::new();
@@ -1624,7 +1777,7 @@ fn use_raster_sources(
     let previews: BTreeMap<_, _> = sources
         .keys()
         .chain(svg_candidates.values().map(|(key, _)| key))
-        .filter_map(|key| d.images.get(key).map(|blob| (key.as_str(), blob.bytes.clone())))
+        .filter_map(|key| d.stored_picture(key).map(|blob| (key.as_str(), blob.bytes.clone())))
         .collect();
     let mut readable = BTreeMap::new();
     let mut hrefs = BTreeMap::new();
@@ -2100,7 +2253,7 @@ pub(crate) fn files_to_find(st: &crate::DocState, ids: Option<&[NodeId]>) -> Vec
 /// included. Nothing is decoded here.
 pub(crate) fn store_image(d: &mut Document, key: &str, full: ImageBlob, linked: bool) {
     let made = full.proxy.clone().filter(|_| linked);
-    let old = d.images.get(key);
+    let old = d.stored_picture(key);
     let kept = old.and_then(|b| b.proxy.clone()).filter(|_| made.is_none() || !shows_inks(&full));
     let kept_preview = kept.is_some();
     let proxy = kept.or(made);
@@ -2783,7 +2936,7 @@ fn file_pt(d: &Document, key: &str) -> (f64, f64) {
 /// The resolution the file image `key` of `d` shows declares (none while only its preview is
 /// loaded).
 fn file_ppi(d: &Document, key: &str) -> Option<(f64, f64)> {
-    d.images.get(key).filter(|b| !b.is_proxy()).and_then(|b| fileio::ppi::resolution(&b.bytes))
+    d.stored_picture(key).filter(|b| !b.is_proxy()).and_then(|b| fileio::ppi::resolution(&b.bytes))
 }
 
 /// Where the clip of an image goes: the old bounds' frame (bounds space to the document) and size.
@@ -3085,12 +3238,18 @@ fn turned_frame(d: &Document, id: NodeId) -> Option<Clip> {
     }
 }
 
+/// The main subject of the file link `l` names, of `pixels` (width, height): the one the sidecar a
+/// host gave for it names (link sources), else the one kept when it was last read.
+pub(crate) fn link_subject(l: &LinkInfo, pixels: (u32, u32)) -> Option<ImageRegion> {
+    crate::link_sources::subject(l, pixels).or(l.subject)
+}
+
 /// The corners of object `id`'s subject in the document: its link's region placed as the image is,
 /// else its bounds' corners.
-fn subject_corners(d: &Document, id: NodeId) -> Option<[Point; 4]> {
+fn subject_corners(d: &Document, id: NodeId, subject: Option<ImageRegion>) -> Option<[Point; 4]> {
     let corners = |r: Rect| [Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)];
     let NodeKind::Image(im) = &d.node(id)?.kind else { return d.node(id)?.geometric_bounds().map(corners) };
-    let (origin, size) = region_rect(im.link.as_ref().and_then(|l| l.subject), (im.width as f64, im.height as f64));
+    let (origin, size) = region_rect(subject, (im.width as f64, im.height as f64));
     Some(corners(Rect::new(origin.0, origin.1, origin.0 + size.0, origin.1 + size.1)).map(|p| im.xf * p))
 }
 
@@ -3110,14 +3269,14 @@ fn target_frame(r: Rect, xf: Option<Affine>) -> Clip {
 /// Like this one: where key object `key`'s subject is in the frame of it ([`turned_frame`]), the
 /// same place in the frame of object `id`, at the same size relative to it; each frame turned with
 /// its art, so a turned image keeps its turn.
-fn key_place(d: &Document, key: NodeId, id: NodeId) -> Option<Clip> {
+fn key_place(d: &Document, key: NodeId, id: NodeId, subject: Option<ImageRegion>) -> Option<Clip> {
     let ((kf, kroom), (to, room)) = (turned_frame(d, key)?, turned_frame(d, id)?);
     if !(kroom.0 > 1e-12 && kroom.1 > 1e-12) {
         return None;
     }
     // The key's subject in its frame, as fractions of it.
     let inv = kf.inverse();
-    let local = subject_corners(d, key)?.map(|p| inv * p);
+    let local = subject_corners(d, key, subject)?.map(|p| inv * p);
     let (x0, x1) = local.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.x), b.max(p.x)));
     let (y0, y1) = local.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.y), b.max(p.y)));
     let (fx0, fy0, fx1, fy1) = (x0 / kroom.0, y0 / kroom.1, x1 / kroom.0, y1 / kroom.1);
@@ -3203,7 +3362,7 @@ fn turned_as(path: &PathData, xf: Affine) -> Option<Clip> {
 fn file_clip_group(d: &Document, id: NodeId) -> Option<NodeId> {
     let NodeKind::Image(im) = &d.node(id)?.kind else { return None };
     let (held, held_rule) = clip_path_of(d, id)?;
-    let (path, rule) = file_clip(d.images.get(&im.key)?)?;
+    let (path, rule) = file_clip(d.stored_picture(&im.key)?)?;
     (rule == held_rule && same_path(&path.transformed(im.xf), held)).then(|| d.parent_of(id)).flatten()
 }
 
@@ -3489,7 +3648,7 @@ fn install_with(
                 && pick(n)
                 && !old.contains_key(&im.key)
             {
-                old.insert(im.key.clone(), (file_pt(d, &im.key), d.images.get(&im.key).and_then(file_clip)));
+                old.insert(im.key.clone(), (file_pt(d, &im.key), d.stored_picture(&im.key).and_then(file_clip)));
             }
         });
         let mut make = |n: &Node, held: Option<(&PathData, FillRule)>, frame: Option<&PathData>| {
@@ -3513,8 +3672,8 @@ fn install_with(
                 let old_pt = point_sizes.get(&n.id).copied().unwrap_or(old_pt);
                 let within = frame.and_then(|f| turned_as(f, im.xf));
                 let (xf, c) = if o.preserve == Preserve::Subject {
-                    let old = im.link.as_ref().and_then(|l| l.subject);
-                    let at = SubjectPlace { old, new: link.and_then(|l| l.subject), ..SubjectPlace::default() };
+                    let old = im.link.as_ref().and_then(|l| link_subject(l, (im.width, im.height)));
+                    let at = SubjectPlace { old, new: link.and_then(|l| link_subject(l, (img.width, img.height))), ..SubjectPlace::default() };
                     subject_xf(im.xf, size(im.width, im.height), size(img.width, img.height), new_pt, o, within, at)
                 } else {
                     placed_xf(im.xf, size(im.width, im.height), old_pt, size(img.width, img.height), new_pt, o, within)
@@ -3530,7 +3689,7 @@ fn install_with(
     for id in ids {
         if d.node(*id).is_some_and(Node::is_distorted_image) {
             let old_clip = match d.node(*id).map(|n| &n.kind) {
-                Some(NodeKind::Image(im)) => d.images.get(&im.key).and_then(file_clip),
+                Some(NodeKind::Image(im)) => d.stored_picture(&im.key).and_then(file_clip),
                 _ => None,
             };
             let held = clip_path_of(d, *id).map(|(path, rule)| (path.clone(), rule));
@@ -3545,8 +3704,8 @@ fn install_with(
         let size = |w: u32, h: u32| (w as f64, h as f64);
         let old_pt = point_sizes.get(id).copied().unwrap_or_else(|| file_pt(d, &im.key));
         let (xf, clip) = if o.preserve == Preserve::Subject {
-            let old = im.link.as_ref().and_then(|l| l.subject);
-            let at = SubjectPlace { old, new: link.and_then(|l| l.subject), ..SubjectPlace::default() };
+            let old = im.link.as_ref().and_then(|l| link_subject(l, (im.width, im.height)));
+            let at = SubjectPlace { old, new: link.and_then(|l| link_subject(l, (img.width, img.height))), ..SubjectPlace::default() };
             subject_xf(im.xf, size(im.width, im.height), size(img.width, img.height), new_pt, o, clip_frame(d, *id), at)
         } else {
             placed_xf(im.xf, size(im.width, im.height), old_pt, size(img.width, img.height), new_pt, o, clip_frame(d, *id))
@@ -3554,7 +3713,7 @@ fn install_with(
         // Placement Options' clip (ClipTo::Path, which Clip to Bounding Box's own clip group takes:
         // see [`reclip`]), else the clipping path of a DCS file (read again with its plates) or of
         // a PSD or PSB file.
-        let old_clip = d.images.get(&im.key).and_then(file_clip);
+        let old_clip = d.stored_picture(&im.key).and_then(file_clip);
         let held = clip_path_of(d, *id);
         let file = keep(clip_to(im.xf, old_clip.as_ref(), clip, &img, xf, held), held.is_some());
         if let Some(n) = d.node_mut(*id)
@@ -3939,7 +4098,8 @@ fn names_hidden_image(d: &Document, base: LinkBase, link: bool) -> bool {
         }
         let shown = d.shown_image(n, im);
         let Some(l) = &shown.link else { return };
-        let blob = d.image_blob(&shown).filter(|b| !b.bytes.is_empty());
+        let picture = d.image_blob(&shown);
+        let blob = picture.as_deref().filter(|b| !b.bytes.is_empty());
         // The SVG writes an image with a solid colorize paint as colorized pixels when they are
         // gray, and leaves it out when the document holds none of them.
         if matches!(n.extras().colorize.as_deref(), Some(vectorcraft_color::Paint::Solid { .. })) && blob.is_none_or(|b| b.gray_source().is_some()) {
@@ -4186,7 +4346,7 @@ fn show_as_images(d: &mut Document, ids: &[NodeId], also: Option<&Showing>, matc
 
 /// Whether the link has never been read and the objects show a preview.
 fn is_unread(d: &Document, link: &LinkInfo, key: &str, placed: bool) -> bool {
-    link.hash.is_none() && link.size.is_none() && d.images.get(key).map_or(!placed, ImageBlob::is_proxy)
+    link.hash.is_none() && link.size.is_none() && d.stored_picture(key).map_or(!placed, ImageBlob::is_proxy)
 }
 
 /// Whether the first path is gone and the file at `path` has different content. `document` is the path
@@ -4340,7 +4500,7 @@ fn resolve_links(d: &mut Document, base: LinkBase, update: bool, low_res_proxy_e
                         continue;
                     };
                     store_image(d, &g.key, blob, true);
-                } else if let Some(b) = d.images.get(&g.key).filter(|b| b.proxy.is_none()) {
+                } else if let Some(b) = d.stored_picture(&g.key).filter(|b| b.proxy.is_none()) {
                     // Linked before links kept a preview.
                     let b = ShownInks::in_document(d, g.own_profile).preview(b.clone());
                     let b = fileio::preview_with_clip(b.with_proxy());
@@ -4824,7 +4984,7 @@ pub(crate) fn anchor_missing_relative(d: &mut Document, base: LinkBase) {
                 },
             );
             for (new, old) in keys {
-                if let Some(blob) = d.images.get(&old).filter(|_| !d.images.contains_key(&new)).cloned() {
+                if let Some(blob) = d.stored_picture(&old).filter(|_| !d.images.contains_key(&new)).cloned() {
                     d.images.insert(new, blob);
                 }
             }
@@ -4992,6 +5152,8 @@ fn update_where(s: &mut Session, ids: Option<Vec<NodeId>>, path: Option<&str>, m
         g.matched.clone_from(&matched);
         vectorcraft_doc::cancel::check()?;
         match probe(&g, LinkBase::of(st)) {
+            // Not on disk, but a host supplies it (a link source): nothing to read here.
+            (Status::Ok, None) => {}
             (Status::Missing, _) | (_, None) => missing.extend(ids_json(&g.ids)),
             // Unchanged and showing the file: nothing to read unless asked for.
             (Status::Ok, Some(_)) if !asked && !stale(&st.doc, &g) => {}
@@ -5792,13 +5954,13 @@ fn clear_markers(s: &mut Session, repaired: &[u64]) -> Result<()> {
 
 /// The format of the file image `im` of `d` shows: its link's extension, else its pixels' type.
 fn format_label(d: &Document, im: &ImageObject) -> &'static str {
-    if im.link.is_some() && d.images.get(&im.key).is_some_and(|b| b.is_separated() && !b.is_psd_separated()) {
+    if im.link.is_some() && d.stored_picture(&im.key).is_some_and(|b| b.is_separated() && !b.is_psd_separated()) {
         return "DCS";
     }
     im.link
         .as_ref()
         .and_then(|l| fileio::format_for_name(l.name()).or_else(|| fileio::readable_format_for_name(l.name())))
-        .or_else(|| d.images.get(&im.key).and_then(|b| fileio::FORMATS.iter().find(|f| f.raster && f.mime == b.mime)))
+        .or_else(|| d.stored_picture(&im.key).and_then(|b| fileio::FORMATS.iter().find(|f| f.raster && f.mime == b.mime)))
         .map_or("Image", |f| f.label)
 }
 
@@ -5808,7 +5970,7 @@ fn format_label(d: &Document, im: &ImageObject) -> &'static str {
 /// is told by its stored bytes or, when a save kept only its preview, by its key.
 fn document_row(d: &Document, p: &PlacedDocument) -> Value {
     use super::place::document::{POSTSCRIPT, is_postscript_ai_key};
-    let postscript = d.images.get(&p.key).is_some_and(|b| b.mime == POSTSCRIPT) || is_postscript_ai_key(&p.key);
+    let postscript = d.stored_picture(&p.key).is_some_and(|b| b.mime == POSTSCRIPT) || is_postscript_ai_key(&p.key);
     let format = match fileio::format_for_name(p.link.name()) {
         Some(f) if matches!(f.id, "eps" | "ps") => f.label,
         _ if postscript => "PostScript",
@@ -5850,7 +6012,7 @@ fn dcs_transparency(d: &Document) -> BTreeSet<NodeId> {
             None => Some(b),
         });
         match &n.kind {
-            NodeKind::Image(im) if d.images.get(&im.key).is_some_and(|b| b.is_separated() && !b.is_psd_separated()) => {
+            NodeKind::Image(im) if d.stored_picture(&im.key).is_some_and(|b| b.is_separated() && !b.is_psd_separated()) => {
                 if let Some(b) = shown {
                     images.push((n.id, b, held || own));
                     // A transparent DCS image is an object with its own transparency for the
@@ -5937,7 +6099,7 @@ fn list_with_plates(s: &Session, p: &Value, scanned: Option<&BTreeSet<NodeId>>) 
                 // Only an image that could be past the decode allowance (at 16 bytes a pixel, the
                 // most a decoder gives) has its header read for this.
                 let large = im.width as u64 * im.height as u64 > fileio::MAX_RASTER_ALLOC / 16;
-                if let Some(note) = st.doc.images.get(&im.key).filter(|_| large).and_then(|b| fileio::size_note(&b.bytes)) {
+                if let Some(note) = st.doc.stored_picture(&im.key).filter(|_| large).and_then(|b| fileio::size_note(&b.bytes)) {
                     row["note"] = json!(note);
                 }
                 (im.link.as_ref(), row)
@@ -6385,7 +6547,7 @@ fn embed_ids(st: &crate::DocState, doc: &Document, p: &Value) -> Result<Vec<Node
     }
     // A DCS file's plates print from its file.
     let separated = |id: &NodeId| match kind(id) {
-        Some(NodeKind::Image(im)) => st.doc.images.get(&im.key).is_some_and(|b| b.is_separated() && !b.is_psd_separated()),
+        Some(NodeKind::Image(im)) => st.doc.stored_picture(&im.key).is_some_and(|b| b.is_separated() && !b.is_psd_separated()),
         _ => false,
     };
     if let Some(id) = ids.iter().find(|id| separated(id)) {
@@ -6396,7 +6558,7 @@ fn embed_ids(st: &crate::DocState, doc: &Document, p: &Value) -> Result<Vec<Node
 
 /// The image group `g` of `d` shows with its own pixels, not its preview.
 fn shown_image(d: &Document, doc: &Document, g: &Group) -> Option<RasterImage> {
-    let blob = d.images.get(&g.key)?;
+    let blob = d.stored_picture(&g.key)?;
     let NodeKind::Image(im) = &stored(doc, *g.ids.first()?)?.kind else { return None };
     let clip = fileio::image_clip(blob).map(|path| (path, FillRule::EvenOdd));
     let ppi = fileio::ppi::resolution(&blob.bytes);
@@ -6424,7 +6586,7 @@ fn embed(s: &mut Session, p: &Value) -> Result<Value> {
     let (mut documents, mut missing) = (vec![], vec![]);
     for id in ids.iter().copied() {
         let Some(NodeKind::PlacedDocument(p)) = kind(&id) else { continue };
-        let readable = st.doc.images.get(&p.key).is_some_and(|b| vectorcraft_doc::placed_document::full_bytes(p, b).is_some());
+        let readable = st.doc.stored_picture(&p.key).is_some_and(|b| vectorcraft_doc::placed_document::full_bytes(p, b).is_some());
         if readable { documents.push(id) } else { missing.push(id) }
     }
     let ids: Vec<NodeId> = ids.into_iter().filter(|id| matches!(kind(id), Some(NodeKind::Image(_)))).collect();
@@ -6473,7 +6635,7 @@ fn embed(s: &mut Session, p: &Value) -> Result<Value> {
             }
             // An image that keeps its own pixels keeps the colors its mask hides.
             if recolored.get(&g.key).is_some_and(|made| made.key != g.key)
-                && let Some(blob) = st.doc.images.get(&g.key)
+                && let Some(blob) = st.doc.stored_picture(&g.key)
             {
                 hidden.extend(hides(&g.ids, blob));
             }
@@ -6496,6 +6658,9 @@ fn embed(s: &mut Session, p: &Value) -> Result<Value> {
         let Some((link, img)) = read else {
             // A file whose reading was canceled is not missing.
             vectorcraft_doc::cancel::check()?;
+            if crate::link_sources::sourced(&g.link) {
+                warnings.push(format!("{}: the host supplies pixels of this file, not the file to embed, so it stays linked", g.link.path));
+            }
             missing.extend(g.ids);
             continue;
         };
@@ -6697,7 +6862,7 @@ pub fn unembed_path(s: &Session, id: u64, path: &str) -> Option<String> {
     let st = s.doc().ok()?;
     let doc = with_brush_art(&st.doc);
     let im = image_of(&doc, NodeId(id)).filter(|im| im.link.is_none())?;
-    let blob = st.doc.images.get(&im.key)?;
+    let blob = st.doc.stored_picture(&im.key)?;
     Some(with_unembed_extension(path, stored_extension(blob)))
 }
 
@@ -6722,7 +6887,7 @@ fn unembed(s: &mut Session, p: &Value) -> Result<Value> {
     if im.link.is_some() {
         return Err(bad(C, format!("image {} is linked already", id.0)));
     }
-    let blob = st.doc.images.get(&im.key).filter(|b| !b.is_proxy()).ok_or_else(|| bad(C, "the image's pixels aren't in the document"))?;
+    let blob = st.doc.stored_picture(&im.key).filter(|b| !b.is_proxy()).ok_or_else(|| bad(C, "the image's pixels aren't in the document"))?;
     // As stored (PNG, JPEG, GIF, WebP, or TIFF for an image that keeps CMYK inks), unless the path names another format.
     let stored = stored_extension(blob);
     let path = str_param(p, "path");
@@ -6799,7 +6964,7 @@ fn unembed_to_folder(s: &mut Session, p: &Value, ids: Option<Vec<NodeId>>) -> Re
             skipped.push(id);
             continue;
         }
-        let blob = st.doc.images.get(&im.key).filter(|b| !b.is_proxy()).ok_or_else(|| bad(C, "the image's pixels aren't in the document"))?;
+        let blob = st.doc.stored_picture(&im.key).filter(|b| !b.is_proxy()).ok_or_else(|| bad(C, "the image's pixels aren't in the document"))?;
         let inks = ShownInks::in_document(&st.doc, n.extras().embedded_profile);
         embedded.push((id, n.display_name(), blob, inks, vectorcraft_render::shows_embedded_profile(&doc, n)));
     }
@@ -6925,7 +7090,10 @@ fn placement_json(o: PlacementOptions) -> Value {
 }
 
 /// Link Info's fields of the linked file `l` (of object `id` of `st`) into `out`.
-fn file_fields(st: &crate::DocState, id: NodeId, l: &LinkInfo, out: &mut Value, scanned: Option<&BTreeSet<NodeId>>) {
+fn file_fields(st: &crate::DocState, id: NodeId, l: &LinkInfo, pixels: (u32, u32), out: &mut Value, scanned: Option<&BTreeSet<NodeId>>) {
+    if let Some(r) = link_subject(l, pixels) {
+        out["subject"] = region_json(r);
+    }
     // Whether the path is shown is judged for the caller asking, before the opener's roots apply.
     let shown = path_shown(&l.path, LinkBase::of(st).doc);
     // A confined caller reads within its own roots; anyone else within what the caller that
@@ -6953,9 +7121,6 @@ fn file_fields_here(st: &crate::DocState, id: NodeId, l: &LinkInfo, shown: bool,
         }
     }
     out["fileName"] = json!(l.name());
-    if let Some(r) = l.subject {
-        out["subject"] = region_json(r);
-    }
     let kept = |v: Option<u64>| v.filter(|_| shown);
     for (k, v) in [
         ("page", l.page.map(u64::from)),
@@ -7006,7 +7171,7 @@ fn placed_info(st: &crate::DocState, doc: &Document, id: NodeId, metadata_only: 
     if let Some(o) = out.as_object_mut() {
         o.extend(fields.into_iter().map(|(k, v)| (k.to_string(), v)));
     }
-    file_fields(st, id, &pl.link, &mut out, None);
+    file_fields(st, id, &pl.link, (0, 0), &mut out, None);
     Ok(out)
 }
 
@@ -7046,7 +7211,7 @@ fn info_with_plates(s: &mut Session, p: &Value, scanned: Option<&BTreeSet<NodeId
     out["placement"] = placement_json(im.placement);
     out["status"] = json!("embedded");
     if let Some(l) = &im.link {
-        file_fields(st, id, l, &mut out, scanned);
+        file_fields(st, id, l, (im.width, im.height), &mut out, scanned);
     }
     Ok(out)
 }
@@ -7064,7 +7229,7 @@ impl Session {
         let doc = with_brush_art(&st.doc);
         let ids = embed_ids(st, &doc, p).ok()?;
         let images: Vec<Group> = groups_by_relative(&st.doc, Some(&ids)).into_iter().filter(|g| g.document.is_none()).collect();
-        if !images.iter().any(|g| previewing(&st.doc, &g.key) || st.doc.images.get(&g.key).is_some_and(|blob| policies.rewrites(blob))) {
+        if !images.iter().any(|g| previewing(&st.doc, &g.key) || st.doc.stored_picture(&g.key).is_some_and(|blob| policies.rewrites(blob))) {
             return None;
         }
         // `names`: the names of the files, by path.
@@ -7194,15 +7359,6 @@ fn placement_options(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // Like this one: the key object the selection has (as the Align panel's), when it is one of them.
     let key = key.or_else(|| (subject && preserve.is_some() && target.is_none()).then_some(st.selection.key).flatten().filter(|k| ids.contains(k)));
-    // Where each one's subject goes: the target (the frame it is clipped to too), the key's subject
-    // in its frame, else (on OK) the frame clipping it.
-    let subject_to: Vec<Option<(Clip, bool)>> = ids
-        .iter()
-        .map(|id| {
-            let turned = |t| (target_frame(t, art_of(&doc, *id).map(|(xf, _)| xf)), true);
-            target.map(turned).or_else(|| key.and_then(|k| key_place(&doc, k, *id)).map(|c| (c, false)))
-        })
-        .collect();
     if preserve.is_none() && align.is_none() && clip.is_none() && target.is_none() && key.is_none() {
         let mut r = json!({ "ids": ids_json(&ids), "placement": placement_json(first) });
         let options = [
@@ -7216,6 +7372,33 @@ fn placement_options(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return Ok(r);
     }
+    // A page can change the sidecar without an edit. Keep only its overrides and
+    // the effective key for replay, even when there were none. Actions resolve afresh.
+    let placing_subject = placements.iter().any(|o| preserve.unwrap_or(o.preserve) == Preserve::Subject);
+    let (key, regions): (Option<NodeId>, BTreeMap<NodeId, ImageRegion>) = if let Some(saved) = p.get("resolvedSubjects").filter(|_| s.replaying()) {
+        serde_json::from_value(saved.clone()).map_err(|e| bad(C, e.to_string()))?
+    } else {
+        let mut regions = BTreeMap::new();
+        if placing_subject {
+            for id in ids.iter().copied().chain(key) {
+                let Some(NodeKind::Image(im)) = doc.node(id).map(|n| &n.kind) else { continue };
+                if let Some(region) = im.link.as_ref().and_then(|l| crate::link_sources::subject(l, (im.width, im.height))) {
+                    regions.insert(id, region);
+                }
+            }
+        }
+        (key, regions)
+    };
+    let key_subject = key.and_then(|k| regions.get(&k).copied().or_else(|| image_of(&doc, k)?.link.as_ref()?.subject));
+    // Where each one's subject goes: the target (the frame it is clipped to too), the key's subject
+    // in its frame, else (on OK) the frame clipping it.
+    let subject_to: Vec<Option<(Clip, bool)>> = ids
+        .iter()
+        .map(|id| {
+            let turned = |t| (target_frame(t, art_of(&doc, *id).map(|(xf, _)| xf)), true);
+            target.map(turned).or_else(|| key.and_then(|k| key_place(&doc, k, *id, key_subject)).map(|c| (c, false)))
+        })
+        .collect();
     let set = |o: &mut PlacementOptions| {
         o.preserve = preserve.unwrap_or(o.preserve);
         o.align = align.unwrap_or(o.align);
@@ -7238,7 +7421,7 @@ fn placement_options(s: &mut Session, p: &Value) -> Result<Value> {
                     changed |= *o != was;
                 }
             }
-            let (applied, previewing) = apply_placement(d, &ids, &within, &subject_to, key)?;
+            let (applied, previewing) = apply_placement(d, &ids, &within, &subject_to, key, &regions)?;
             Ok((changed || !applied.is_empty(), applied, previewing))
         })?;
         if !changed {
@@ -7256,6 +7439,9 @@ fn placement_options(s: &mut Session, p: &Value) -> Result<Value> {
             done
         }
     };
+    if placing_subject && s.notes_preferences() {
+        s.note_journal("resolvedSubjects", json!((key, regions)));
+    }
     let mut shown = first;
     set(&mut shown);
     let mut out = json!({ "ids": ids_json(&ids), "placement": placement_json(shown), "applied": ids_json(&applied) });
@@ -7301,6 +7487,7 @@ fn apply_placement(
     within: &[Option<Clip>],
     subject_to: &[Option<(Clip, bool)>],
     key: Option<NodeId>,
+    regions: &BTreeMap<NodeId, ImageRegion>,
 ) -> Result<(Vec<NodeId>, Vec<NodeId>)> {
     let (mut applied, mut previewing) = (vec![], vec![]);
     for (i, id) in ids.iter().enumerate() {
@@ -7308,7 +7495,14 @@ fn apply_placement(
         let (xf, size, pt, o, waits, subject) = match &n.kind {
             NodeKind::Image(im) if im.link.is_some() => {
                 let waits = im.placement.preserve == Preserve::FileDimensions && self::previewing(d, &im.key);
-                (im.xf, (im.width as f64, im.height as f64), file_pt(d, &im.key), im.placement, waits, im.link.as_ref().and_then(|l| l.subject))
+                (
+                    im.xf,
+                    (im.width as f64, im.height as f64),
+                    file_pt(d, &im.key),
+                    im.placement,
+                    waits,
+                    regions.get(id).copied().or_else(|| im.link.as_ref()?.subject),
+                )
             }
             NodeKind::PlacedDocument(p) => (p.xf, (p.width, p.height), (1.0, 1.0), p.placement, false, None),
             _ => continue,
@@ -7337,7 +7531,7 @@ fn apply_placement(
         // With the clipping path its file draws it through, the art is their clip group.
         let file_group = file_clip_group(d, *id);
         let file_path = match d.node(*id).map(|n| &n.kind) {
-            Some(NodeKind::Image(im)) if moved && file_group.is_some() => d.images.get(&im.key).and_then(file_clip),
+            Some(NodeKind::Image(im)) if moved && file_group.is_some() => d.stored_picture(&im.key).and_then(file_clip),
             _ => None,
         };
         if let Some((path, rule)) = file_path {
@@ -7442,6 +7636,13 @@ mod tests {
 
     use super::*;
     use crate::tests::links::{Folder, RED, png, session, write};
+
+    #[test]
+    fn a_supplied_file_can_fill_its_byte_limit_exactly() {
+        let data = vectorcraft_format::base64_encode(&[7; 100]);
+        assert_eq!(source_bytes("photo.png", &data, 100).unwrap().len(), 100);
+        assert!(source_bytes("photo.png", &data, 99).is_err());
+    }
 
     #[cfg(windows)]
     #[test]

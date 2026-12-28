@@ -260,6 +260,9 @@ pub struct PreviewArtCache {
 pub const IMAGE_CHECK_RETRY: f64 = 2.0;
 
 struct CachedPreviewArt {
+    /// Generation and number of previews replaced by the host before
+    /// recovery from disk. The actual supplied bytes are held in `art`.
+    supplied: Option<(u64, usize)>,
     document: (u64, u64),
     path: Option<String>,
     links_from: Option<String>,
@@ -272,8 +275,29 @@ struct CachedPreviewArt {
 }
 
 impl CachedPreviewArt {
-    fn matches_document(&self, state: &crate::DocState) -> bool {
-        self.document == (state.uid, state.revision) && self.path == state.path && self.links_from == state.links_from
+    fn matches_document(&mut self, state: &crate::DocState) -> bool {
+        if self.document != (state.uid, state.revision) || self.path != state.path || self.links_from != state.links_from {
+            return false;
+        }
+        // Another tab can be loading a whole folder while Print waits for
+        // confirmation. Only a change of this drawing's answers needs review.
+        if let Some((generation, count)) = &mut self.supplied {
+            let now = crate::link_sources::generation();
+            if *generation != now {
+                let answers = state.doc.supplied_pictures();
+                if answers.len() != *count
+                    || answers.iter().any(|(key, new)| self.art.stored_picture(key).is_none_or(|old| !Arc::ptr_eq(&old.bytes, &new.bytes)))
+                {
+                    return false;
+                }
+                *generation = now;
+            }
+        }
+        true
+    }
+
+    fn sources_changed(&self) -> bool {
+        self.supplied.is_some_and(|(generation, _)| generation != crate::link_sources::generation())
     }
 }
 
@@ -287,7 +311,7 @@ impl PreviewArtCache {
     /// Drop the prepared artwork if any file its recovery depended on changed.
     pub fn invalidate_changed_links(&mut self, state: Option<&crate::DocState>) -> bool {
         let changed =
-            self.prepared.as_ref().zip(state).is_some_and(|(art, state)| {
+            self.prepared.as_mut().zip(state).is_some_and(|(art, state)| {
                 art.document == (state.uid, state.revision) && (!art.matches_document(state) || art.files.changed(false))
             });
         if changed {
@@ -402,11 +426,16 @@ impl PreviewArtCache {
 
     /// Whether an external file can change the prepared artwork.
     pub fn watches_links(&self) -> bool {
-        self.prepared.as_ref().is_some_and(|art| !art.files.is_empty())
+        self.prepared.as_ref().is_some_and(|art| art.supplied.is_some() || !art.files.is_empty())
+    }
+
+    /// Host supplies change without a disk timestamp or an edit to the document.
+    pub fn sources_changed(&self) -> bool {
+        self.prepared.as_ref().is_some_and(CachedPreviewArt::sources_changed)
     }
 
     fn art(&mut self, state: &crate::DocState, layers: PrintLayers, changed_plates: &BTreeSet<vectorcraft_doc::NodeId>) -> Arc<Document> {
-        if let Some(cached) = &self.prepared
+        if let Some(cached) = &mut self.prepared
             && cached.matches_document(state)
             && cached.layers == layers
             && &cached.changed_plates == changed_plates
@@ -414,10 +443,13 @@ impl PreviewArtCache {
         {
             return cached.art.clone();
         }
-        let (art, files) = super::links::OutputFiles::capture(|| full_print_art(state, layers));
+        let generation = crate::link_sources::generation();
+        let ((art, count), files) = super::links::OutputFiles::capture(|| full_print_art_of(&state.doc, super::links::LinkBase::of(state), layers));
+        let supplied = state.doc.images.values().any(ImageBlob::is_proxy).then_some((generation, count));
         let art = Arc::new(art);
         self.link_check = None;
         self.prepared = Some(CachedPreviewArt {
+            supplied,
             document: (state.uid, state.revision),
             path: state.path.clone(),
             links_from: state.links_from.clone(),
@@ -783,20 +815,34 @@ fn print_leaves_template_sublayers_out_of_a_symbols_fill() {
 }
 
 fn full_print_art(state: &crate::DocState, which: PrintLayers) -> Document {
-    full_print_art_of(&state.doc, super::links::LinkBase::of(state), which)
+    full_print_art_of(&state.doc, super::links::LinkBase::of(state), which).0
 }
 
-/// [`full_print_art`] of `doc`, whose links are looked for from `base`.
-fn full_print_art_of(doc: &Document, base: super::links::LinkBase<'_>, which: PrintLayers) -> Document {
-    let selected = select_print_layers(doc, which);
+/// The art a print of `state` draws.
+#[cfg(test)]
+pub(crate) fn printed_art(state: &crate::DocState) -> Document {
+    full_print_art(state, PrintLayers::VisiblePrintable)
+}
+
+/// [`full_print_art`] of `doc`, whose links are looked for from `base`. Linked images a host supplied
+/// the pixels of print them. Return the number of those pictures with the art.
+fn full_print_art_of(doc: &Document, base: super::links::LinkBase<'_>, which: PrintLayers) -> (Document, usize) {
+    let answers = doc.supplied_pictures();
+    let count = answers.len();
+    let mut selected = select_print_layers(doc, which);
+    selected.images.extend(answers);
+    // This is also the art of a confirmed preview. A file arriving after
+    // confirmation must not replace a preview on its way to the printer.
+    selected.use_stored_pictures();
     let selected = match selected.with_open_fills_hidden() {
         Cow::Borrowed(_) => selected,
         Cow::Owned(drawn) => drawn,
     };
-    match super::place::document::full_print_documents(&selected, doc, base) {
+    let art = match super::place::document::full_print_documents(&selected, doc, base) {
         Cow::Borrowed(_) => selected,
         Cow::Owned(full) => full,
-    }
+    };
+    (art, count)
 }
 
 fn print(s: &mut Session, p: &Value) -> Result<Value> {
@@ -853,11 +899,11 @@ fn print_job(s: &mut Session, p: &Value, preview: Option<&PreviewArtwork>) -> Re
 
 /// What `file.print` reads from the session and its params, every option checked.
 struct PrintRequest {
-    source: Arc<Document>,
+    source: vectorcraft_doc::OutputDocument,
     /// The document's file and the file it was read from, which its links are looked for beside.
     link_paths: (Option<String>, Option<String>),
     /// The artwork of a confirmed Print dialog preview, printed as it is.
-    preview_art: Option<Arc<Document>>,
+    preview_art: Option<vectorcraft_doc::OutputDocument>,
     set: PrintSettings,
     postscript: bool,
     spooler_copies: bool,
@@ -1009,9 +1055,9 @@ fn print_request(s: &Session, p: &Value, preview: Option<&PreviewArtwork>) -> Re
     });
     let flattener = super::printadvanced::flattener(PRINT, &set, &s.prefs.flattener_presets)?;
     Ok(PrintRequest {
-        source: state.doc.clone(),
+        source: state.doc.output(),
         link_paths: (state.path.clone(), state.links_from.clone()),
-        preview_art: preview.map(|(_, art)| art.clone()),
+        preview_art: preview.map(|(_, art)| art.output()),
         set,
         postscript,
         spooler_copies,
@@ -1077,10 +1123,10 @@ fn compose(request: PrintRequest) -> Result<ComposedPrint> {
         }
     }
     let full = match &preview_art {
-        Some(art) => Cow::Borrowed(art.as_ref()),
+        Some(art) => Cow::Borrowed(&**art),
         None => {
             let base = super::links::LinkBase::of_files(link_paths.0.as_deref(), link_paths.1.as_deref());
-            Cow::Owned(full_print_art_of(&source, base, set.print_layers))
+            Cow::Owned(full_print_art_of(&source, base, set.print_layers).0)
         }
     };
     let _reads = full.use_prepared_placed_reads();

@@ -1797,7 +1797,8 @@ pub fn encode_all(doc: &Document, format: &str, p: &Value) -> Result<Encoded> {
 
 /// [`encode_all`] of a document whose links are looked for from `base`.
 pub fn encode_all_with_base(doc: &Document, format: &str, p: &Value, base: LinkBase<'_>) -> Result<Encoded> {
-    let format = super::writable(C, Some(format), None)?.id;
+    let f = super::writable(C, Some(format), None)?;
+    let format = f.id;
     // Formats with editing data prepare their drawn output separately from their original
     // document. Other formats only need the placed files' art.
     if !prepares_its_files(format) {
@@ -1808,7 +1809,9 @@ pub fn encode_all_with_base(doc: &Document, format: &str, p: &Value, base: LinkB
         enc.warnings.extend(previews);
         return Ok(enc);
     }
-    encode_all_of(doc, format, p, base)
+    // A writer can split the art into pages before it prepares each page's files.
+    let art = if writes_native(f) { Cow::Borrowed(doc) } else { doc.output_art() };
+    encode_all_of(&art, format, p, base)
 }
 
 /// Those of the warnings `all` ([`crate::cmd::place::document::full_documents`]) that hold for `enc`,

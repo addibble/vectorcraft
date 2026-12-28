@@ -45,7 +45,7 @@ mod symbolism;
 mod symbols;
 mod variants;
 
-pub(crate) use variants::{derive_variants, drop_unused_variants, refresh_symbol_variants};
+pub(crate) use variants::{derive_variants, drop_unused_variants, placed_symbols, refresh_symbol_variants, symbols_shown_as_graphics};
 
 pub(crate) use brushes::{apply_brush, brush_stroke, frame_marker, referenced_brush_names};
 use brushes::{

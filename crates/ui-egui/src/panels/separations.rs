@@ -193,6 +193,8 @@ struct InkPoint {
     plates: Vec<String>,
     /// Which placed files were not read ([`proof::PlacedPlates::read_state`]).
     files: (Vec<u64>, Vec<bool>),
+    /// The linked files a host supplied ([`vectorcraft_engine::link_sources::generation`]).
+    linked: u64,
     /// Counts one redraw per reading that brings at least one file between collections
     /// ([`reads::PlateReads::redraws`]). A nested file can add inks to the art without changing the fields above.
     reads: u64,
@@ -224,6 +226,7 @@ fn ink_point(app: &VectorcraftApp, view: &proof::ProofView) -> Option<InkPoint> 
         plugin_revision: vectorcraft_render::effects::plugin_revision(),
         plates: catalog.plates.iter().map(|plate| plate.name.clone()).collect(),
         files: catalog.read_state(),
+        linked: vectorcraft_engine::link_sources::generation(),
         reads: app.plate_reads.redraws,
     })
 }
@@ -260,7 +263,7 @@ fn coverage(app: &VectorcraftApp, ui: &Ui, view: &proof::ProofView) -> Option<In
         return None;
     }
     let st = app.session.active()?;
-    let doc = st.doc.clone();
+    let doc = vectorcraft_engine::link_sources::shown(&st.doc);
     let effects = st.plugin_effects.clone();
     let color = cms::active();
     let scope = vectorcraft_engine::file_access::ScopeHandle::capture();

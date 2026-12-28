@@ -61,7 +61,8 @@ pub(super) fn flatten(s: &mut Session, p: &Value) -> Result<Value> {
 /// report ([`Applied`]).
 fn flatten_targets(s: &mut Session, Targets { roots: named, clip_layers }: Targets, mut o: FlattenOptions, applied: &mut Applied) -> Result<Value> {
     (o.in_layers, o.whole_effects) = (true, true);
-    let mut src = s.doc()?.doc.clone();
+    // Art flattened into pixels is made from linked images as they show, from the files a host supplied.
+    let mut src = crate::link_sources::shown(&s.doc()?.doc);
     o.target_clip_layers = clip_layers;
     let clip_layers = flattened_clip_layers(&src, &o.target_clip_layers, &named, &o)?;
     let mut roots = named.clone();

@@ -288,8 +288,9 @@ pub fn expand_live(n: &Node) -> Vec<Node> {
 /// What the evaluation of `n` (a live node, or an object whose effect art the renderer keeps with
 /// its inputs, see [`Renderer::live_found`]) reads from the document, placed files,
 /// the fonts, the plug-ins and the color settings, hashed: the art of the symbols, the tilings of
-/// the patterns, the reads of the placed files it shows and the document's pixels for the images
-/// whose own fills or strokes follow them ([`hash_resources`]), the font
+/// the patterns, the reads of the placed files it shows, the document's pixels for the images
+/// whose own fills or strokes follow them and which linked images show the missing-file placeholder
+/// ([`hash_resources`]), the font
 /// generation ([`vectorcraft_text::FontDb::generation`]) when it shows type or a placed file, the
 /// plug-in revision ([`crate::effects::plugin_revision`]) and `names` (the hash of the document's
 /// swatch and pattern names, [`DocInputs`]) when it shows an object with a plug-in effect or a
@@ -349,8 +350,8 @@ struct Shown {
     text: bool,
     /// Whether a placed file was found.
     placed: bool,
-    /// Whether an image whose own fills or strokes follow its pixels was found
-    /// ([`crate::effects::follows_image_pixels`]): the document's pixels for it can change while
+    /// Whether a linked image, or one whose own fills or strokes follow its pixels
+    /// ([`crate::effects::follows_image_pixels`]), was found: the document's pixels for it can change while
     /// the walk's symbols and patterns stay the same.
     pixels: bool,
     /// Whether an object with a visible plug-in effect, or a placed file, was found.
@@ -368,7 +369,8 @@ struct Shown {
 /// mounted reads of its nested files, whether one of its files could not be read
 /// ([`crate::placed_document::holds_unreadable`]), its brush scope, and whether that art is the crossed box
 /// ([`vectorcraft_doc::placed_document::Crossed`]), and the address of the document's pixels for each image whose
-/// own fills or strokes follow them ([`crate::effects::follows_image_pixels`]). The work list starts
+/// own fills or strokes follow them ([`crate::effects::follows_image_pixels`]), and whether each other
+/// linked image shows the missing-file placeholder. The work list starts
 /// with the nodes in `art` and grows with the opacity-mask, pattern and symbol art they show. Each
 /// pattern and each shared symbol art is walked once ([`first_seen`]). Placement metadata is hashed
 /// for each symbol reference. `shown` records the type, placed files, reads, such images and plug-in
@@ -422,7 +424,13 @@ fn hash_resources<'a>(symbols: &SymbolBoxes<'a>, art: impl IntoIterator<Item = &
                 // The address of the pixels the document holds for the image, which Update Link
                 // replaces under the same key ([`DocInputs`] holds them weakly).
                 NodeKind::Image(im) if crate::effects::follows_image_pixels(c) => {
-                    doc.images.get(&im.key).map(|b| Arc::as_ptr(&b.bytes) as usize).hash(h);
+                    doc.image_blob(im).map(|b| Arc::as_ptr(&b.bytes) as usize).hash(h);
+                    shown.pixels = true;
+                }
+                // Whether it shows the missing-file placeholder, which no color adjustment recolors: the
+                // pixels a host supplies for a linked file come and go under the same key.
+                NodeKind::Image(im) if im.link.is_some() => {
+                    doc.image_blob(im).is_some_and(|b| b.is_missing_placeholder()).hash(h);
                     shown.pixels = true;
                 }
                 _ => {}

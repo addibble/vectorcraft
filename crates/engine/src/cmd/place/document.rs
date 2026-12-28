@@ -327,6 +327,9 @@ impl Drop for Drawing {
 /// placed documents are read too. When that leaves something out, the document keeps `doc` and `art`
 /// for editable copies ([`Document::keep_editable_read`]).
 fn for_drawing(mut doc: Document, art: Node) -> (Document, Node) {
+    // A placed file shares its bitmap across views. Its links are private
+    // to that file, never sources of a document open beside it.
+    doc.use_stored_pictures();
     let stored = vectorcraft_brush::stored_art::StoredArt::read(&doc);
     let art = Arc::new(art);
     let mut drawn = [art.clone()];
@@ -747,6 +750,36 @@ pub(crate) fn node(d: &mut Document, s: &Source, link: LinkInfo, bounding: bool)
 /// that leaves art out gives those of the art it draws
 /// ([`crate::cmd::fonts::drawn_preview_warnings`]).
 pub(crate) fn full_documents<'a>(d: &'a Document, base: LinkBase<'_>) -> (Cow<'a, Document>, Vec<String>) {
+    drawn_documents(d, base, super::super::links::OutputArt::All, None)
+}
+
+/// Only the drawn part gets the host's pixels. Recover files for any remaining
+/// previews after that choice, so the pages and their warnings agree.
+pub(in crate::cmd) fn drawn_documents<'a>(
+    d: &'a Document,
+    base: LinkBase<'_>,
+    art: super::super::links::OutputArt<'_>,
+    include: Option<&mut Document>,
+) -> (Cow<'a, Document>, Vec<String>) {
+    let mut drawing = crate::link_sources::for_output(d);
+    let (full, warnings) = full_documents_for(&drawing, base, art);
+    if let Cow::Owned(doc) = full {
+        if let Some(native) = include {
+            // Only fill holes that were still previews after applying the
+            // host's answers. Do not read the files a second time.
+            for (key, file) in &doc.images {
+                if drawing.stored_picture(key).is_none_or(vectorcraft_doc::ImageBlob::is_proxy) {
+                    native.images.insert(key.clone(), file.clone());
+                }
+            }
+        }
+        drawing = Cow::Owned(doc);
+    }
+    (drawing, warnings)
+}
+
+/// Native resources can include files read from disk, never host renditions.
+pub(in crate::cmd) fn stored_documents<'a>(d: &'a Document, base: LinkBase<'_>) -> (Cow<'a, Document>, Vec<String>) {
     full_documents_for(d, base, super::super::links::OutputArt::All)
 }
 
@@ -759,10 +792,7 @@ pub(in crate::cmd) fn editable_documents<'a>(d: &'a Document, base: LinkBase<'_>
 }
 
 fn full_documents_for<'a>(d: &'a Document, base: LinkBase<'_>, art: super::super::links::OutputArt<'_>) -> (Cow<'a, Document>, Vec<String>) {
-    let (mut out, mut warnings) = super::super::links::full_linked_images(d, d, base);
-    if !art.warns_of_images() {
-        warnings.clear();
-    }
+    let (mut out, mut warnings) = super::super::links::output_linked_images(d, d, base, art);
     recover_placed(&mut out, d, d, base, &mut warnings, (None, PlacementPass::All), art);
     (out, warnings)
 }
@@ -832,12 +862,7 @@ pub(in crate::cmd) fn full_documents_for_svg_links<'a>(
     base: LinkBase<'_>,
     checks: &super::super::links::SvgLinkChecks,
 ) -> (Cow<'a, Document>, Vec<String>) {
-    use super::super::links::{OutputArt, output_linked_images};
-
-    let art = OutputArt::AllWithReadableLinks(checks);
-    let (mut out, mut warnings) = output_linked_images(d, d, base, art);
-    recover_placed(&mut out, d, d, base, &mut warnings, (None, PlacementPass::All), art);
-    (out, warnings)
+    drawn_documents(d, base, super::super::links::OutputArt::AllWithReadableLinks(checks), None)
 }
 
 /// Resolve the preview keys needed by `d` using links throughout `sources`. Fallback warnings
