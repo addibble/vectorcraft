@@ -72,9 +72,11 @@ optional fields. A host that sends none of them gets the contract's behavior.
 | `vectorcraft:failed` | app → host | `error` | the app couldn't start or gave up on its graphics, or a message from the host was refused |
 | `vectorcraft:configure` | host → app | `hide`, `hideMenus`, `hideMark`, `emptyMessage`, `emptyLink`, `saveOnClose` | fit the app to a host that manages files itself |
 | `vectorcraft:emptyLink` | app → host | none | the user clicked the empty window's link |
-| `vectorcraft:taskBar` | host → app | `actions` (array of `{id, label, icon?, when, linked?, enabled?}`) | the host page's own buttons on the Contextual Task Bar, for the selections `when` names |
+| `vectorcraft:taskBar` | host → app | `actions` (array of `{id, label, icon?, when, linked?, enabled?, panel?}`) | the host page's own buttons on the Contextual Task Bar, for the selections `when` names |
 | `vectorcraft:taskBarAction` | app → host | `id`, `selection` (array of numbers) | the user clicked action `id`, with these objects selected |
 | `vectorcraft:selection` | app → host | `ids` (array of numbers) | the selected objects changed (the active document's; none with no document open) |
+| `vectorcraft:panel` | host → app | `id`, `title`, `anchor` (`taskBar` or `dock`), `content` (array of items); or `id` and `close: true` | a panel the host page fills, drawn with VectorCraft's widgets |
+| `vectorcraft:panelEvent` | app → host | `panel`, `id`, `kind` (`click` or `change`), `selection` (array of numbers, a click) or `value` (a change) | the user clicked a button or changed a field of a host panel |
 
 - **Opening.** `bytes` is an `ArrayBuffer` or a `Uint8Array`. VectorCraft reads bytes, so `ready`
   says `file: false`: a `vectorcraft:open` with `file` (a `File` or `Blob`), even beside `bytes`,
@@ -217,6 +219,7 @@ page runs itself.
 - `icon` (optional, up to 64 characters) names one of VectorCraft's icons; a name it doesn't have draws the label alone.
 - `when` is `image` (one image selected, with the Selection, Direct Selection or Group Selection tool) or `clipGroup` (one clip group selected). Never with the Artboard tool.
 - `linked` (optional, default `false`) shows the action only for a linked picture: the image itself, or the one image a clip group holds directly.
+- `panel` (optional): the id of a host panel anchored to the task bar (below). The action opens and closes that panel as a popover under the bar, the way Shape Properties opens, in place of posting `vectorcraft:taskBarAction`.
 - `enabled` (optional, default `true`): a disabled action is drawn dimmed and doesn't click. Send the list again to turn it on.
 
 The actions come after the bar's own, before the Fill and Stroke chips. They are not commands, so
@@ -232,6 +235,27 @@ nothing itself.
 **`vectorcraft:selection`** tells the host whenever the selected objects change, `{ ids }`: the
 active document's, `[]` while none is open, the first one after the first frame. Selecting a path's
 anchors alone doesn't change it.
+
+### Host panels
+
+**`vectorcraft:panel`** fills a panel with the host page's items, `{ id, title, anchor, content }`, drawn with VectorCraft's own widgets. Sending a panel again with the same `id` replaces its items; `{ id, close: true }` takes it away.
+
+- `anchor: "taskBar"`: a popover under the Contextual Task Bar, opened and closed by the task bar action whose `panel` names it. It closes with Escape or a click outside it.
+- `anchor: "dock"`: a panel of the docking system, `host:<id>`, which floats, tabs, docks and closes like any other. `window.panel {panel: "host:<id>"}` shows it; it floats the first time. A docked panel sent again keeps its place.
+
+`content` is at most 64 items, top to bottom:
+
+- `{kind: "text", text, tone?}`: up to 2,000 characters; `tone` is `hint` (dimmed) or `error`.
+- `{kind: "button", id, label, primary?, enabled?, icon?}`. `icon` names one of the app's icons (`trash-2`, say), drawn in place of the label, which is then its tooltip and its name to a screen reader; an icon the app doesn't have shows the label.
+- `{kind: "row", items: [buttons]}` shows buttons side by side. The `items` array is required. A button in a row or list can omit `kind` or set it to `"button"`.
+- `{kind: "textArea", id, label, value, placeholder?, maxChars?}`: VectorCraft keeps the text being typed. While the field has the keyboard, a `value` sent again is ignored, so the page can resend the panel without undoing the typing. `maxChars` (1 to 4,000, by default 4,000) is held while typing.
+- `{kind: "checkbox", id, label, checked, enabled?}`.
+- `{kind: "separator"}`.
+- `{kind: "list", items: [{id, text, tone?, buttons?}]}`: at most 200 rows; a row's buttons are named `<row id>/<button id>` in events.
+
+Ids are 1 to 100 characters and unique in the panel (a row's buttons within the row). Each click must have a unique event ID, including the combined `<row id>/<button id>` of a list button. Labels and titles are at most 100 characters. A page fills at most 8 panels. A message of any other shape is refused with `vectorcraft:failed`, and nothing changes; fields it doesn't name are ignored.
+
+**`vectorcraft:panelEvent`** tells the page what the user did: `{ panel, id, kind: "click", selection }` for a button (never a disabled one), with the objects selected then; `{ panel, id, kind: "change", value }` for a checkbox (its new boolean) or a text area (its text, each frame it changes and once more as it loses the keyboard).
 
 ## Add document fonts for this session
 

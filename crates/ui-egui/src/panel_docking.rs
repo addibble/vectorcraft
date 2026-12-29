@@ -249,6 +249,7 @@ pub(crate) fn registered(id: &str) -> bool {
         || is_rail(id)
         || crate::panels::library_panel::parse(id).is_some()
         || crate::panels::plugin_panel::parse(id).is_some()
+        || crate::host_page::panels::is_host(id)
         || normalize(id) == Some(id)
 }
 
@@ -1075,6 +1076,9 @@ fn place_panel(app: &mut VectorcraftApp, panel: &str) -> Result<Value, String> {
     app.addon_panels.options_focus = None;
     let was_visible = visible(app, panel);
     show_panels(app);
+    if let Some(shown) = crate::host_page::panels::place(app, panel, was_visible) {
+        return shown;
+    }
     let id = panel.to_owned();
     let layout = layout_of(&app.ui);
     if layout.opens_in_flyout(&id) {
@@ -2070,6 +2074,7 @@ impl Specs {
             .filter_map(|panel| {
                 crate::panels::library_panel::tab_label(app, panel)
                     .or_else(|| crate::panels::plugin_panel::tab_label(panel))
+                    .or_else(|| crate::host_page::panels::docked(app, panel).map(|p| p.title.clone()))
                     .map(|label| (panel.clone(), label))
             })
             .collect();

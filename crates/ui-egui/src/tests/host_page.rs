@@ -16,6 +16,8 @@ use crate::host_page::task_bar::{self, Action, When};
 use crate::host_page::{hides, settle_saves};
 use crate::{Services, VectorcraftApp, canvas};
 
+mod panels;
+
 const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="10" height="10"/></svg>"#;
 
 /// The files handed to the page, each with the id it was posted under.
@@ -725,7 +727,7 @@ fn pictures(dir: &crate::tests_folder::Folder) -> (VectorcraftApp, [u64; 4]) {
 }
 
 fn action(id: &str, when: When, linked: bool, enabled: bool) -> Action {
-    Action { id: id.into(), label: format!("Do {id}"), icon: None, when, linked, enabled }
+    Action { id: id.into(), label: format!("Do {id}"), icon: None, when, linked, enabled, panel: None }
 }
 
 #[test]

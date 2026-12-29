@@ -1,9 +1,10 @@
-//! The page's own buttons, panels and marks on the bridge: `vectorcraft:taskBar` heard, and `vectorcraft:taskBarAction`
-//! and `vectorcraft:selection` told (`crate::protocol::page`, `vectorcraft_ui_egui::host_page`).
+//! The page's own buttons, panels and marks on the bridge: `vectorcraft:taskBar` and `vectorcraft:panel` heard,
+//! and `vectorcraft:taskBarAction`, `vectorcraft:panelEvent` and `vectorcraft:selection` told (`crate::protocol::page`, `vectorcraft_ui_egui::host_page`).
 
 use std::cell::{Cell, RefCell};
 
 use vectorcraft_ui_egui::VectorcraftApp;
+use vectorcraft_ui_egui::host_page::panels::{self, HostPanelEvent};
 use vectorcraft_ui_egui::host_page::task_bar::Action;
 use wasm_bindgen::JsValue;
 
@@ -11,20 +12,46 @@ use super::{Bridge, boolean, field};
 use crate::protocol::page as rules;
 
 /// The kinds of message [`Bridge::hear_page`] reads.
-pub(super) const KINDS: [&str; 1] = ["taskBar"];
+pub(super) const KINDS: [&str; 2] = ["taskBar", "panel"];
 
 /// What the bridge holds of these messages until the next frame applies them, and what it last told the page.
 #[derive(Default)]
 pub(super) struct Page {
     task_bar: RefCell<Option<Vec<Action>>>,
+    /// The panel messages heard, in order.
+    panels: RefCell<Vec<rules::PanelMessage>>,
     /// The document in front when the selection was last told: the same ids in another one are another selection.
     selection_doc: Cell<Option<u64>>,
     selection: RefCell<rules::Reported<Vec<u64>>>,
 }
 
 impl Bridge {
-    pub(super) fn hear_page(&self, _kind: &str, data: &JsValue) -> Result<(), String> {
+    pub(super) fn hear_page(&self, kind: &str, data: &JsValue) -> Result<(), String> {
+        if kind == "panel" {
+            return self.hear_panel(data);
+        }
         *self.state.page.task_bar.borrow_mut() = Some(rules::task_bar(actions(data))?);
+        Ok(())
+    }
+
+    fn hear_panel(&self, data: &JsValue) -> Result<(), String> {
+        rules::room_in_panel_queue(self.state.page.panels.borrow().len())?;
+        // `content` is counted before the whole is made into text, which is then bounded in all
+        // before it is parsed (`rules::panel_json`).
+        let too_long = |key: &str| {
+            js_sys::Reflect::get(data, &JsValue::from_str(key))
+                .is_ok_and(|v| js_sys::Array::is_array(&v) && js_sys::Array::from(&v).length() as usize > rules::MAX_PANEL_ITEMS)
+        };
+        if too_long("content") {
+            return Err(format!("vectorcraft:panel: `content` is an array of at most {} items", rules::MAX_PANEL_ITEMS));
+        }
+        // Its items nest: read as JSON, the rules in `rules::panel`.
+        let text = js_sys::JSON::stringify(data).ok().and_then(|s| s.as_string());
+        let message = text
+            .ok_or_else(|| "vectorcraft:panel is a plain object".to_string())
+            .and_then(|t| rules::panel_json(&t))
+            .and_then(|v| rules::panel(&v))?;
+        self.state.page.panels.borrow_mut().push(message);
         Ok(())
     }
 
@@ -33,12 +60,40 @@ impl Bridge {
         if let Some(actions) = self.state.page.task_bar.borrow_mut().take() {
             app.host_page.task_bar = actions;
         }
+        // Taken before the loop: a refusal posted in it may bring a message from the page, which adds to them.
+        let messages = std::mem::take(&mut *self.state.page.panels.borrow_mut());
+        for message in messages {
+            match message {
+                rules::PanelMessage::Show(panel) => {
+                    let shown = &app.host_page.panels.panels;
+                    match rules::room_for_panel(shown.iter().any(|p| p.id == panel.id), shown.len()) {
+                        Ok(()) => panels::show_panel(app, panel),
+                        Err(error) => self.post_failed(&error),
+                    }
+                }
+                rules::PanelMessage::Close(id) => panels::close_panel(app, &id),
+            }
+        }
     }
 
     /// After each frame: tell the page what was clicked, and the objects selected when they changed.
     pub(crate) fn report_page(&self, app: &mut VectorcraftApp) {
         for (id, selected) in std::mem::take(&mut app.host_page.task_bar_clicked) {
             self.tell("taskBarAction", &[("id", id.into()), ("selection", ids(selected.iter().map(|id| id.0)))]);
+        }
+        for event in std::mem::take(&mut app.host_page.panels.events) {
+            let (panel, id, kind, what) = match event {
+                HostPanelEvent::Click { panel, id, selection } => (panel, id, "click", ("selection", ids(selection.iter().map(|id| id.0)))),
+                HostPanelEvent::Change { panel, id, value } => {
+                    let value = match value {
+                        serde_json::Value::Bool(b) => JsValue::from_bool(b),
+                        serde_json::Value::String(s) => JsValue::from_str(&s),
+                        _ => JsValue::NULL,
+                    };
+                    (panel, id, "change", ("value", value))
+                }
+            };
+            self.tell("panelEvent", &[("panel", panel.into()), ("id", id.into()), ("kind", kind.into()), what]);
         }
         let st = app.session.active();
         let selected = st.map(|st| st.selection.objects.iter().map(|id| id.0).collect()).unwrap_or_default();
@@ -83,6 +138,7 @@ fn actions(data: &JsValue) -> Option<Vec<rules::TaskBarActionFields>> {
                 when: field(&a, "when"),
                 linked: boolean(&a, "linked"),
                 enabled: boolean(&a, "enabled"),
+                panel: field(&a, "panel"),
             })
             .collect(),
     )

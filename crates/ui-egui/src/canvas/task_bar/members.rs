@@ -79,7 +79,11 @@ impl Shown {
         };
         let painted = (pictured(Chip::Fill, &fill, fill_mixed), pictured(Chip::Stroke, &stroke, stroke_mixed));
         let page = crate::host_page::task_bar::offered(app);
-        let values = generation(ctx, "task-bar", (offered, page.clone(), painted, lock.clone(), join, type_shown, crate::i18n::current()));
+        let values = generation(
+            ctx,
+            "task-bar",
+            (offered, (page.clone(), crate::host_page::task_bar::popover(app)), painted, lock.clone(), join, type_shown, crate::i18n::current()),
+        );
         let live = (offer.fonts && previewing_type(app)) || task_bar_paint_popover_open(app);
         #[cfg(test)]
         let live = live || runs::every_pass();
@@ -219,10 +223,9 @@ fn show_members(p: &mut MembersProps<'_>, ui: &mut Ui) -> (f32, f32, bool) {
     (size.x, size.y, popover == Some(true))
 }
 
-/// The members, in the bar's order: the actions, the type controls and the chips. Returns whether the Shape Properties
-/// popover is open.
+/// The members, in the bar's order: the actions, the page's, the type controls and the chips. Returns whether a popover
+/// is open.
 fn row(p: &mut MembersProps<'_>, ui: &mut Ui) -> bool {
-    let mut popover = false;
     let (app, offer, shown) = (&mut *p.app, p.offer, p.shown);
     for (label, icon, cmd, params) in &offer.actions {
         if *cmd == TASK_BAR_FIDELITY {
@@ -262,7 +265,7 @@ fn row(p: &mut MembersProps<'_>, ui: &mut Ui) -> bool {
             }
         }
     }
-    crate::host_page::task_bar::show(app, ui, &shown.page);
+    let mut popover = crate::host_page::task_bar::show(app, ui, &shown.page);
     // Type's font family, font style and Font Size, which act as the Character panel's do: on the
     // characters a Type tool selects, else on the selected type.
     if offer.fonts {
@@ -305,7 +308,7 @@ fn row(p: &mut MembersProps<'_>, ui: &mut Ui) -> bool {
                     // Corner dropdown are used; the popover keeps its own open state. While it is open the
                     // members run in every pass.
                     let props = IconButton::new(IconSpec::svg(IconId::new("shapes"))).label(tl!("Shape Properties")).show(ui);
-                    popover = Popover::new(tl!("Shape Properties"), Bind::kept())
+                    popover |= Popover::new(tl!("Shape Properties"), Bind::kept())
                         .overlay(|overlay| overlay.opened_by(&props.response, Trigger::Click))
                         .show(ui, |ui, _| crate::panels::transform::live_shape_rows(app, ui, shape, live, true))
                         .inner

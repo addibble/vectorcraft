@@ -18,6 +18,7 @@ use craft::ui::display::Text;
 
 use crate::VectorcraftApp;
 
+pub mod panels;
 pub mod task_bar;
 
 /// The page's settings, and what it has yet to hear.
@@ -47,6 +48,8 @@ pub struct HostPage {
     pub task_bar: Vec<task_bar::Action>,
     /// The clicks on them that the page has yet to hear of.
     pub task_bar_clicked: Vec<task_bar::Click>,
+    /// The panels the page fills.
+    pub panels: panels::HostPanels,
     /// The documents whose last save the page could not store, by uid, and why.
     refused: std::collections::HashMap<u64, String>,
 }

@@ -45,3 +45,4 @@ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlE
 [dev-dependencies]
 # The tests' font indexes (`vectorcraft_text::test_fonts`).
 vectorcraft-text = { workspace = true, features = ["test-fonts"] }
+serde_json = { workspace = true }
