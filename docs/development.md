@@ -305,6 +305,26 @@ context. It replaces the context's font definitions, so an embedder's own faces 
   request that selects no tests, or that selects only some and touches no fonts code. CI's
   `lint` job runs the `no-bundled-fonts` step (`cargo xtask ci checks`).
 
+### Leaving out commands and other apps' formats (embedders)
+
+Two more default features of `vectorcraft-engine` are for an embedder that edits, draws and exports
+documents in a small program, such as a server's wasm module with a limit on its size:
+
+- `all-commands`: without it, `command_specs` leaves out the modules that `cmd::command_specs` adds
+  with `all`: scripts, plug-ins' commands, saving to disk, printing, making fonts, the add-ons and the
+  other commands a server has no use for. A command left out is unknown.
+- `drawing-formats`: without it, the drawings of other apps (PDF and `.ai` reading, EPS, PSD, CAD, `.cdr`,
+  FreeHand, Affinity, metafiles, plot files) and RTF and Word files are refused with a message.
+  VectorCraft's own files, SVG and images are still read and written, and PDF is still written.
+  The restriction covers PSD, PSB and `.pcraft` input even when placing them as images, giving a
+  patch pictures, loading textures or reading PSD metadata. PSD export remains available.
+  Export presets must use formats the build can write, including when replacing a saved preset.
+  Save filters and `file.formatOptions` list only available writers. The PDF options still report
+  whether this build can read PDF.
+
+`vectorcraft-ui-egui`, `vectorcraft-mcp` and the command-line app turn both on. A new reader or writer of
+another app's format returns `fileio::left_out()` first when `fileio::DRAWING_FORMATS` is false.
+
 ### Arabic fonts and the web build
 
 Desktop builds load craft-fonts' Arabic families into the document font database (Noto Sans

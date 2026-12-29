@@ -11,6 +11,7 @@ use vectorcraft_doc::source_icc::{InkSource, watch_inks, watch_inks_and_previews
 use vectorcraft_doc::text::MAX_FILE_FONTS;
 use vectorcraft_doc::{CharStyle, Document, FileFont, FileFontFace, FileFonts, ImageBlob, LinkInfo, NodeId, NodeKind, TextObject, TextRun};
 pub use vectorcraft_engine_base::file_name;
+pub use vectorcraft_import::load::RasterImage;
 use vectorcraft_import::load::psd_image;
 use vectorcraft_import::load::raster_image_shared;
 pub(crate) use vectorcraft_import::load::{
@@ -18,7 +19,6 @@ pub(crate) use vectorcraft_import::load::{
     png_with_clip, preview_dcs_clip, preview_dcs_key, preview_dcs_stamps, preview_with_clip, preview_with_metadata, samples_png, size_note, stored,
 };
 use vectorcraft_import::load::{PSD_CLIP_LEFT_OUT, image_doc};
-pub use vectorcraft_import::load::{RasterImage, raster_image, texture_image};
 pub(crate) use vectorcraft_import::load::{psd_comp_spot_note, psd_composite, psd_composite_before_layers, psd_spot_image};
 use vectorcraft_import::psdsource::PsdSource;
 pub(crate) const PSD_KEEP_SPOTS: &str = "PSD layers were merged to keep the spot channels";
@@ -37,6 +37,26 @@ use super::{Format, ImagePolicies, SAVE_FORMATS, file_stamp, format, jxlread, ps
 use crate::cmd::dimension;
 use crate::cmd::links::Resolved;
 use crate::{EngineError, Prefs};
+
+/// The general image decoder can also flatten layered documents. Links, textures,
+/// clipboard images and patch pictures reach it without going through Open.
+fn check_image(bytes: &[u8]) -> Result<()> {
+    if !super::formats::drawings() && (psdread::is_psd(bytes) || super::pcraftread::is_pcraft(bytes)) {
+        return Err(super::left_out());
+    }
+    Ok(())
+}
+
+/// Read an image in a format this build supports.
+pub fn raster_image(bytes: &[u8]) -> Result<RasterImage> {
+    FileBytes::Borrowed(bytes).raster_image()
+}
+
+/// Read an effect texture from the same set of image formats.
+pub fn texture_image(bytes: &[u8]) -> Result<String> {
+    check_image(bytes)?;
+    vectorcraft_import::load::texture_image(bytes)
+}
 
 /// A file read into a document, with its format and non-fatal import notes.
 pub struct Loaded {
@@ -1601,8 +1621,9 @@ impl<'a> FileBytes<'a> {
 
     /// The file read as a raster image.
     pub(crate) fn raster_image(self) -> Result<RasterImage> {
+        check_image(self.bytes())?;
         match self {
-            Self::Borrowed(bytes) => raster_image(bytes),
+            Self::Borrowed(bytes) => vectorcraft_import::load::raster_image(bytes),
             Self::Shared(bytes) => raster_image_shared(bytes),
         }
     }
@@ -1635,6 +1656,9 @@ impl<'a> FileBytes<'a> {
 
 /// The reader of FreeHand drawings ([`super::Format::reader`]).
 pub(super) fn read_freehand(file: FileSource<'_>, _: &Reading<'_>) -> Result<reader::Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let (doc, warnings) = super::freehand::import_source(file)?;
     Ok(reader::Read::of(doc, warnings))
 }
@@ -1733,12 +1757,18 @@ pub(super) fn cdr_past_head(name: &str, file: &reader::OpenFile) -> Result<Optio
 
 /// Reads a `.cdr` drawing or a `.cdt` template: of a file on disk, the parts that the drawing needs.
 pub(super) fn read_cdr(file: FileSource<'_>, _: &Reading<'_>) -> Result<reader::Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let (doc, warnings) = super::cdr::import_from(file)?;
     Ok(reader::Read::of(doc, warnings))
 }
 
 /// Reads a `.cmx` file: of one on disk, the parts that its pages need.
 pub(super) fn read_cmx(file: FileSource<'_>, _: &Reading<'_>) -> Result<reader::Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let (doc, warnings) = super::cdr::import_cmx_from(file)?;
     Ok(reader::Read::of(doc, warnings))
 }
@@ -1951,6 +1981,9 @@ fn loaded(
             (doc, warnings, restored)
         }
         ("pdf" | "ai" | "ait", None) => {
+            if !super::DRAWING_FORMATS {
+                return Err(super::left_out());
+            }
             // The file is read and checked once, for the document it carries, its pages, the
             // editor's copy and its File Info.
             vectorcraft_doc::cancel::check()?;
@@ -4247,6 +4280,9 @@ pub(super) fn new_from_template(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Reads a PSD or PSB file: its layers ([`layered_doc`]) or its merged image, and its slices.
 pub(super) fn read_psd(source: FileSource<'_>, reading: &Reading<'_>) -> Result<reader::Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let (file, title) = (PsdSource::from(source), file_name(reading.name));
     let read = if reading.options.layers {
         layered_doc(&title, &file, reading)

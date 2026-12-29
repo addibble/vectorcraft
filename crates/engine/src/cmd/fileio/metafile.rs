@@ -23,6 +23,9 @@ pub(super) const OPTIONS: &[FormatOption] = &[super::ARTBOARD, super::ARTBOARDS,
 /// Encode `doc` as `kind`: the chosen artboard (default the first), or with `use_artboards` one
 /// picture per chosen artboard (default all).
 pub(super) fn encode(doc: &Document, p: &Value, use_artboards: Option<bool>, kind: Kind) -> Result<Encoded> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     encode_flattening(doc, p, use_artboards, kind, flatten_raster_effects_in_rgb)
 }
 
@@ -36,6 +39,9 @@ pub(super) fn encode_flattening(
     kind: Kind,
     flatten: impl FnOnce(&Document) -> (Option<Document>, LostImages),
 ) -> Result<Encoded> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let f = super::format(kind.id()).ok_or_else(|| bad(C, "no metafile format"))?;
     let pick: ArtboardPick = super::encode::options(f, p)?;
     let n = doc.artboards.len();
@@ -106,17 +112,26 @@ pub(super) fn encode_flattening(
 
 /// Reads an EMF or WMF file record by record.
 pub(super) fn read(file: Source<'_>, _: &Reading<'_>) -> Result<Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let i = vectorcraft_metafile::import_from(file).map_err(failed)?;
     Ok(Read::of(i.document, i.warnings))
 }
 
 /// Reads a QuickDraw picture opcode by opcode.
 pub(super) fn read_pict(file: Source<'_>, _: &Reading<'_>) -> Result<Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     vectorcraft_metafile::import_pict_from(file).map(picture).map_err(failed)
 }
 
 /// Reads a binary CGM's first picture element by element.
 pub(super) fn read_cgm(file: Source<'_>, _: &Reading<'_>) -> Result<Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     vectorcraft_metafile::import_cgm_from(file).map(picture).map_err(failed)
 }
 
@@ -134,6 +149,9 @@ fn failed(e: ReadError) -> EngineError {
 
 /// A QuickDraw picture's document and the import's warnings.
 pub(super) fn import_pict(bytes: &[u8]) -> Result<(Document, Vec<String>)> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let p = vectorcraft_metafile::import_pict(bytes).map_err(super::err)?;
     Ok((p.document, p.warnings))
 }

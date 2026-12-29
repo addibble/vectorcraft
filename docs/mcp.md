@@ -3475,7 +3475,8 @@ a path whose extension names another format has
 it replaced by the template's extension, and any other path that does not end in that extension has it added, so
 `card.png` is saved as `card.vctemplate` and `card` as `card.vctemplate`; the suggested name and the Templates folder
 come back without a path), `file.newFromTemplate {path}`, `file.revert` and `file.formatOptions {format?}` (a format's options
-with the values a save would use). Without a path the save commands return `{dataBase64, name, folder?, warnings}`.
+with the values a save would use). The available save formats and read and write flags reflect the build, as in
+`document.formats`. Without a path the save commands return `{dataBase64, name, folder?, warnings}`.
 In the replies of the save and export commands, and of `clipboard.exportPdf` and `clipboard.exportPng`, `warnings`
 lists what the file leaves out of the document or writes differently first. The notes on the options follow: an
 option not applied or applied another way while the art reaches the file as it looks, or something an option turns

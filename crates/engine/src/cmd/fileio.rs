@@ -32,6 +32,17 @@
 //! [`FORMATS`] is the single list of formats (append-only); open dialogs use [`open_filters`],
 //! agents query `document.formats`.
 
+/// Whether this build reads and writes the drawing formats of other apps: the `drawing-formats` feature. The entry of each
+/// such reader and writer returns [`left_out`] at once when this is false, a constant, so a build without the
+/// feature holds none of the code behind it.
+pub(crate) const DRAWING_FORMATS: bool = cfg!(feature = "drawing-formats");
+
+/// The error of a format that a build without [`DRAWING_FORMATS`] leaves out.
+#[cold]
+pub(crate) fn left_out() -> crate::EngineError {
+    err("this build does not read or write the drawings of other apps")
+}
+
 mod action_batch;
 mod batch;
 mod bundles;
@@ -247,7 +258,7 @@ pub(crate) use access::{drive_share_of, share_of};
 pub(crate) use access::{drive_share_path, share_path, touched};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use access::{may_read, may_write};
-pub use commands::specs;
+pub use commands::{font_specs, save_specs, specs};
 
 /// An export failure for a folder obtained from saved settings: hide its path outside the read roots.
 pub fn name_export_error(error: EngineError, folder: &str) -> EngineError {

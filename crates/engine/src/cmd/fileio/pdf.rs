@@ -594,6 +594,10 @@ const SHOWN_SMALLER: &str = "so apps that ignore UserUnit show it that many time
 /// `.ai` saves don't have the option.
 pub const LONG_PAGES_IN_POINTS: &str = ": turn on Write pages longer than 200 in at full size in points";
 
+/// The warning of a PDF with Preserve Editing whose art reaches past its artboards, written by a build without
+/// [`super::DRAWING_FORMATS`].
+const EDITING_COPY_LEFT_OUT: &str = "this build writes no editing copy for other apps: they see only the artwork on the artboards";
+
 /// Encode `doc` as PDF with the options in `p` → (bytes, notes). Raster effects are rendered
 /// to images at the document's raster effects resolution. Preserve Editing embeds `doc` itself
 /// when the PDF has every artboard and adds an editing copy when artwork extends outside them.
@@ -613,11 +617,16 @@ pub(super) fn encode_at(cmd: &str, doc: &Document, p: &Value, base: LinkBase<'_>
     let (full, placed) = crate::cmd::place::document::full_documents(doc, base);
     let _reads = full.use_prepared_placed_reads();
     let carries_copy = std::cell::Cell::new(false);
+    let copy_left_out = std::cell::Cell::new(false);
     // The editing data leaves out an Export for Screens folder outside the read roots.
     let native = || Ok(vectorcraft_format::save(&super::access::with_readable_settings_folder(doc), false));
     let private = |art: &Document| {
         let art = art.without_edit_modes();
         if !has_pasteboard_art(&art) {
+            return Ok(None);
+        }
+        if !super::DRAWING_FORMATS {
+            copy_left_out.set(true);
             return Ok(None);
         }
         // A PDF's profiles are its `output.profiles`, on the pages.
@@ -633,6 +642,9 @@ pub(super) fn encode_at(cmd: &str, doc: &Document, p: &Value, base: LinkBase<'_>
     let previews = if carries_copy.get() { placed } else { page_preview_warnings(cmd, &full, p, &placed)? };
     let mut notes: Vec<Note> = previews.into_iter().map(Note::loss).collect();
     notes.extend(drawn);
+    if copy_left_out.get() {
+        notes.push(Note::loss(EDITING_COPY_LEFT_OUT));
+    }
     if notes.iter().any(|n| n.text.ends_with(SHOWN_SMALLER)) && options(cmd, &full, p)?.settings.standard == Standard::None {
         for n in notes.iter_mut().filter(|n| n.text.ends_with(SHOWN_SMALLER)) {
             n.text.push_str(LONG_PAGES_IN_POINTS);
@@ -749,6 +761,9 @@ pub(super) fn editor_data(
     version: vectorcraft_eps::AiVersion,
     embed_profiles: bool,
 ) -> Result<(vectorcraft_pdf::PrivateData, Vec<String>)> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let options = vectorcraft_eps::AiEditingOptions {
         title: doc.info_title().to_owned(),
         created: doc.metadata.created.or_else(vectorcraft_doc::metadata::output_time),

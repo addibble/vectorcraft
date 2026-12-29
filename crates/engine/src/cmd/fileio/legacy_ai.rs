@@ -201,6 +201,9 @@ fn save_options(cmd: &str, f: &Format, doc: &Document, p: &Value) -> Result<(See
 /// Encode `doc` as legacy `.ai` files of version 7: one per chosen artboard (`artboard`, `artboards` or
 /// `range`; default all). The document's links are looked for from `base`.
 pub(super) fn encode(cmd: &str, f: &Format, doc: &Document, p: &Value, base: LinkBase<'_>) -> Result<Encoded> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     use super::super::rasterfx::{contour_counts, contour_warnings, image_keys, rasterize_band_warning};
     use vectorcraft_render::addons::halftone::uncut_strokes;
 

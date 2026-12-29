@@ -20,6 +20,9 @@ use crate::EngineError;
 /// The parts of a PDF, `.ai` or `.ait` file that a read of the pages its options pick needs
 /// ([`vectorcraft_pdf::excerpt`]). `None`, for the whole file, when they pick none.
 pub(super) fn excerpt(file: Source<'_>, reading: &Reading<'_>) -> Result<Option<Vec<u8>>> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let Some(range) = &reading.options.pages else { return Ok(None) };
     // The read of the whole file reports a range that is wrong.
     Ok(vectorcraft_pdf::excerpt(file, |count| parse_range(range, count).ok())?)
@@ -338,6 +341,9 @@ pub(super) fn import(
     o: &LoadOptions,
     editor_document: bool,
 ) -> Result<vectorcraft_pdf::ImportReport> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let options = o.import_options(opened, editor_document)?;
     vectorcraft_pdf::import_opened(bytes, opened, &options).map_err(import_error)
 }
@@ -354,12 +360,18 @@ fn import_error(e: PdfError) -> EngineError {
 /// Page `page` (0-based) of a PDF as a document of one artboard (its `o.crop` box) and one
 /// layer of what it shows, with the same text choice as Open, and the import notes.
 pub fn page_document(bytes: &[u8], page: usize, o: &LoadOptions) -> Result<(Document, Vec<String>)> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let _fonts = super::load::own_fonts_only();
     vectorcraft_pdf::import_with_report(bytes, &page_options(page, o)).map(|r| (r.document, r.warnings)).map_err(import_error)
 }
 
 /// [`page_document`] of a file the caller shares, read without a copy of the whole file.
 pub fn shared_page_document(bytes: &Arc<Vec<u8>>, page: usize, o: &LoadOptions) -> Result<(Document, Vec<String>)> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     vectorcraft_doc::cancel::check()?;
     let opened = vectorcraft_pdf::open_shared_pdf(bytes, o.password.as_deref());
     vectorcraft_doc::cancel::check()?;
@@ -369,6 +381,9 @@ pub fn shared_page_document(bytes: &Arc<Vec<u8>>, page: usize, o: &LoadOptions) 
 
 /// [`page_document`] of `opened`, the PDF `bytes` already read.
 pub(crate) fn opened_page_document(bytes: &[u8], opened: &vectorcraft_pdf::Opened, page: usize, o: &LoadOptions) -> Result<(Document, Vec<String>)> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let _fonts = super::load::own_fonts_only();
     vectorcraft_pdf::import_opened(bytes, opened, &page_options(page, o)).map(|r| (r.document, r.warnings)).map_err(import_error)
 }
@@ -431,6 +446,9 @@ fn page_holds_art(bytes: &[u8], opened: &vectorcraft_pdf::Opened, page: usize) -
 /// the file's own type) and for a file over [`document::MAX_FILE`] → the document and the notes of
 /// reading its pages.
 pub(super) fn linked_pages(name: &str, input: FileBytes<'_>, path: Option<&str>, o: &LoadOptions) -> Result<(Document, Vec<String>)> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     const C: &str = "document.open";
     let bytes = input.bytes();
     let file = super::file_name(name);
@@ -553,6 +571,9 @@ const INFO: &str = "document.pdfInfo";
 
 /// `document.pdfInfo`.
 pub(super) fn pdf_info(_: &mut Session, p: &Value) -> Result<Value> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let bytes = Arc::new(source(p, INFO)?.bytes);
     let o = LoadOptions::from_params(INFO, p)?;
     check_numbers(p, &["thumbnailSize"], INFO)?;

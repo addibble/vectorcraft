@@ -16,7 +16,7 @@ doctest = false
 # No test-only features here: they would also be on in a build of the whole workspace without its
 # tests. Each test crate turns them on in its dev-dependencies.
 [dependencies]
-vectorcraft-engine = { workspace = true }
+vectorcraft-engine = { workspace = true, features = ["all-commands", "drawing-formats"] }
 vectorcraft-color = { workspace = true }
 vectorcraft-doc = { workspace = true }
 vectorcraft-format = { workspace = true }

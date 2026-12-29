@@ -853,7 +853,7 @@ pub const UNASSOCIATED_EXTS: &[&str] = &[
 pub fn export_extensions() -> Vec<&'static str> {
     let mut v: Vec<&'static str> = Vec::new();
     let added = plugin_formats();
-    for e in FORMATS.iter().chain(added.iter().copied()).filter(|f| f.write).filter_map(|f| f.extensions.first()) {
+    for e in FORMATS.iter().chain(added.iter().copied()).filter(|f| writes(f)).filter_map(|f| f.extensions.first()) {
         if !v.contains(e) {
             v.push(e);
         }
@@ -868,9 +868,15 @@ const WORD_EXTS: &[&str] = &["docx", "doc"];
 /// sets it ([`TEXT_EXTS`], [`RTF_EXTS`], [`DOCX_EXTS`] and [`DOC_EXTS`]).
 pub const TEXT_DOCUMENT_EXTS: &[&str] = &["txt", "rtf", "docx", "doc"];
 
-/// The Open and Place dialogs' filters of text, RTF and Word files.
+/// The Open and Place dialogs' filters of text, RTF and Word files: text files alone in a build that
+/// reads no others ([`listed_in`]).
 fn text_document_filters() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
-    [("Text", TEXT_EXTS), ("RTF", RTF_EXTS), ("Word", WORD_EXTS)].into_iter()
+    text_document_filters_in(Decoders::BUILT)
+}
+
+/// [`text_document_filters`] in a build with `decoders`.
+fn text_document_filters_in(decoders: Decoders) -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+    [("Text", TEXT_EXTS), ("RTF", RTF_EXTS), ("Word", WORD_EXTS)].into_iter().filter(move |(_, exts)| listed_in(exts, decoders).len() == exts.len())
 }
 
 /// Every extension File → Place reads: [`OPEN_EXTS`], [`TEXT_EXTS`], [`RTF_EXTS`],
@@ -982,9 +988,9 @@ pub fn readable_format(ext: &str) -> Option<&'static Format> {
 }
 
 /// The built-in format a file of extension `ext` is taken for ([`super::load::detect`]): [`readable_format`]'s,
-/// with DWG and AVIF also in a build without their decoder.
+/// with DWG, AVIF and the drawings of other apps also in a build without their decoder.
 pub(crate) fn recognized_format(ext: &str) -> Option<&'static Format> {
-    readable_format_in(ext, Decoders { dwg: true, avif: true })
+    readable_format_in(ext, Decoders { dwg: true, avif: true, drawings: true })
 }
 
 /// The decoders that only some builds have.
@@ -994,36 +1000,87 @@ struct Decoders {
     dwg: bool,
     /// AVIF images ([`super::avifread::DECODES`]).
     avif: bool,
+    /// The drawings of other apps ([`super::DRAWING_FORMATS`]).
+    drawings: bool,
 }
 
 impl Decoders {
     /// The decoders of this build.
-    const BUILT: Self = Self { dwg: vectorcraft_cad::dwg::DECODES, avif: super::avifread::DECODES };
+    const BUILT: Self = Self { dwg: vectorcraft_cad::dwg::DECODES, avif: super::avifread::DECODES, drawings: super::DRAWING_FORMATS };
+
+    fn current() -> Self {
+        #[cfg(test)]
+        if WITHOUT_DRAWINGS.get() {
+            return Self { drawings: false, ..Self::BUILT };
+        }
+        Self::BUILT
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    // The test kit enables drawing-formats even with --no-default-features.
+    pub(super) static WITHOUT_DRAWINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// [`readable_format`] in a build with `decoders`.
 fn readable_format_in(ext: &str, decoders: Decoders) -> Option<&'static Format> {
     let k = ext.trim_start_matches('.').to_ascii_lowercase();
-    builtin(&k)
-        .filter(|f| reads_in(f, decoders))
-        .or_else(|| READ_ALIASES.iter().find(|(_, exts)| exts.contains(&k.as_str())).and_then(|(id, _)| builtin(id)))
+    builtin(&k).filter(|f| reads_in(f, decoders)).or_else(|| aliased(&k).filter(|f| reads_in(f, decoders)))
 }
 
-/// Whether format `f` reads in this build: DWG drawings and AVIF images only where their decoder is
+/// The format of [`READ_ALIASES`] that extension `ext` (lower case) is another name of.
+fn aliased(ext: &str) -> Option<&'static Format> {
+    READ_ALIASES.iter().find(|(_, exts)| exts.contains(&ext)).and_then(|(id, _)| builtin(id))
+}
+
+/// The formats, by id, that only a build with [`super::DRAWING_FORMATS`] reads.
+const DRAWING_READERS: &[&str] = &[
+    "pdf", "ai", "ait", "dxf", "dwg", "dwt", "eps", "ps", "emf", "wmf", "hpgl", "psd", "psb", "affinity", "cdr", "cdt", "cmx", "pict", "cgm",
+    "pcraft", "freehand",
+];
+
+/// The formats, by id, that only a build with [`super::DRAWING_FORMATS`] writes.
+const DRAWING_WRITERS: &[&str] = &["ai", "dxf", "dwg", "eps", "emf", "wmf", "hpgl", "cmx", "pict"];
+
+/// For readers that take bytes directly, without a format row.
+pub(super) fn drawings() -> bool {
+    Decoders::current().drawings
+}
+
+/// Whether this build writes format `f`: some drawings of other apps only where their writers are
 /// built in.
+pub(super) fn writes(f: &Format) -> bool {
+    writes_in(f, Decoders::current())
+}
+
+/// Whether format `f` is written in a build with `decoders`.
+fn writes_in(f: &Format, decoders: Decoders) -> bool {
+    f.write && (decoders.drawings || !DRAWING_WRITERS.contains(&f.id))
+}
+
+/// Whether format `f` reads in this build: DWG drawings, AVIF images and the drawings of other apps
+/// only where their decoder is built in.
 pub(crate) fn reads(f: &Format) -> bool {
-    reads_in(f, Decoders::BUILT)
+    reads_in(f, Decoders::current())
 }
 
 /// Whether format `f` reads in a build with `decoders`.
 fn reads_in(f: &Format, decoders: Decoders) -> bool {
-    f.read && (decoders.dwg || !reads_as_dwg(f.id)) && (decoders.avif || f.id != "avif")
+    f.read && (decoders.dwg || !reads_as_dwg(f.id)) && (decoders.avif || f.id != "avif") && (decoders.drawings || !DRAWING_READERS.contains(&f.id))
 }
 
 /// `exts` less `.dwg`, `.dws` and `.dwt` in a build without a DWG decoder, and less `.avif` in one
-/// without an AVIF decoder.
+/// without an AVIF decoder. One without the readers of other apps' drawings leaves out their
+/// extensions, and those of RTF and Word files, which are read with them.
 fn listed_in(exts: &[&'static str], decoders: Decoders) -> Vec<&'static str> {
-    exts.iter().copied().filter(|e| (decoders.dwg || !matches!(*e, "dwg" | "dws" | "dwt")) && (decoders.avif || *e != "avif")).collect()
+    let drawing = |e: &str| {
+        RTF_EXTS.contains(&e) || WORD_EXTS.contains(&e) || builtin(e).or_else(|| aliased(e)).is_some_and(|f| DRAWING_READERS.contains(&f.id))
+    };
+    exts.iter()
+        .copied()
+        .filter(|e| (decoders.dwg || !matches!(*e, "dwg" | "dws" | "dwt")) && (decoders.avif || *e != "avif") && (decoders.drawings || !drawing(e)))
+        .collect()
 }
 
 /// The extensions File › Open reads as a document in this build: [`OPEN_EXTS`], less those whose
@@ -1144,7 +1201,8 @@ fn importer_open_part() -> ImporterOpenPart {
         let own: &'static [&'static str] = if own.len() == f.extensions.len() { f.extensions } else { Box::leak(own.into_boxed_slice()) };
         filters.push((f.label, own));
     }
-    let all: Vec<&'static str> = open_exts().iter().chain(TEXT_DOCUMENT_EXTS).chain(&exts[open_exts().len()..]).copied().collect();
+    let all: Vec<&'static str> =
+        open_exts().iter().copied().chain(listed_in(TEXT_DOCUMENT_EXTS, Decoders::BUILT)).chain(exts[open_exts().len()..].iter().copied()).collect();
     let exts: &'static [&'static str] = if exts.len() == open_exts().len() { open_exts() } else { Box::leak(exts.into_boxed_slice()) };
     let part = (exts, &*Box::leak(all.into_boxed_slice()), filters);
     *made = Some((revision, part.clone()));
@@ -1423,8 +1481,10 @@ pub fn writable_format(format_param: Option<&str>, path: Option<&str>) -> std::r
         (None, Some(e)) => format(&e).ok_or_else(|| unknown(format!("unknown extension `.{e}`: pass `format` (see document.formats)"), &e))?,
         (None, None) => format("png").ok_or("no PNG encoder")?,
     };
-    if f.write {
+    if writes(f) {
         Ok(f)
+    } else if f.write {
+        Err(super::left_out().to_string())
     } else if TEMPLATE_FORMATS.contains(&f.id) {
         Err(format!("{} files are written by file.saveAsTemplate", f.label))
     } else if let Some(hint) = super::dxf::write_hint(f.id) {
@@ -1439,15 +1499,20 @@ pub(super) fn writable(cmd: &str, format_param: Option<&str>, path: Option<&str>
     writable_format(format_param, path).map_err(|e| bad(cmd, e))
 }
 
+/// Keep the capabilities in file.formatOptions and document.formats in agreement.
+pub(super) fn description(f: &Format) -> Value {
+    let mut v = f.to_json();
+    v["read"] = json!(reads(f));
+    v["write"] = json!(writes(f));
+    v
+}
+
 pub(super) fn formats(_: &mut Session, _: &Value) -> Result<Value> {
     let added = plugin_formats();
     let all = || FORMATS.iter().chain(added.iter().copied());
     let ids = |pick: fn(&Format) -> bool| all().filter(|f| pick(f)).map(|f| f.id).collect::<Vec<_>>();
     let listed = |f: &Format| {
-        let mut v = f.to_json();
-        if f.read && !reads(f) {
-            v["read"] = json!(false);
-        }
+        let mut v = description(f);
         if let Some(id) = vectorcraft_plugins::export::plugin_id(f.id) {
             v["plugin"] = json!(id);
             if vectorcraft_plugins::import::by_format(f.id).is_some_and(|p| p.manifest().place) {
@@ -1459,7 +1524,7 @@ pub(super) fn formats(_: &mut Session, _: &Value) -> Result<Value> {
     Ok(json!({
         "formats": all().map(listed).collect::<Vec<_>>(),
         "readable": ids(reads),
-        "writable": ids(|f| f.write),
+        "writable": ids(writes),
         "openExtensions": open_extensions(),
         "unsupported": UNSUPPORTED.iter().map(Unsupported::to_json).collect::<Vec<_>>(),
     }))
@@ -1469,7 +1534,39 @@ pub(super) fn formats(_: &mut Session, _: &Value) -> Result<Value> {
 mod decoder_listing_tests {
     use super::*;
 
-    const ALL: Decoders = Decoders { dwg: true, avif: true };
+    const ALL: Decoders = Decoders { dwg: true, avif: true, drawings: true };
+
+    #[test]
+    fn a_build_without_drawings_offers_only_its_save_formats() {
+        WITHOUT_DRAWINGS.set(true);
+        let mut s = Session::new();
+        let pdf = s.execute("file.formatOptions", &json!({"format":"pdf"})).unwrap();
+        let saves: Vec<_> = pdf["saveFormats"].as_array().unwrap().iter().map(|f| f["id"].as_str().unwrap()).collect();
+        let unsupported: Vec<_> =
+            ["eps", "ai", "ait", "dxf"].into_iter().filter(|id| s.execute("file.formatOptions", &json!({"format":id})).is_ok()).collect();
+        assert!(
+            pdf["read"] == json!(false)
+                && pdf["write"] == json!(true)
+                && saves.contains(&"pdf")
+                && !saves.contains(&"eps")
+                && !saves.contains(&"ai")
+                && unsupported.is_empty(),
+            "reads PDF {}, offers {saves:?}, gives options for {unsupported:?}",
+            pdf["read"]
+        );
+        assert!(crate::cmd::fileio::save_filters("pdf").iter().all(|(_, exts)| !exts.contains(&"eps") && !exts.contains(&"ai")));
+        assert!(crate::cmd::fileio::template_filters("ait").is_empty());
+    }
+
+    #[test]
+    fn a_build_without_drawings_refuses_unwritable_export_presets() {
+        WITHOUT_DRAWINGS.set(true);
+        let mut s = Session::new();
+        let save = |format: &str| json!({"name":"Batch", "settings":{"formats":[{"format":format}]}});
+        s.execute("document.exportPresets.save", &save("pdf")).unwrap();
+        assert!(s.execute("document.exportPresets.save", &save("eps")).is_err());
+        assert_eq!(s.prefs.screen_export_presets[0].settings["formats"][0]["format"], "pdf");
+    }
 
     /// A build with every decoder lists `ext`; one with `without` lists none of `gone`, and every
     /// other extension.
@@ -1490,7 +1587,7 @@ mod decoder_listing_tests {
     #[test]
     fn dwg_is_listed_only_in_a_build_that_decodes_it() {
         // Without a decoder, nothing offers DWG drawings, standards files or templates.
-        let without = Decoders { dwg: false, avif: true };
+        let without = Decoders { dwg: false, ..ALL };
         listed_only_with_its_decoder("dwg", without, &["dwg", "dws", "dwt"]);
         assert!(readable_format_in("dxf", without).is_some(), "DXF still is");
         // This build lists DWG exactly when it decodes it.
@@ -1502,11 +1599,36 @@ mod decoder_listing_tests {
 
     #[test]
     fn avif_is_listed_only_in_a_build_that_decodes_it() {
-        listed_only_with_its_decoder("avif", Decoders { dwg: true, avif: false }, &["avif"]);
+        listed_only_with_its_decoder("avif", Decoders { avif: false, ..ALL }, &["avif"]);
         let avif = super::super::avifread::DECODES;
         assert_eq!(open_exts().contains(&"avif"), avif);
         assert_eq!(place_exts().contains(&"avif"), avif);
         assert_eq!(readable_format("avif").is_some(), avif);
         assert_eq!(recognized_format("avif").map(|f| f.id), Some("avif"), "a file is still recognized, and refused with a message");
+    }
+
+    /// Every reader and writer the feature leaves out is neither listed nor offered, and a file is
+    /// still recognized. This build lists them exactly when it has them.
+    #[test]
+    fn the_drawings_of_other_apps_are_listed_only_in_a_build_that_reads_and_writes_them() {
+        let without = Decoders { drawings: false, ..ALL };
+        for e in ["pdf", "ai", "eps", "epsf", "psd", "pdd", "dwg", "cdr", "fh11", "pcraft"] {
+            assert!(readable_format_in(e, ALL).is_some() && recognized_format(e).is_some(), ".{e}");
+            assert!(readable_format_in(e, without).is_none(), ".{e} is not readable");
+            assert!(!listed_in(OPEN_EXTS, without).contains(&e), "File › Open does not list .{e}");
+            assert!(format_filters_in(without).all(|(_, exts)| !exts.contains(&e)), "no filter lists .{e}");
+        }
+        assert_eq!(listed_in(TEXT_DOCUMENT_EXTS, without), TEXT_EXTS);
+        assert_eq!(text_document_filters_in(without).map(|(name, _)| name).collect::<Vec<_>>(), ["Text"]);
+        assert_eq!(text_document_filters_in(ALL).count(), 3);
+        for e in listed_in(PLACE_EXTS, without) {
+            assert!(readable_format_in(e, without).is_some() || TEXT_EXTS.contains(&e), ".{e} is listed and read");
+        }
+        let written = |d: Decoders| FORMATS.iter().filter(|f| writes_in(f, d)).map(|f| f.id).collect::<Vec<_>>();
+        assert!(["vectorcraft", "svg", "pdf", "png", "psd"].iter().all(|id| written(without).contains(id)), "{:?}", written(without));
+        assert_eq!(written(ALL).len() - written(without).len(), DRAWING_WRITERS.len(), "each writer is a format that is written");
+        assert!(DRAWING_READERS.iter().all(|id| FORMATS.iter().any(|f| f.id == *id && f.read)), "each reader is a format that is read");
+        let built = super::super::DRAWING_FORMATS;
+        assert_eq!((readable_format("pdf").is_some(), open_exts().contains(&"ai"), export_extensions().contains(&"dxf")), (built, built, built));
     }
 }

@@ -2,7 +2,8 @@ use super::access::file_list;
 use super::formats::formats;
 use super::{CommandSpec, action_batch, always, batch, cmd, export, has_doc, has_selection, load, pdfimport, psdinfo, save, screens};
 
-pub fn specs() -> Vec<CommandSpec> {
+/// The commands that make fonts of artboards.
+pub fn font_specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
             "document.assignFontGlyphs",
@@ -175,6 +176,12 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             crate::font_collection::command
         ),
+    ]
+}
+
+/// The commands that open, list and export files, and run batches.
+pub fn specs() -> Vec<CommandSpec> {
+    vec![
         cmd!(
             "document.open",
             "Open Document",
@@ -243,7 +250,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Save Export Preset",
             [],
             None,
-            "{name, settings: {formats, settings, preset, name, prefix, counterStart, counterPer, folders, subfolders, includeBleed, includeArtboardFill, antiAlias, folder, fullDocument} (as document.exportForScreens; its other keys are left out)} save (or replace) a batch export preset, kept with the preferences; built-in names are refused, and so are the keys document.exportForScreens refuses, in settings and in its format rows and settings → {name, created, settings}",
+            "{name, settings: {formats, settings, preset, name, prefix, counterStart, counterPer, folders, subfolders, includeBleed, includeArtboardFill, antiAlias, folder, fullDocument} (as document.exportForScreens; its other keys are left out)} save (or replace) a batch export preset, kept with the preferences; built-in names are refused, and so are formats this build cannot write and the keys document.exportForScreens refuses, in settings and in its format rows and settings → {name, created, settings}",
             always,
             screens::presets_save
         ),
@@ -315,7 +322,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "PSD Info",
             [],
             None,
-            "{path} or {name?, dataBase64} what a PSD or PSB file holds, read from its header, slices, layer comps and layer records without decoding pixels → {format: psd|psb, width, height (the canvas, px), layers (group markers not counted), hiddenLayers (the hidden ones among them), groups, slices (those importSlices brings in; 0 when the file has none or they can't be read), layerComps: [{id, name, comment}] (the layer comps it lists, for layerComp; empty when it has none or they can't be read), layerCompsError?: string (the error when the layer comps can't be read)}. A file without layer records, or whose layer records can't be read, has layers: 0. Without layerComp, the file opens and places as its merged image. Opening or placing the file with layerComp returns an error. A file that is not a PSD or PSB file is an error",
+            "{path} or {name?, dataBase64} what a PSD or PSB file holds (requires drawing-formats), read from its header, slices, layer comps and layer records without decoding pixels → {format: psd|psb, width, height (the canvas, px), layers (group markers not counted), hiddenLayers (the hidden ones among them), groups, slices (those importSlices brings in; 0 when the file has none or they can't be read), layerComps: [{id, name, comment}] (the layer comps it lists, for layerComp; empty when it has none or they can't be read), layerCompsError?: string (the error when the layer comps can't be read)}. A file without layer records, or whose layer records can't be read, has layers: 0. Without layerComp, the file opens and places as its merged image. Opening or placing the file with layerComp returns an error. A file that is not a PSD or PSB file is an error",
             always,
             psdinfo::psd_info
         ),
@@ -338,7 +345,9 @@ pub fn specs() -> Vec<CommandSpec> {
             screens::export_settings
         ),
     ]
-    .into_iter()
-    .chain(save::specs())
-    .collect()
+}
+
+/// The commands that save and revert a document.
+pub fn save_specs() -> Vec<CommandSpec> {
+    save::specs()
 }

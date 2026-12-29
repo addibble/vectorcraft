@@ -15,7 +15,7 @@ default = ["bundled-fonts"]
 bundled-fonts = ["vectorcraft-engine/bundled-fonts"]
 
 [dependencies]
-vectorcraft-engine = { workspace = true }
+vectorcraft-engine = { workspace = true, features = ["all-commands", "drawing-formats"] }
 vectorcraft-render = { workspace = true }
 vectorcraft-svg = { workspace = true }
 vectorcraft-format = { workspace = true }

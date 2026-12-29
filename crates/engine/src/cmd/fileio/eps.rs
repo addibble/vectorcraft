@@ -38,6 +38,9 @@ const THUMBNAIL: f64 = 128.0;
 /// that our EPS files carry, unpacked as it is read, else what the program draws, read in order as it
 /// runs. The preview behind a binary header is read only when the program can't be shown.
 pub(super) fn read(source: Source<'_>, reading: &Reading<'_>) -> Result<Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     read_boxed(source, reading).map(|read| *read)
 }
 
@@ -412,6 +415,9 @@ fn native(doc: &Document, board: Option<usize>, include_linked: bool) -> Vec<u8>
 /// Transparency is flattened first (once for all of them); the previews show `doc` itself.
 /// The document's links are looked for from `base`.
 pub(super) fn encode(doc: &Document, p: &Value, base: LinkBase<'_>) -> Result<Encoded> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     encode_document(doc, p, base, false)
 }
 
@@ -419,6 +425,9 @@ pub(super) fn encode(doc: &Document, p: &Value, base: LinkBase<'_>) -> Result<En
 /// artboards), with a smaller preview. A single file, the one the document becomes, carries all
 /// the native editing data; with no visible art its page is the first artboard.
 pub(super) fn encode_save(doc: &Document, p: &Value, base: LinkBase<'_>) -> Result<Encoded> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     encode_document(doc, p, base, true)
 }
 

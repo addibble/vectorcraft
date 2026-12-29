@@ -369,6 +369,7 @@ impl TextFile {
     fn story(self, file: FileSource<'_>, options: text::TextOptions, cmd: &str) -> Result<(text::Story, Vec<String>)> {
         match self {
             Self::Text => Ok((text::Story::plain(text::import(file, options, cmd)?), vec![])),
+            _ if !fileio::DRAWING_FORMATS => Err(fileio::left_out()),
             Self::Rtf => rtf::import(rtf::bytes(file, cmd)?, cmd),
             Self::Docx => docx::import(file, pictures::READERS, cmd),
             Self::Doc => doc::import(file, pictures::READERS, cmd),
@@ -751,6 +752,9 @@ fn load_whole(
         return Ok(editable_copy(name, format, a));
     }
     if matches!(format.id, "psd" | "psb") {
+        if !fileio::reads(format) {
+            return Err(fileio::left_out());
+        }
         return load_psd_art(name, format, &src, p, cmd, &opts, psd);
     }
     if format.raster {
@@ -822,6 +826,9 @@ fn load_whole(
             Some(m) => Some(m),
             None => hpgl_placed(p, board, cmd)?,
         };
+        if !fileio::DRAWING_FORMATS {
+            return Err(fileio::left_out());
+        }
         let i = vectorcraft_cad::hpgl::import_to_place_with_limit(&src.bytes, placed, limit).map_err(|e| bad(cmd, e))?;
         (i.document, i.warnings, format)
     } else {

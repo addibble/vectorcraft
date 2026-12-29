@@ -12,6 +12,9 @@ const INFO: &str = "document.psdInfo";
 
 /// `document.psdInfo`. A file on disk is read by the parts it needs.
 pub(super) fn psd_info(_: &mut Session, p: &Value) -> Result<Value> {
+    if !super::formats::drawings() {
+        return Err(super::left_out());
+    }
     let on_disk = match p.get("path").and_then(Value::as_str) {
         Some(path) => access::open_document_file(path)?,
         None => None,

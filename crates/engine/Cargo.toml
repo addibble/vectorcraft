@@ -9,7 +9,14 @@ description = "VectorCraft engine: sessions, history, selection, the command reg
 workspace = true
 
 [features]
-default = ["bundled-fonts", "heif", "avif", "craft-objects", "material-archives"]
+default = ["all-commands", "drawing-formats", "bundled-fonts", "heif", "avif", "craft-objects", "material-archives"]
+# Every command. Without it `command_specs` leaves out the modules that `cmd::command_specs` adds with `all`, for an
+# embedder that edits, draws and exports documents by the common commands and needs a small program.
+all-commands = []
+# The drawing formats of other apps (PDF and `.ai` reading, EPS, PSD, CAD, `.cdr`, FreeHand, Affinity, metafiles, plot
+# files), and RTF and Word files. Without it they are refused with a message; VectorCraft's own files, SVG and
+# images are read and written, and PDF is written.
+drawing-formats = []
 # The fonts vectorcraft-text bundles (see its `bundled-fonts`). Embedders that supply every font at
 # run time (`vectorcraft_text::FontDb::add_font`) build with `default-features = false`.
 bundled-fonts = ["vectorcraft-text/bundled-fonts"]

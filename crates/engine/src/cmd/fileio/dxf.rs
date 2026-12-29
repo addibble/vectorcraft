@@ -259,6 +259,9 @@ pub fn options(p: &Value) -> std::result::Result<DxfOptions, String> {
 /// bottom-left corner (default the first), or with `use_artboards` one drawing per chosen artboard
 /// (default all) holding the art over it.
 pub(super) fn encode(doc: &Document, p: &Value, use_artboards: Option<bool>, dwg: bool) -> Result<Encoded> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let (opts, pick) = parse(p, dwg)?;
     let n = doc.artboards.len();
     let rect = |b: usize| doc.artboards.get(b).map(|a| a.rect).ok_or_else(|| bad(C, format!("no artboard {}", b + 1)));

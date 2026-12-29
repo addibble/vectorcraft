@@ -114,6 +114,9 @@ pub fn options(cmd: &str, p: Option<&Value>) -> Result<ImportOptions> {
 /// Reads a DXF or DWG drawing (or DWG template) in parts. A DWG drawing is read as the DXF craft-dwg
 /// converts it to. External references are found from the drawing's folder (when it has a path).
 pub(super) fn read(file: Source<'_>, reading: &Reading<'_>) -> Result<Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let opts = reading.options;
     let (doc, warnings) = import(file, &opts.dxf, opts.path.as_deref(), opts.xrefs.as_ref())?;
     Ok(Read::of(doc, warnings))
@@ -318,6 +321,9 @@ pub fn import_drawing(bytes: &[u8], o: &ImportOptions, path: Option<&str>) -> st
 
 /// [`import_drawing`] of the drawing in `file`, which can be on disk.
 fn import_drawing_from(file: Source<'_>, o: &ImportOptions, path: Option<&str>) -> std::result::Result<vectorcraft_cad::Imported, String> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out().to_string());
+    }
     let path = path.map(super::absolute_path);
     vectorcraft_cad::import_from(file, o, &Xrefs { path: path.as_deref(), read: &read_xref, given: &read_given_xref, identity: &file_identity })
 }
@@ -345,6 +351,9 @@ pub(super) fn import_drawing_held_within(
     path: Option<&str>,
     budget: usize,
 ) -> std::result::Result<PreviewDrawing, String> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out().to_string());
+    }
     let held = std::cell::RefCell::new(HeldConversions::default());
     let keep = |file: XrefFile| {
         if let XrefFile::Read { bytes, .. } = &file

@@ -14,7 +14,7 @@ craft-geom = { workspace = true }
 craft-testkit = { workspace = true }
 vectorcraft-color = { workspace = true }
 vectorcraft-doc = { workspace = true }
-vectorcraft-engine = { workspace = true, features = ["bundled-fonts"] }
+vectorcraft-engine = { workspace = true, features = ["all-commands", "drawing-formats", "bundled-fonts"] }
 vectorcraft-render = { workspace = true }
 vectorcraft-format = { workspace = true }
 vectorcraft-svg = { workspace = true }

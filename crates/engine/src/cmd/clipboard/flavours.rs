@@ -553,6 +553,9 @@ impl Clipboard {
     /// An enhanced metafile (EMF) of the objects, its frame the box of what they draw, with the
     /// encoder's warnings; `None` when there are none.
     pub fn emf(&self) -> Result<Option<vectorcraft_metafile::Output>> {
+        if !crate::cmd::fileio::DRAWING_FORMATS {
+            return Err(crate::cmd::fileio::left_out());
+        }
         self.as_copied(|| {
             let Some((doc, _, mut warnings)) = self.cropped() else { return Ok(None) };
             let base = self.copy_scope.links.base();
@@ -570,7 +573,7 @@ impl Clipboard {
     /// Path coordinates are already points. Give even a horizontal or vertical
     /// unpainted path a non-empty artboard without changing its scale.
     fn legacy_paths(&self) -> Option<Vec<u8>> {
-        if !self.has_legacy_paths() {
+        if !fileio::DRAWING_FORMATS || !self.has_legacy_paths() {
             return None;
         }
         let mut b = self.bounds()?;
@@ -1144,6 +1147,9 @@ pub fn art_command(mime: &str) -> Option<&'static str> {
 /// the command gives. A reader that panics is the error the command gives for it
 /// ([`EngineError::Internal`]).
 pub fn read_art(mime: &str, bytes: &[u8]) -> Result<ArtRead> {
+    if !crate::cmd::fileio::DRAWING_FORMATS {
+        return Err(crate::cmd::fileio::left_out());
+    }
     let (cmd, read): (_, ArtReader) = match art_command(mime) {
         Some(IMPORT_EPS) => (IMPORT_EPS, read_eps),
         Some(IMPORT_EMF) => (IMPORT_EMF, read_emf),

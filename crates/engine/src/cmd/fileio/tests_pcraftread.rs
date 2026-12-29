@@ -11,6 +11,35 @@ use vectorcraft_doc::{NodeId, NodeKind};
 
 include!("../../tests/support/cmd/fileio/tests_pcraftread_import.rs");
 
+#[test]
+fn a_build_without_drawings_refuses_layered_files_even_as_images() {
+    formats::WITHOUT_DRAWINGS.set(true);
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let psd = tests_psdread::clipped_psd();
+    let bundle = Bundle::new(vec![plain([255, 0, 0, 255], 1.)]).bytes();
+    let mut accepted = Vec::new();
+    for (name, bytes) in [("art.psd", psd), ("art.pcraft", bundle)] {
+        let p = json!({"name": name, "dataBase64": vectorcraft_format::base64_encode(&bytes)});
+        assert!(!reads(detect(name, &bytes).unwrap()));
+        for cmd in ["file.place", "file.place.info", "document.psdInfo"] {
+            if s.execute(cmd, &p).is_ok() {
+                accepted.push((name, cmd));
+            }
+        }
+        if FileBytes::Shared(&std::sync::Arc::new(bytes.clone())).raster_image().is_ok() {
+            accepted.push((name, "shared image"));
+        }
+        if raster_image(&bytes).is_ok() {
+            accepted.push((name, "borrowed image"));
+        }
+        if texture_image(&bytes).is_ok() {
+            accepted.push((name, "texture"));
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}
+
 /// Place `file` (named `art.pcraft`) in a new document: the reply and the placed image's (natural
 /// width in points, its stored pixels).
 fn place(file: &[u8]) -> (Value, f64, image::DynamicImage) {

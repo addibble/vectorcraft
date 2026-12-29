@@ -43,6 +43,9 @@ const MITER_LIMITS: &str = "miter limits are left out: mitered corners open agai
 /// Encode `doc` as CMX: one file with a page for the chosen artboard (default the first), or with
 /// `use_artboards` a page for each chosen artboard (default all), in the order they are chosen.
 pub(super) fn encode(doc: &Document, f: &super::Format, p: &Value, use_artboards: Option<bool>) -> Result<Encoded> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let pick: ArtboardPick = super::encode::options(f, p)?;
     let n = doc.artboards.len();
     let boards = match use_artboards {

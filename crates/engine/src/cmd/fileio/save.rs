@@ -50,10 +50,15 @@ pub fn template_filters(first: &str) -> Vec<(&'static str, &'static [&'static st
     filters(TEMPLATE_FORMATS, first)
 }
 
+/// AIT uses the AI writer but can only be saved as a template.
+fn has_writer(f: &Format) -> bool {
+    super::formats::writes(f) || f.id == "ait" && super::formats::drawings()
+}
+
 /// One filter per format of `ids`, `first` leading; none when `first` names none of them.
 fn filters(ids: &[&str], first: &str) -> Vec<(&'static str, &'static [&'static str])> {
-    let Some(first) = format_for_name(first).or_else(|| format(first)).filter(|f| ids.contains(&f.id)) else { return vec![] };
-    let mut v: Vec<&'static Format> = ids.iter().filter_map(|id| format(id)).collect();
+    let Some(first) = format_for_name(first).or_else(|| format(first)).filter(|f| ids.contains(&f.id) && has_writer(f)) else { return vec![] };
+    let mut v: Vec<&'static Format> = ids.iter().filter_map(|id| format(id)).filter(|f| has_writer(f)).collect();
     v.sort_by_key(|f| f.id != first.id);
     v.into_iter().map(|f| (f.label, &f.extensions[..1])).collect()
 }
@@ -242,6 +247,7 @@ pub fn dialog_folder(path: &str) -> Option<String> {
 /// A save format by id or extension, or why it isn't one.
 fn save_format_of(f: &str) -> std::result::Result<&'static Format, String> {
     match format(f) {
+        Some(f) if !has_writer(f) && (SAVE_FORMATS.contains(&f.id) || TEMPLATE_FORMATS.contains(&f.id)) => Err(super::left_out().to_string()),
         Some(f) if SAVE_FORMATS.contains(&f.id) => Ok(f),
         Some(f) if TEMPLATE_FORMATS.contains(&f.id) => {
             Err(format!("Save writes {}, not {}: use file.saveAsTemplate to write it", SAVE_FORMATS.join(", "), f.label))
@@ -284,6 +290,7 @@ pub fn save_plan(s: &Session, mode: SaveMode, p: &Value) -> Result<SavePlan> {
     let format = match (mode, str_param(p, "format"), path.as_deref().and_then(format_for_name)) {
         // `.ait` when the format or else the path's extension names it; else a native template.
         (SaveMode::Template, f, by_name) => match f.map_or(by_name, format).filter(|f| TEMPLATE_FORMATS.contains(&f.id)) {
+            Some(f) if !has_writer(f) => return Err(super::left_out()),
             Some(f) => f,
             None => checked(cmd, "template")?,
         },
@@ -1189,6 +1196,9 @@ pub const ART_PAGE_NEEDS_PDF: &str = "pdfCompatible: false needs the artboards t
 /// `pdfCompatible: false` is refused, and so is an older version, which only the editing copy holds.
 /// `None` when `p` asks for the artboards or for a legacy version 7 `.ai` file.
 pub(super) fn encode_ai_art_page(cmd: &str, f: &Format, doc: &Document, p: &Value, base: LinkBase<'_>) -> Result<Option<Encoded>> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     if super::encode::use_artboards(cmd, p)? != Some(false) || super::legacy_ai::wanted(cmd, f, p)? {
         return Ok(None);
     }
@@ -1210,6 +1220,9 @@ pub(super) fn encode_ai_art_page(cmd: &str, f: &Format, doc: &Document, p: &Valu
 /// content (`pdfCompatible: false`), or legacy version 7 `.ai` files (`aiVersion: "7"`). The
 /// document's links are looked for from `base`.
 pub(super) fn encode_ai(cmd: &str, f: &Format, doc: &Document, p: &Value, base: LinkBase<'_>) -> Result<Encoded> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     if super::legacy_ai::wanted(cmd, f, p)? {
         return super::legacy_ai::encode(cmd, f, doc, p, base);
     }
@@ -2083,9 +2096,7 @@ fn format_options(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "file.formatOptions";
     let st = s.active();
     let id = str_param(p, "format").or(st.map(|d| d.format)).unwrap_or("vectorcraft");
-    let f = format(id)
-        .filter(|f| f.write || SAVE_FORMATS.contains(&f.id) || TEMPLATE_FORMATS.contains(&f.id))
-        .ok_or_else(|| bad(C, format!("`{id}` is no writable format (see document.formats)")))?;
+    let f = format(id).filter(|f| has_writer(f)).ok_or_else(|| bad(C, format!("`{id}` is no writable format (see document.formats)")))?;
     // A document not yet saved as a native file starts from the native options used last.
     let mut saved = st.filter(|d| d.format == f.id).map(remembered_save_options).filter(|m| !m.is_empty()).or_else(|| {
         let mut last = s.prefs.native_save_options.clone();
@@ -2100,7 +2111,7 @@ fn format_options(s: &mut Session, p: &Value) -> Result<Value> {
     // A native save compresses as Use Compression says, unless told otherwise.
     let prefs = with_compression_pref(&s.prefs, &json!({}));
     let native = matches!(f.id, "vectorcraft" | "template");
-    let mut v = f.to_json();
+    let mut v = super::formats::description(f);
     if let Some(options) = v["options"].as_object_mut() {
         for (name, o) in options.iter_mut() {
             let default = prefs.get(name).filter(|_| native).unwrap_or(&o["default"]);
@@ -2140,8 +2151,12 @@ fn format_options(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
-    v["saveFormats"] =
-        SAVE_FORMATS.iter().filter_map(|id| format(id)).map(|f| json!({"id": f.id, "label": f.label, "extensions": f.extensions})).collect();
+    v["saveFormats"] = SAVE_FORMATS
+        .iter()
+        .filter_map(|id| format(id))
+        .filter(|f| has_writer(f))
+        .map(|f| json!({"id": f.id, "label": f.label, "extensions": f.extensions}))
+        .collect();
     Ok(v)
 }
 
@@ -2206,7 +2221,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Format Options",
             [],
             None,
-            "{format?: a writable format id or ait (default: the document's own)} → {id, label, extensions, mime, read, write, raster, options: {name: {type, default, description, value}}, saveFormats: [{id, label, extensions}]}; value = the document's option as last saved in that format, else (native, for a document not yet saved as one) as the last native save used it, else the default (EPS: useArtboards is true when the last save named artboards without it, and range then names them)",
+            "{format?: a format this build writes or ait with drawing-formats (default: the document's own)} → {id, label, extensions, mime, read, write, raster, options: {name: {type, default, description, value}}, saveFormats: [{id, label, extensions}]} for this build. value = the document's option as last saved in that format, else (native, for a document not yet saved as one) as the last native save used it, else the default (EPS: useArtboards is true when the last save named artboards without it, and range then names them)",
             always,
             format_options
         ),

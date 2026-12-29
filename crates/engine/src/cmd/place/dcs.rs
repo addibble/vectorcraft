@@ -91,6 +91,9 @@ fn header_ended(ps: &[u8]) -> bool {
 /// DCS file `bytes`, read from `path` (when there is one: plate files of their own are found in its
 /// folder), with every plate.
 pub(crate) fn read(bytes: &[u8], path: Option<&str>) -> Result<DcsArt> {
+    if !fileio::DRAWING_FORMATS {
+        return Err(fileio::left_out());
+    }
     let dcs = vectorcraft_eps::dcs::read(bytes).ok_or_else(|| EngineError::Other("not a DCS file".into()))?;
     let mut files = vec![];
     let mut file = |name: &str| plate_file(path, name, &mut files);

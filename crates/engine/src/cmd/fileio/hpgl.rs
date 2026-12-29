@@ -17,6 +17,9 @@ const C: &str = "document.export";
 
 /// Reads a plot file in order, one on disk through a window that moves along with it.
 pub(super) fn read(file: Source<'_>, _: &Reading<'_>) -> Result<Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let i = vectorcraft_cad::hpgl::import_file(file).map_err(|e| match e {
         ReadError::Source(e) => e.into(),
         ReadError::Plot(why) => EngineError::Other(why),
@@ -184,6 +187,9 @@ fn boards(doc: &Document, p: &Value, use_artboards: Option<bool>) -> Result<(Vec
 /// Encode `doc` as HP-GL: a plot of the chosen artboard (default the first), or with
 /// `use_artboards` one plot per chosen artboard (default all), with one pen numbering for them all.
 pub(super) fn encode(doc: &Document, p: &Value, use_artboards: Option<bool>) -> Result<Encoded> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let opts = parse(p)?;
     let (boards, regions) = boards(doc, p, use_artboards)?;
     let plots = vectorcraft_cad::hpgl::export_regions(doc, &opts, &regions).map_err(|e| bad(C, e))?;

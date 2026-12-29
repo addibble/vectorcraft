@@ -10,6 +10,9 @@ use super::{affinity, file_name, pcraftread};
 
 /// Reads an Affinity document, or its embedded preview when only that reads.
 pub(super) fn read_affinity(file: Source<'_>, reading: &Reading<'_>) -> Result<Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let mut inks = None;
     let import = || affinity::import(&file_name(reading.name), file);
     let read = importing_drawing(&mut inks, reading.through, import)?;
@@ -19,6 +22,9 @@ pub(super) fn read_affinity(file: Source<'_>, reading: &Reading<'_>) -> Result<R
 /// Reads a `.pcraft` document as its full-size image, combined layers, or preview.
 /// Adds a warning when the selected preview and canvas differ in size.
 pub(super) fn read_pcraft(file: Source<'_>, reading: &Reading<'_>) -> Result<Read> {
+    if !super::DRAWING_FORMATS {
+        return Err(super::left_out());
+    }
     let (mut img, untagged_rgb) = pcraftread::image_of(file)?;
     // A profile named in the manifest suppresses the missing-profile prompt.
     // An embedded image profile can still trigger a mismatch prompt.
