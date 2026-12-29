@@ -72,6 +72,9 @@ optional fields. A host that sends none of them gets the contract's behavior.
 | `vectorcraft:failed` | app → host | `error` | the app couldn't start or gave up on its graphics, or a message from the host was refused |
 | `vectorcraft:configure` | host → app | `hide`, `hideMenus`, `hideMark`, `emptyMessage`, `emptyLink`, `saveOnClose` | fit the app to a host that manages files itself |
 | `vectorcraft:emptyLink` | app → host | none | the user clicked the empty window's link |
+| `vectorcraft:taskBar` | host → app | `actions` (array of `{id, label, icon?, when, linked?, enabled?}`) | the host page's own buttons on the Contextual Task Bar, for the selections `when` names |
+| `vectorcraft:taskBarAction` | app → host | `id`, `selection` (array of numbers) | the user clicked action `id`, with these objects selected |
+| `vectorcraft:selection` | app → host | `ids` (array of numbers) | the selected objects changed (the active document's; none with no document open) |
 
 - **Opening.** `bytes` is an `ArrayBuffer` or a `Uint8Array`. VectorCraft reads bytes, so `ready`
   says `file: false`: a `vectorcraft:open` with `file` (a `File` or `Blob`), even beside `bytes`,
@@ -200,6 +203,35 @@ ignored. Send it after `ready`, and again whenever the host's needs change.
 The host can close a document and throw its changes away without a question, such as when it replaces the document with a
 newer copy: `window.vectorcraft.execute("file.close", {index, discard: true})`, `index` defaulting to the active document.
 A question open about that document ends, and a Close All or Quit goes on.
+
+## The page's own buttons and marks
+
+These messages let the page put
+its own buttons on the Contextual Task Bar, the floating bar under the selection, for actions the
+page runs itself.
+
+**`vectorcraft:taskBar`** gives the page's actions, `{ actions: [{ id, label, icon?, when, linked?, enabled? }] }`, at most 16. Each message replaces the last list whole; an empty array clears it.
+
+- `id` (1 to 100 characters) is the page's name for the action, unique in the list.
+- `label` (1 to 60 characters) is what the button says, already in the user's language.
+- `icon` (optional, up to 64 characters) names one of VectorCraft's icons; a name it doesn't have draws the label alone.
+- `when` is `image` (one image selected, with the Selection, Direct Selection or Group Selection tool) or `clipGroup` (one clip group selected). Never with the Artboard tool.
+- `linked` (optional, default `false`) shows the action only for a linked picture: the image itself, or the one image a clip group holds directly.
+- `enabled` (optional, default `true`): a disabled action is drawn dimmed and doesn't click. Send the list again to turn it on.
+
+The actions come after the bar's own, before the Fill and Stroke chips. They are not commands, so
+`hide` doesn't touch them. A page that hides `window.taskBar` keeps the user from hiding the bar and
+its actions with it: More Options' Hide Bar still shows (the framework's own row) but does nothing. A message of
+any other shape is refused with `vectorcraft:failed`, and nothing changes; fields it doesn't name are
+ignored.
+
+**`vectorcraft:taskBarAction`** tells the host an action was clicked: `{ id, selection }`, the
+objects selected when it was, by the ids `document.inspect` and `select.set` use. VectorCraft runs
+nothing itself.
+
+**`vectorcraft:selection`** tells the host whenever the selected objects change, `{ ids }`: the
+active document's, `[]` while none is open, the first one after the first frame. Selecting a path's
+anchors alone doesn't change it.
 
 ## Add document fonts for this session
 

@@ -2,6 +2,8 @@
 //! browser types so they are tested natively. The contract's own messages (who is heard, a file's name and bytes) are
 //! `craft-web-host`'s.
 
+pub mod page;
+
 /// The longest title a document's tab is given.
 pub const MAX_TITLE_CHARS: usize = 200;
 

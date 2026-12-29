@@ -102,6 +102,8 @@ mod bridge {
     use crate::protocol::{self, Field};
     use crate::web::Inbox;
 
+    mod page;
+
     thread_local! {
         /// The connected bridge, for the saves, whose service is a plain function ([`page_save`]).
         static ACTIVE: RefCell<Option<Bridge>> = const { RefCell::new(None) };
@@ -116,6 +118,8 @@ mod bridge {
         saves: Saves,
         /// The `title` of the latest open heard, for the open `Host` delivers after it.
         titles: RefCell<protocol::TitleSlot>,
+        /// The page's own buttons and marks.
+        page: page::Page,
     }
 
     /// The page hosting VectorCraft, kept across graphics restarts.
@@ -164,6 +168,8 @@ mod bridge {
             let bridge = self.clone();
             self.channel().listen(&["host", "open", "configure", "saved", "save-failed"], move |kind, data| bridge.hear(kind, data));
             let bridge = self.clone();
+            self.channel().listen(&page::KINDS, move |kind, data| bridge.hear(kind, data));
+            let bridge = self.clone();
             self.host().listen(move |message| match message {
                 Message::Open { name, data } => bridge.open(name.as_deref(), &data),
                 Message::AttachPdf { name, .. } => {
@@ -197,7 +203,10 @@ mod bridge {
                 "open" => self.hear_open(data),
                 "configure" => self.hear_configure(data),
                 "saved" => protocol::saved(field(data, "id")).map(|id| self.state.saves.answer(id, Ok(()))),
-                _ => protocol::save_failed(field(data, "id"), field(data, "error")).map(|(id, why)| self.state.saves.answer(id, Err(why))),
+                "save-failed" => {
+                    protocol::save_failed(field(data, "id"), field(data, "error")).map(|(id, why)| self.state.saves.answer(id, Err(why)))
+                }
+                _ => self.hear_page(kind, data),
             };
             match heard {
                 Ok(()) => self.wake(),
@@ -331,6 +340,7 @@ mod bridge {
                 page.empty_link = c.empty_link;
                 page.save_on_close = c.save_on_close;
             }
+            self.apply_page(app);
             host_page::settle_saves(app);
         }
 

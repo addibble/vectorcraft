@@ -633,6 +633,7 @@ impl eframe::App for WebShell {
             if let Some(bridge) = &self.host.bridge {
                 bridge.report_dirty(app);
                 bridge.report_link(app);
+                bridge.report_page(app);
             }
         }
         // Type laid out in this frame may have asked for host faces: the next frame fetches them,

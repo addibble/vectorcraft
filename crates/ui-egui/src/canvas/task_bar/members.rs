@@ -43,6 +43,8 @@ pub(super) struct Shown {
     lock: (String, bool),
     /// Whether Connect or Join can run for the current selection.
     join: bool,
+    /// The buttons of the page that runs the app.
+    page: Vec<crate::host_page::task_bar::Action>,
     /// A generation of every value the members show ([`generation`]).
     values: u64,
     /// Whether a Fill or Stroke chip opens its color palette at the chip (Task Bar Fill and Stroke Popovers).
@@ -76,11 +78,12 @@ impl Shown {
             offer.chips.contains(&chip).then(|| (digest(), mixed, color_key(), app.session.fill_active, palettes))
         };
         let painted = (pictured(Chip::Fill, &fill, fill_mixed), pictured(Chip::Stroke, &stroke, stroke_mixed));
-        let values = generation(ctx, "task-bar", (offered, painted, lock.clone(), join, type_shown, crate::i18n::current()));
+        let page = crate::host_page::task_bar::offered(app);
+        let values = generation(ctx, "task-bar", (offered, page.clone(), painted, lock.clone(), join, type_shown, crate::i18n::current()));
         let live = (offer.fonts && previewing_type(app)) || task_bar_paint_popover_open(app);
         #[cfg(test)]
         let live = live || runs::every_pass();
-        Shown { fill, stroke, mixed, lock, join, values, palettes, live }
+        Shown { fill, stroke, mixed, lock, join, page, values, palettes, live }
     }
 }
 
@@ -259,6 +262,7 @@ fn row(p: &mut MembersProps<'_>, ui: &mut Ui) -> bool {
             }
         }
     }
+    crate::host_page::task_bar::show(app, ui, &shown.page);
     // Type's font family, font style and Font Size, which act as the Character panel's do: on the
     // characters a Type tool selects, else on the selected type.
     if offer.fonts {

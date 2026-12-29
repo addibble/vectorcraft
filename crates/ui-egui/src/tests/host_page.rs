@@ -12,6 +12,7 @@ use vectorcraft_engine::Session;
 
 use super::panel_harness::Panel;
 use super::taskbar::offer;
+use crate::host_page::task_bar::{self, Action, When};
 use crate::host_page::{hides, settle_saves};
 use crate::{Services, VectorcraftApp, canvas};
 
@@ -721,6 +722,49 @@ fn pictures(dir: &crate::tests_folder::Folder) -> (VectorcraftApp, [u64; 4]) {
     }
     app.run("tool.select", json!({"tool": "selection"})).unwrap();
     (app, [found[0].0, found[1].0, found[0].1, found[1].1])
+}
+
+fn action(id: &str, when: When, linked: bool, enabled: bool) -> Action {
+    Action { id: id.into(), label: format!("Do {id}"), icon: None, when, linked, enabled }
+}
+
+#[test]
+fn the_pages_task_bar_actions_show_for_the_selections_they_name() {
+    let dir = crate::tests_folder::Folder::new("ui-host-page-task-bar");
+    let (mut app, [linked, embedded, linked_group, embedded_group]) = pictures(&dir);
+    app.host_page.task_bar =
+        vec![action("crop", When::Image, false, true), action("subject", When::Image, true, true), action("frame", When::ClipGroup, true, true)];
+    let shown = |app: &mut VectorcraftApp, ids: &[u64]| -> Vec<String> {
+        app.run("select.set", json!({"ids": ids})).unwrap();
+        task_bar::offered(app).into_iter().map(|a| a.id).collect()
+    };
+    assert_eq!(shown(&mut app, &[embedded]), ["crop"]);
+    assert_eq!(shown(&mut app, &[linked]), ["crop", "subject"]);
+    assert_eq!(shown(&mut app, &[linked_group]), ["frame"]);
+    assert!(shown(&mut app, &[embedded_group]).is_empty(), "its picture is not linked");
+    assert!(shown(&mut app, &[linked, embedded]).is_empty(), "two objects");
+    let path = app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 30, "height": 30})).unwrap()["id"].as_u64().unwrap();
+    assert!(shown(&mut app, &[path]).is_empty());
+    app.run("tool.select", json!({"tool": "artboard"})).unwrap();
+    assert!(shown(&mut app, &[linked]).is_empty(), "the Artboard tool's bar is about artboards");
+}
+
+#[test]
+fn a_click_on_the_pages_action_is_noted_with_the_selection_and_runs_nothing() {
+    let dir = crate::tests_folder::Folder::new("ui-host-page-task-bar-click");
+    let (mut app, [linked, ..]) = pictures(&dir);
+    app.run("select.set", json!({"ids": [linked]})).unwrap();
+    let revision = app.session.active().unwrap().revision;
+    super::taskbar::on_canvas(&mut app, |rig| {
+        assert!(rig.target("Do crop").is_none());
+        // Sent while the bar shows: the bar draws it at once.
+        rig.app().host_page.task_bar = vec![action("off", When::Image, false, false), action("crop", When::Image, false, true)];
+        let off = rig.target("Do off").expect("a disabled action is drawn");
+        assert!(rig.fx.tree().is_disabled_key(off.node));
+        rig.click("Do crop");
+    });
+    assert_eq!(app.host_page.task_bar_clicked, [("crop".to_string(), vec![vectorcraft_doc::NodeId(linked)])]);
+    assert_eq!(app.session.active().unwrap().revision, revision);
 }
 
 /// The page's reason for refusing one document's save outlives another document's good save.

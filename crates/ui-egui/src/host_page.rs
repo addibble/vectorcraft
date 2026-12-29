@@ -18,6 +18,8 @@ use craft::ui::display::Text;
 
 use crate::VectorcraftApp;
 
+pub mod task_bar;
+
 /// The page's settings, and what it has yet to hear.
 #[derive(Default)]
 pub struct HostPage {
@@ -41,6 +43,10 @@ pub struct HostPage {
     arriving: Vec<(String, Option<String>)>,
     /// The saves handed to the page, shared with the code that posts them.
     pub saves: Saves,
+    /// The page's buttons on the Contextual Task Bar.
+    pub task_bar: Vec<task_bar::Action>,
+    /// The clicks on them that the page has yet to hear of.
+    pub task_bar_clicked: Vec<task_bar::Click>,
     /// The documents whose last save the page could not store, by uid, and why.
     refused: std::collections::HashMap<u64, String>,
 }
