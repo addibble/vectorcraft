@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use vectorcraft_ui_egui::host_page::badges::HostBadge;
 use vectorcraft_ui_egui::host_page::panels::{HostButton, HostItem, HostListItem, HostPanel, HostPanelAnchor, Tone};
 use vectorcraft_ui_egui::host_page::task_bar::{Action, When};
 
@@ -305,6 +306,101 @@ pub fn room_for_panel(known: bool, count: usize) -> Result<(), String> {
     if known || count < MAX_PANELS { Ok(()) } else { Err(format!("vectorcraft:panel: at most {MAX_PANELS} panels; close one first")) }
 }
 
+/// The largest whole number a JavaScript number holds exactly: the most an id can be.
+const MAX_ID: f64 = 9_007_199_254_740_991.0;
+
+/// A `vectorcraft:masks`: one image's opacity mask shown tinted, or none.
+#[derive(Debug, PartialEq)]
+pub enum MasksMessage {
+    Show { image: u64 },
+    Clear,
+}
+
+/// Check a `vectorcraft:masks` the bridge accepted: `{ clear: true }`, or `{ image }`, an object's
+/// id (a whole number). Whether `image` is an image is the app's to say. The error is the text of
+/// the `vectorcraft:failed` reply, and nothing changes.
+pub fn masks(clear: Field<bool>, image: Field<f64>) -> Result<MasksMessage, String> {
+    match clear {
+        Field::Given(true) => return Ok(MasksMessage::Clear),
+        Field::Wrong => return Err("vectorcraft:masks's `clear` is a boolean".to_string()),
+        _ => {}
+    }
+    match image {
+        Field::Given(n) if n.is_finite() && n.fract() == 0.0 && (0.0..=MAX_ID).contains(&n) => Ok(MasksMessage::Show { image: n as u64 }),
+        _ => Err("vectorcraft:masks needs `image`, an image's id (a whole number)".to_string()),
+    }
+}
+
+/// The most badges a page puts on artboards (the most artboards a document has), and the longest
+/// tooltip.
+pub const MAX_BADGES: usize = 1000;
+pub const MAX_BADGE_TOOLTIP_CHARS: usize = 500;
+
+/// A `vectorcraft:artboardBadges` badge's fields as the page sent them.
+#[derive(Debug, Default)]
+pub struct BadgeFields {
+    pub artboard: Field<f64>,
+    pub icon: Field<String>,
+    pub tooltip: Field<String>,
+}
+
+/// A string field of at most `max_chars` characters, `units` UTF-16 code units long in the page:
+/// copied out of it only when it can be that short (a character is one unit or two), so a huge
+/// one is refused without being copied. Its characters are the field's check to count.
+pub fn bounded_text(units: u32, max_chars: usize, copy: impl FnOnce() -> Option<String>) -> Field<String> {
+    if units as usize > max_chars.saturating_mul(2) {
+        return Field::Wrong;
+    }
+    copy().map_or(Field::Wrong, Field::Given)
+}
+
+/// A `vectorcraft:artboardBadges`: the badges, and the document it names.
+#[derive(Debug, PartialEq)]
+pub struct BadgesMessage {
+    /// The document's uid, as `document.inspect` gives it (`None`: the one in front).
+    pub uid: Option<u64>,
+    pub badges: Vec<HostBadge>,
+}
+
+/// Check a `vectorcraft:artboardBadges` the bridge accepted: `uid`, when given, a document's (a
+/// whole number), and `badges` an array (`None`: not one, or longer than [`MAX_BADGES`]) of
+/// `{ artboard, icon?, tooltip }`: `artboard` an artboard's id, each named once, `icon` at most
+/// [`MAX_ACTION_ICON_CHARS`] characters, `tooltip` 1 to [`MAX_BADGE_TOOLTIP_CHARS`]. The list
+/// replaces the page's last whole; an empty one clears it. Whether `uid` is an open document's is
+/// the app's to say. The error is the text of the `vectorcraft:failed` reply, and nothing changes.
+pub fn artboard_badges(uid: Field<f64>, badges: Option<Vec<BadgeFields>>) -> Result<BadgesMessage, String> {
+    let uid = match uid {
+        Field::Absent => None,
+        Field::Given(n) if n.is_finite() && n.fract() == 0.0 && (0.0..=MAX_ID).contains(&n) => Some(n as u64),
+        _ => return Err("vectorcraft:artboardBadges' `uid` is a document's uid (a whole number)".to_string()),
+    };
+    let Some(badges) = badges.filter(|b| b.len() <= MAX_BADGES) else {
+        return Err(format!("vectorcraft:artboardBadges needs `badges`, an array of at most {MAX_BADGES} {{ artboard, icon?, tooltip }}"));
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(badges.len());
+    for (i, f) in badges.into_iter().enumerate() {
+        let artboard = match f.artboard {
+            Field::Given(n) if n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&n) => n as u32,
+            _ => return Err(format!("vectorcraft:artboardBadges' badge {i} needs `artboard`, an artboard's id (a whole number)")),
+        };
+        if !seen.insert(artboard) {
+            return Err(format!("vectorcraft:artboardBadges: artboard {artboard} is there twice"));
+        }
+        let icon = match f.icon {
+            Field::Absent => None,
+            Field::Given(v) if v.chars().count() <= MAX_ACTION_ICON_CHARS => Some(v).filter(|v| !v.trim().is_empty()),
+            _ => return Err(format!("vectorcraft:artboardBadges' badge {i}: `icon` is a string of at most {MAX_ACTION_ICON_CHARS} characters")),
+        };
+        let tooltip = match f.tooltip {
+            Field::Given(v) if !v.trim().is_empty() && v.chars().count() <= MAX_BADGE_TOOLTIP_CHARS => v,
+            _ => return Err(format!("vectorcraft:artboardBadges' badge {i} needs `tooltip`, a string of 1 to {MAX_BADGE_TOOLTIP_CHARS} characters")),
+        };
+        out.push(HostBadge { artboard, icon, tooltip });
+    }
+    Ok(BadgesMessage { uid, badges: out })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,5 +618,64 @@ mod tests {
         assert_eq!(read(serde_json::json!("trash-2")).unwrap().icon.as_deref(), Some("trash-2"));
         assert!(read(serde_json::json!(3)).unwrap_err().contains("`icon`"));
         assert!(read(serde_json::json!("")).unwrap_err().contains("`icon`"));
+    }
+
+    #[test]
+    fn reads_masks_and_refuses_the_wrong_shape() {
+        assert_eq!(masks(Field::Given(true), Field::Absent), Ok(MasksMessage::Clear));
+        assert_eq!(masks(Field::Absent, Field::Given(12.0)), Ok(MasksMessage::Show { image: 12 }));
+        assert!(masks(Field::Wrong, Field::Given(12.0)).unwrap_err().contains("`clear`"));
+        for image in [Field::Absent, Field::Wrong, Field::Given(1.5), Field::Given(-1.0), Field::Given(f64::NAN)] {
+            assert!(masks(Field::Absent, image).unwrap_err().contains("`image`"));
+        }
+    }
+
+    #[test]
+    fn reads_artboard_badges_and_refuses_the_wrong_shape() {
+        let badge = |artboard: Field<f64>, icon: Field<String>, tooltip: Field<String>| BadgeFields { artboard, icon, tooltip };
+        let good = || badge(Field::Given(7.0), Field::Given("sparkles".into()), Field::Given("Queued".into()));
+        let artboard_badges = |badges| artboard_badges(Field::Absent, badges).map(|m| m.badges);
+        assert_eq!(artboard_badges(Some(vec![])), Ok(vec![]), "an empty list clears them");
+        assert_eq!(artboard_badges(Some(vec![good()])), Ok(vec![HostBadge { artboard: 7, icon: Some("sparkles".into()), tooltip: "Queued".into() }]));
+        assert!(artboard_badges(None).unwrap_err().contains("`badges`"));
+        assert!(artboard_badges(Some((0..=MAX_BADGES).map(|_| good()).collect())).unwrap_err().contains("at most"));
+        assert!(artboard_badges(Some(vec![good(), good()])).unwrap_err().contains("twice"));
+        for n in [Field::Absent, Field::Wrong, Field::Given(1.5), Field::Given(-1.0), Field::Given(f64::NAN), Field::Given(f64::INFINITY)] {
+            assert!(artboard_badges(Some(vec![badge(n, Field::Absent, Field::Given("Queued".into()))])).unwrap_err().contains("`artboard`"));
+        }
+        for icon in [Field::Wrong, Field::Given("i".repeat(MAX_ACTION_ICON_CHARS + 1))] {
+            assert!(artboard_badges(Some(vec![badge(Field::Given(7.0), icon, Field::Given("Queued".into()))])).unwrap_err().contains("`icon`"));
+        }
+        for tip in [Field::Absent, Field::Wrong, Field::Given(" ".into()), Field::Given("t".repeat(MAX_BADGE_TOOLTIP_CHARS + 1))] {
+            assert!(artboard_badges(Some(vec![badge(Field::Given(7.0), Field::Absent, tip)])).unwrap_err().contains("`tooltip`"));
+        }
+    }
+
+    /// A string that can't be short enough is refused by its length in the page, never copied out
+    /// of it; one that might be (a character is one UTF-16 unit or two) is copied.
+    #[test]
+    fn a_string_too_long_for_its_field_is_never_copied() {
+        let copies = std::cell::Cell::new(0);
+        let copy = || {
+            copies.set(copies.get() + 1);
+            Some("ab".to_string())
+        };
+        assert!(matches!(bounded_text(4, 2, copy), Field::Given(_)));
+        for units in [5, u32::MAX] {
+            assert!(matches!(bounded_text(units, 2, copy), Field::Wrong));
+        }
+        assert_eq!(copies.get(), 1);
+    }
+
+    /// A badges message may name its document by uid, a whole number; without one it is for the
+    /// document in front.
+    #[test]
+    fn a_badges_message_may_name_its_document() {
+        let uid = |field| artboard_badges(field, Some(vec![])).map(|m| m.uid);
+        assert_eq!(uid(Field::Absent), Ok(None));
+        assert_eq!(uid(Field::Given(3.0)), Ok(Some(3)));
+        for wrong in [Field::Wrong, Field::Given(1.5), Field::Given(-1.0), Field::Given(f64::NAN)] {
+            assert!(uid(wrong).unwrap_err().contains("`uid`"));
+        }
     }
 }

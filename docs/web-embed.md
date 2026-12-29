@@ -77,6 +77,8 @@ optional fields. A host that sends none of them gets the contract's behavior.
 | `vectorcraft:selection` | app → host | `ids` (array of numbers) | the selected objects changed (the active document's; none with no document open) |
 | `vectorcraft:panel` | host → app | `id`, `title`, `anchor` (`taskBar` or `dock`), `content` (array of items); or `id` and `close: true` | a panel the host page fills, drawn with VectorCraft's widgets |
 | `vectorcraft:panelEvent` | app → host | `panel`, `id`, `kind` (`click` or `change`), `selection` (array of numbers, a click) or `value` (a change) | the user clicked a button or changed a field of a host panel |
+| `vectorcraft:masks` | host → app | `image`; or `clear: true` | the image's opacity mask shown as two tints over it, its white art red and the rest green, with the part of its frame it leaves empty |
+| `vectorcraft:artboardBadges` | host → app | `uid` (optional), `badges` (array of `{artboard, icon?, tooltip}`) | a small icon on each artboard named, its tooltip on hover |
 
 - **Opening.** `bytes` is an `ArrayBuffer` or a `Uint8Array`. VectorCraft reads bytes, so `ready`
   says `file: false`: a `vectorcraft:open` with `file` (a `File` or `Blob`), even beside `bytes`,
@@ -256,6 +258,16 @@ anchors alone doesn't change it.
 Ids are 1 to 100 characters and unique in the panel (a row's buttons within the row). Each click must have a unique event ID, including the combined `<row id>/<button id>` of a list button. Labels and titles are at most 100 characters. A page fills at most 8 panels. A message of any other shape is refused with `vectorcraft:failed`, and nothing changes; fields it doesn't name are ignored.
 
 **`vectorcraft:panelEvent`** tells the page what the user did: `{ panel, id, kind: "click", selection }` for a button (never a disabled one), with the objects selected then; `{ panel, id, kind: "change", value }` for a checkbox (its new boolean) or a text area (its text, each frame it changes and once more as it loses the keyboard).
+
+### An image's mask as tints
+
+**`vectorcraft:masks`** `{ image }` shows that image's opacity mask as two tints over it, drawn from the mask as it is now: the mask's white art red and its other art green, the rest clear. When the image is in a clip group, the tints cover the whole frame, the region the group clips to as the canvas clips it (its clip path's live effects reshape it; that path's own opacity or visibility changes nothing), and the part the picture as drawn (a distortion included) leaves empty is green whatever the mask has there. A hidden picture, or one in a hidden group or layer, has none. The tints are made again when the document changes; during a drag or a stroke the last ones stay, except that they are hidden while it moves the picture within its frame or reshapes the frame, until it ends. A host page uses it for a mask that doesn't clip, whose white and black art are two masks of its own: what to keep, and what to generate, which is always wherever the frame has no picture. There is one at a time; `{ clear: true }` takes it away; an `image` that isn't an image of the active document is refused. Nothing is the document's.
+
+### Badges on artboards
+
+**`vectorcraft:artboardBadges`** `{ uid?, badges: [{ artboard, icon?, tooltip }] }` puts a small icon in the top right corner of each artboard it names, whose tooltip says what the host page has under way there. `artboard` is the artboard's id, each named once, `icon` is one of the app's icons by name (a plain one when it is left out or the app has no such icon), and `tooltip` is a string of 1 to 500 characters, already in the user's language. A message holds the whole set, at most 1,000: it replaces the last one, and `[]` takes every badge away. It is applied once a frame, so one a later message supersedes before then gets no answer.
+
+Artboard ids are each document's own, so badges belong to one document: the one whose `uid` the message gives (as `document.inspect` reports it, a whole number), or without one the document active when the message is applied. A host that reads the document before it sends should name it, since another may be in front by then. The badges aren't drawn while another document is active, they come back with theirs, and they are gone once it closes (a document opened again is a new one, with a new `uid`: the host sends them again). A message with badges and a `uid` no open document has, or with none and no document open, is refused with `vectorcraft:failed`; one naming an artboard the document hasn't got is taken, and that badge isn't drawn. A badge takes no click or drag from the tool under it, and is left out of Presentation Mode. Nothing is the document's.
 
 ## Add document fonts for this session
 

@@ -18,6 +18,8 @@ use craft::ui::display::Text;
 
 use crate::VectorcraftApp;
 
+pub mod badges;
+pub mod masks;
 pub mod panels;
 pub mod task_bar;
 
@@ -50,6 +52,10 @@ pub struct HostPage {
     pub task_bar_clicked: Vec<task_bar::Click>,
     /// The panels the page fills.
     pub panels: panels::HostPanels,
+    /// The image whose opacity mask shows as tints, after its document's uid ([`masks`]).
+    pub masks: Option<(u64, vectorcraft_doc::NodeId)>,
+    /// The badges on artboards.
+    pub badges: badges::HostBadges,
     /// The documents whose last save the page could not store, by uid, and why.
     refused: std::collections::HashMap<u64, String>,
 }
@@ -213,6 +219,14 @@ pub(crate) fn show_empty_window(app: &mut VectorcraftApp, ui: &mut egui::Ui, ful
     let mut shown = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt("empty-window").layout(egui::Layout::top_down(egui::Align::Min)));
     if body(&mut shown) {
         app.host_page.empty_link_clicked = true;
+    }
+}
+
+/// The page's tints and badges over the art in one document window, under the selection's marks.
+pub(crate) fn show_marks(app: &VectorcraftApp, ui: &mut egui::Ui, space: &craft::ui::canvas::CanvasSpace) {
+    masks::draw(app, ui, ui.painter(), &space.view);
+    if app.ui.screen_mode < 3 {
+        badges::show(app, ui, space);
     }
 }
 

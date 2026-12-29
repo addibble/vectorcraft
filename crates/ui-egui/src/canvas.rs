@@ -633,6 +633,9 @@ fn show_body(
         }
     }
     guides::show(app, ui, space, win, kind);
+    if live {
+        crate::host_page::show_marks(app, ui, space);
+    }
     // The hollow Live Corners, the selection's marks, and the bounding box, Live Corners and shape widgets paint here
     // in that order, under the 3D handles and the bars. All of them are display only and are drawn after the tool host
     // has taken this frame's pointer event, from the document as the event leaves it.

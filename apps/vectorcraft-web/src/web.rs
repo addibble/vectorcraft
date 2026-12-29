@@ -537,6 +537,9 @@ impl eframe::App for WebShell {
             app.font_source_failed(&src, &reason);
         }
         app.tick(ctx);
+        if let Some(bridge) = &self.host.bridge {
+            bridge.mark(app);
+        }
         embed::logic(ctx, || app.close_decision());
         // A hidden tab runs no UI pass, but its control requests and the host's files still
         // change the documents here.

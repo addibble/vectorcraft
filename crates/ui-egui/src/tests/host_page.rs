@@ -16,6 +16,8 @@ use crate::host_page::task_bar::{self, Action, When};
 use crate::host_page::{hides, settle_saves};
 use crate::{Services, VectorcraftApp, canvas};
 
+mod badges;
+mod masks;
 mod panels;
 
 const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="10" height="10"/></svg>"#;
