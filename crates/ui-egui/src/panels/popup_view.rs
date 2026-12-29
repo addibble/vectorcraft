@@ -91,10 +91,10 @@ pub(crate) fn run<R>(app: &mut VectorcraftApp, params: &Value, work: impl FnOnce
 }
 
 /// The Panel menu button of a pop-up, with the menu `rows`.
-pub(crate) fn menu_button(ui: &mut Ui, rows: impl Fn() -> Vec<PanelRow>) {
+pub(crate) fn menu_button(app: &VectorcraftApp, ui: &mut Ui, rows: impl Fn() -> Vec<PanelRow>) {
     let button = IconButton::new(IconId::new("menu")).label(tl!("Panel menu")).popup(PopupKind::Menu).show(ui).response;
     Menu::new(tl!("Panel menu")).opened_by(&button, Trigger::Click).show(ui, |ui, _| {
-        PanelMenu::new(rows(), Vec::new()).show(ui);
+        PanelMenu::new(crate::host_page::offered_rows(app, rows()), Vec::new()).show(ui);
     });
 }
 

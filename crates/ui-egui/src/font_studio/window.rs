@@ -133,6 +133,7 @@ pub(super) struct Contents<'a> {
     pub(super) manual_preview: bool,
     /// Whether a folder dialog can open.
     pub(super) picks_folders: bool,
+    pub(super) show_open: bool,
     /// What the controls of the installed font show; `None` hides them.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) install: Option<install::Shown>,

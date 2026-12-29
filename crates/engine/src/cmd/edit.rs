@@ -32,7 +32,15 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             super::newdoc::file_new
         ),
-        cmd!("file.close", "Close", ["File"], Some("Cmd+W"), "{index?}", has_doc, file_close),
+        cmd!(
+            "file.close",
+            "Close",
+            ["File"],
+            Some("Cmd+W"),
+            "{index?, discard?: bool (the app closes the document without its unsaved changes and without asking about them, as Don't Save does)}",
+            has_doc,
+            file_close
+        ),
         cmd!("document.activate", "Activate Document", [], None, "{index}", always, doc_activate),
         cmd!(
             "document.move",

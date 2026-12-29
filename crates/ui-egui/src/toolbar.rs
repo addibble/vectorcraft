@@ -592,6 +592,7 @@ pub(crate) fn rail_version(app: &VectorcraftApp, ctx: &egui::Context, owner: &Ow
     }
     let mut key = MemoKey::new();
     inputs.key(&mut key);
+    (crate::host_page::hides(app, "window.editToolbar"), crate::host_page::hides(app, "help.commandPalette")).key(&mut key);
     match owner {
         Owner::Tools => {
             let show = app.ui.toolbar_show;
@@ -785,7 +786,7 @@ fn show_rail(app: &mut VectorcraftApp, ui: &mut Ui, owner: Owner, at: GroupAt, m
     // button of a toolbar made with New Toolbar.
     if own_bar {
         rail = rail.footer_scrolls().tear_off();
-        if !tools_panel {
+        if !tools_panel && !crate::host_page::hides(app, "window.editToolbar") {
             rail = rail.edit_toolbar(tl!("Edit Toolbar"));
         }
     }
@@ -1719,12 +1720,15 @@ fn search_and_edit_buttons(app: &VectorcraftApp, ui: &mut Ui, footer: RailFooter
     let wide = footer.columns > 1;
     let mut edit = None;
     let buttons = |ui: &mut Ui, _: &mut BodyCx<'_>| {
-        if wide {
+        if wide && !crate::host_page::hides(app, "help.commandPalette") {
             IconButton::command(IconId::new("search"), "help.commandPalette")
                 .label(tl!("Search commands"))
                 .tooltip(tl!("Search commands, tools, panels and effects"))
                 .selected(app.ui.palette_open)
                 .show(ui);
+        }
+        if crate::host_page::hides(app, "window.editToolbar") {
+            return;
         }
         edit = Some(
             IconButton::new(IconId::new("more"))

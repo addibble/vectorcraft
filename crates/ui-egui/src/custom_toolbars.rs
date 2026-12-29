@@ -917,6 +917,14 @@ impl CommandLook {
     }
 }
 
+fn offered(app: &VectorcraftApp, id: &str) -> bool {
+    if app.host_page.hidden.is_empty() {
+        return true;
+    }
+    let command = crate::keymap::command_of(id);
+    !crate::host_page::hides(app, id) && !crate::host_page::hides_run(app, &command.id, &command.params)
+}
+
 /// How each command button of the toolbar with id `id` looks now.
 pub(crate) fn command_looks(app: &mut VectorcraftApp, ui: &egui::Ui, id: u32) -> Vec<CommandLook> {
     let bar = app.ui.custom_toolbars.iter().find(|b| b.id == id);
@@ -928,6 +936,7 @@ pub(crate) fn command_looks(app: &mut VectorcraftApp, ui: &egui::Ui, id: u32) ->
     commands
         .into_iter()
         .zip(texts)
+        .filter(|(id, listed)| listed.is_some() || offered(app, id))
         .map(|(id, listed)| {
             let own = labels.get(&id).map(|l| shown_label(l));
             let text = items::button_text(&id, listed, one_list);
@@ -1053,7 +1062,14 @@ fn command_button(app: &VectorcraftApp, ui: &mut egui::Ui, bar: &str, look: &Com
         });
     }
     let (i, n) = place;
-    let moved = |at: usize| CommandRef::with_params("toolbar.addCommand", json!({ "command": look.id, "toolbar": bar, "at": at }));
+    let moved = |at: usize| {
+        // The command takes a position among all buttons, including ones the page hides.
+        let at = find(&app.ui, bar)
+            .filter(|b| b.commands.len() != n)
+            .and_then(|b| b.commands.iter().enumerate().filter(|(_, id)| offered(app, id)).nth(at))
+            .map_or(at, |(index, _)| index);
+        CommandRef::with_params("toolbar.addCommand", json!({ "command": look.id, "toolbar": bar, "at": at }))
+    };
     let removed = CommandRef::with_params("toolbar.removeCommand", json!({ "command": look.id, "toolbar": bar }));
     let renamed = CommandRef::with_params("toolbar.renameCommand", json!({ "command": look.id, "toolbar": bar }));
     Menu::context(look.name().to_string(), &row).opened_by(&response, Trigger::Context).show(ui, |ui, _| {

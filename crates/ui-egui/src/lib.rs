@@ -81,6 +81,7 @@ mod frame_rate;
 mod free_transform;
 pub mod graphics;
 pub mod hang_beacon;
+pub mod host_page;
 pub mod i18n;
 pub mod icon_data;
 pub mod icons;
@@ -396,6 +397,8 @@ pub struct VectorcraftApp {
     pub(crate) closing: Option<unsaved::Closing>,
     /// The closes put off until files being written in the background are done.
     pub(crate) close_waits: unsaved::Waiting,
+    /// What a page that runs the app has asked of it.
+    pub host_page: host_page::HostPage,
     /// What File › Reopen Closed Document needs beside the documents the session keeps.
     pub(crate) closed_docs: closed_docs::ClosedDocs,
     /// The Preferences window, while it is open.

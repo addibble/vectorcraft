@@ -314,7 +314,7 @@ pub(super) fn global_edit_row(app: &mut VectorcraftApp, ui: &mut Ui) {
 
 /// A Global Edit row with the popover state owned by its enclosing panel.
 pub(super) fn global_edit_row_with_flag(app: &mut VectorcraftApp, ui: &mut Ui, open: &mut bool) {
-    if !crate::menus::enabled(app, "select.globalEdit") {
+    if !super::offers_global_edit(app) {
         // The options do not open again with the row.
         *open = false;
         return;

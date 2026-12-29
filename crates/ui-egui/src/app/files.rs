@@ -49,7 +49,7 @@ impl VectorcraftApp {
             crate::file_asks::as_automated(self, automated, |app| {
                 let bytes = fileio::share_file(bytes);
                 if automated {
-                    io::open_page_file_reporting(app, &name, &bytes);
+                    crate::host_page::open_titled(app, &name, |app| io::open_page_file_reporting(app, &name, &bytes));
                 } else {
                     io::open_bytes_reporting(app, &name, &bytes);
                 }

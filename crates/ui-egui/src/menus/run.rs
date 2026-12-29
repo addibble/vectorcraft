@@ -1072,7 +1072,13 @@ fn run_ui_part7(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<Result<
         }
         // Closing asks Save / Don't Save / Cancel for modified documents first (`unsaved`).
         // Without an `index`, the current window closes: one of several views of a document closes
-        // without closing the document (Window › New Window).
+        // without closing the document (Window › New Window). `discard` closes the document with every window of it.
+        "file.close" if p.get("discard").is_some_and(|discard| !discard.is_null() && *discard != json!(false)) => {
+            opt_bool(p, "discard").and(opt_index(p, "index")).and_then(|i| {
+                let i = i.or_else(|| app.session.active_index()).ok_or("no document open")?;
+                crate::unsaved::close_discarding(app, i)
+            })
+        }
         "file.close" => match opt_index(p, "index") {
             Err(e) => Err(e),
             Ok(Some(i)) => crate::unsaved::close(app, i),

@@ -796,6 +796,8 @@ struct Own {
 pub struct Recovery {
     /// A store the host installed (the web's browser storage, tests): wins over folders.
     store: Option<Arc<dyn RecoveryStore>>,
+    /// The host's clock ([`Self::set_clock`]).
+    clock: Option<fn() -> i64>,
     /// The folder the desktop app keeps copies in when the `recoveryFolder` preference is empty.
     default_folder: Option<String>,
     own: Option<Own>,
@@ -834,9 +836,14 @@ impl Recovery {
         self.store = Some(store);
     }
 
+    /// The host's clock (Unix seconds), for a host that keeps no copies: a store has its own.
+    pub fn set_clock(&mut self, clock: fn() -> i64) {
+        self.clock = Some(clock);
+    }
+
     /// The installed host's clock, also available when the system clock is unavailable in WebAssembly.
     pub(crate) fn host_time(&self) -> Option<i64> {
-        self.store.as_deref().and_then(RecoveryStore::now)
+        self.store.as_deref().and_then(RecoveryStore::now).or_else(|| self.clock.map(|now| now()))
     }
 
     /// The folder copies go to while the `recoveryFolder` preference is empty (desktop; `None`:

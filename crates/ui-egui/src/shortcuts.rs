@@ -102,6 +102,9 @@ pub(crate) fn run_fired(app: &mut VectorcraftApp, ctx: &egui::Context, fired: &F
     {
         return;
     }
+    if crate::host_page::hides_run(app, &command.id, &command.params) {
+        return;
+    }
     // A palette pick of a dimmed result runs nothing and says why; one that ran, opened its dialog
     // or chose its tool is counted.
     let picked = fired.source == FireSource::Palette;
@@ -366,6 +369,7 @@ pub(crate) fn settings_on_a_mac(app: &mut VectorcraftApp, ctx: &egui::Context) {
     let chord = craft::keymap::Chord::new(Mods::CMD, craft::keymap::Key::Comma);
     if pressed
         && !is_shortcut(ctx, chord)
+        && !crate::host_page::hides(app, "edit.preferences")
         && let Err(e) = app.run("edit.preferences", json!({}))
     {
         app.status(e);

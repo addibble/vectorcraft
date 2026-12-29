@@ -14,7 +14,7 @@ use craft::ui::tabs::{DocumentTab, DocumentTabs, DocumentTabsEvent};
 /// [`view_tab_title`] for a document with one view.
 #[cfg(test)]
 pub(super) fn tab_title(d: &vectorcraft_engine::DocState, zoom: f64, outline: bool, print: Option<f64>) -> String {
-    view_tab_title(d, &view_tab_name(d, None, true), zoom, outline, print)
+    view_tab_title(d, &view_tab_name(d, None, None, true), zoom, outline, print)
 }
 
 /// A document tab's title: "Name* @ 66.67 % (RGB/Preview)", or while an opacity mask is edited
@@ -31,10 +31,11 @@ fn view_tab_title(d: &vectorcraft_engine::DocState, name: &str, zoom: f64, outli
 }
 
 /// The start of [`view_tab_title`], which an inactive document tab shows alone (#8582): "Name*",
-/// or for a view of a document with more than one view, "Name:2*"; the `*` only when `marked`.
-fn view_tab_name(d: &vectorcraft_engine::DocState, number: Option<u32>, marked: bool) -> String {
+/// or for a view of a document with more than one view, "Name:2*"; the `*` only when `marked`. A title `given` for the
+/// tab ([`crate::host_page::HostPage::title_of`]) stands in for the name.
+fn view_tab_name(d: &vectorcraft_engine::DocState, given: Option<&str>, number: Option<u32>, marked: bool) -> String {
     let number = number.map(|n| format!(":{n}")).unwrap_or_default();
-    format!("{}{number}{}", d.title(), if marked && d.is_dirty() { "*" } else { "" })
+    format!("{}{number}{}", given.map_or_else(|| d.title(), str::to_owned), if marked && d.is_dirty() { "*" } else { "" })
 }
 
 /// The title of window `w`, a view of document `d`: its prepared name with the view's zoom and Outline or Preview.
@@ -47,7 +48,7 @@ fn window_tab_title(app: &VectorcraftApp, w: crate::doc_windows::Win, d: &vector
 /// The title of window `w`'s tab and floating window ([`crate::doc_windows`]).
 pub(crate) fn document_window_title(app: &VectorcraftApp, w: crate::doc_windows::Win) -> Option<String> {
     let d = app.session.documents().get(w.0)?;
-    Some(window_tab_title(app, w, d, &view_tab_name(d, doc_windows::label(app, w), true)))
+    Some(window_tab_title(app, w, d, &view_tab_name(d, app.host_page.title_of(d), doc_windows::label(app, w), true)))
 }
 
 /// Runs command `id`, reporting its failure in the status line.
@@ -80,8 +81,11 @@ pub(crate) enum TabClose {
 
 /// What a close that a tab strip reports in this pass closes. The strip reports a middle click and a click on the × alike,
 /// so the button that came up tells them apart. Both come up in one pass only when they were held down together; the close
-/// is then the tab's own.
-fn tab_close(ui: &Ui) -> TabClose {
+/// is then the tab's own, as it is while the page that runs the app hides Close All.
+fn tab_close(app: &VectorcraftApp, ui: &Ui) -> TabClose {
+    if crate::host_page::hides(app, "file.closeAll") {
+        return TabClose::Window;
+    }
     ui.input(|i| {
         // Whether Shift was held as `wanted` came up, when it came up in this pass.
         let released = |wanted| {
@@ -146,15 +150,15 @@ fn empty_tab_menu(app: &VectorcraftApp, ui: &mut Ui, out: &craft::ui::tabs::Docu
     let any = !app.session.documents().is_empty();
     let (reopens, reopen) = (closed_docs::of_command(app, closed_docs::LAST).is_some(), closed_docs::tab_menu_label(app));
     let rows = [
-        (can_consolidate.then_some(TabCommand::Consolidate), consolidate.to_owned()),
-        (shown.map(TabCommand::Close), tl!("Close").to_owned()),
-        (any.then_some(TabCommand::CloseAll), tl!("Close All").to_owned()),
-        (reopens.then_some(TabCommand::Reopen), reopen),
-        (Some(TabCommand::New), tl!("New Document").to_owned()),
-        (Some(TabCommand::Open), tl!("Open Document").to_owned()),
+        ("window.arrange.consolidateAllWindows", can_consolidate.then_some(TabCommand::Consolidate), consolidate.to_owned()),
+        ("file.close", shown.map(TabCommand::Close), tl!("Close").to_owned()),
+        ("file.closeAll", any.then_some(TabCommand::CloseAll), tl!("Close All").to_owned()),
+        (closed_docs::LAST, reopens.then_some(TabCommand::Reopen), reopen),
+        ("file.newDialog", Some(TabCommand::New), tl!("New Document").to_owned()),
+        ("file.open", Some(TabCommand::Open), tl!("Open Document").to_owned()),
     ];
     let menu = Menu::context(tl!("Documents"), anchor).show(ui, |ui, _| {
-        rows.iter().fold(None, |picked, (command, label)| {
+        rows.iter().filter(|(id, ..)| !crate::host_page::hides(app, id)).fold(None, |picked, (_, command, label)| {
             let selected = MenuItem::new(label.clone()).enabled(command.is_some()).show(ui).ran;
             picked.or(command.filter(|_| selected))
         })
@@ -168,15 +172,16 @@ fn empty_tab_menu(app: &VectorcraftApp, ui: &mut Ui, out: &craft::ui::tabs::Docu
 /// opened has a tab of its own; floating windows have none ([`crate::doc_windows`]). A tab dragged
 /// along the strip moves its document (`document.move`, #5663); one released over no strip floats
 /// its view in a window; one from a floating window's strip docks here. A middle click closes a tab
-/// as its × does (#6506). On the Home screen no tab is the current one.
+/// as its × does (#6506); neither closes one while the page that runs the app hides Close. On the Home screen no tab is the current one.
 pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
     let shown = doc_windows::tab_window(app).filter(|_| !crate::menus::home_showing(app));
+    let closes = !crate::host_page::hides(app, "file.close");
     let tabs: Vec<DocumentTab<Win>> = doc_windows::docked_windows(app)
         .into_iter()
         .filter_map(|w| {
             let d = app.session.documents().get(w.0)?;
             // The tab's modified mark shows unsaved changes, so its text has no `*`.
-            let name = view_tab_name(d, doc_windows::label(app, w), false);
+            let name = view_tab_name(d, app.host_page.title_of(d), doc_windows::label(app, w), false);
             let whole = window_tab_title(app, w, d, &name);
             let tab = if Some(w) == shown {
                 // The modified mark follows the document's name, before the view's zoom and mode.
@@ -184,7 +189,7 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
             } else {
                 DocumentTab::new(w, name).tooltip(whole)
             };
-            Some(tab.modified(d.is_dirty()))
+            Some(tab.modified(d.is_dirty()).closable(closes))
         })
         .collect();
     let mut strip = DocumentTabs::new(tl!("Documents"), &tabs).reorderable(true).tear_off(true).large(app.session.prefs.large_tabs);
@@ -223,7 +228,7 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
                 }
             }
             DocumentTabsEvent::CloseRequested(w) => {
-                if tab_close(ui) == TabClose::All {
+                if tab_close(app, ui) == TabClose::All {
                     ui.data_mut(|d| d.remove::<Win>(pressed));
                     run_reporting(app, "file.closeAll", json!({}));
                     return;
@@ -274,14 +279,15 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
 /// strip's room past the tab moves the window as the rest of the bar does. → whether the tab's × or a middle click
 /// asked to close the window or all documents, and any command chosen beside the tab.
 pub(crate) fn window_tab(app: &VectorcraftApp, ui: &mut Ui, w: Win, in_title_bar: bool) -> (Option<TabClose>, Option<TabCommand>) {
-    let tabs = [DocumentTab::new(w, document_window_title(app, w).unwrap_or_default())];
+    let closes = !crate::host_page::hides(app, "file.close");
+    let tabs = [DocumentTab::new(w, document_window_title(app, w).unwrap_or_default()).closable(closes)];
     let strip = DocumentTabs::new(tl!("Window"), &tabs).selected(w).reorderable(true).tear_off(true).large(app.session.prefs.large_tabs);
     let out = strip.show(ui);
     if in_title_bar {
         move_by_empty_room(ui, &out.response, out.hovered.is_some());
     }
     let command = empty_tab_menu(app, ui, &out, Some(w));
-    let close = out.events.into_iter().any(|event| matches!(event, DocumentTabsEvent::CloseRequested(x) if x == w)).then(|| tab_close(ui));
+    let close = out.events.into_iter().any(|event| matches!(event, DocumentTabsEvent::CloseRequested(x) if x == w)).then(|| tab_close(app, ui));
     (close, command)
 }
 

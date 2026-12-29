@@ -341,7 +341,7 @@ impl Contents<'_> {
         Notice::new(Tone::Neutral, text).title(tr("Draw your first letter")).layout(NoticeLayout::Centred).show(ui);
         let (folders, action) = (self.picks_folders, &mut self.asked.action);
         Row::new().fill_width().align(RowAlign::Center).wrap(true).show(ui, |ui, _| {
-            if Button::new(tr("Open Drawing…")).show(ui).clicked() {
+            if self.show_open && Button::new(tr("Open Drawing…")).show(ui).clicked() {
                 *action = Some("open");
             }
             *action = action.or(import_fonts::pick_button(ui, lang, tl_later!("Import Fonts…"), folders, FILLED));
@@ -1111,5 +1111,15 @@ mod tests {
             assert!(panel.enabled_role(action, Role::BUTTON), "{action}");
         }
         assert!(!panel.shows_role("Glyphs", Role::TAB) && !panel.shows("Sample") && !panel.shows("Export TTF"));
+    }
+
+    #[test]
+    fn host_hidden_open_is_absent_from_the_first_letter() {
+        let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
+        app.ui.font_studio = Some(Studio { open: true, ..Default::default() });
+        app.host_page.hidden = vec!["file.open".into()];
+        let mut panel = Panel::showing(app, show);
+        panel.room(egui::vec2(800., 1000.)).frame();
+        assert!(panel.shows("Import Fonts…") && !panel.shows("Open Drawing…"));
     }
 }

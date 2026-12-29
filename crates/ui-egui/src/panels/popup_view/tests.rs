@@ -150,3 +150,15 @@ fn a_scrub_in_the_stroke_pop_up_outlives_a_docked_panel_with_hidden_options() {
     panel.frame_with(vec![Event::PointerMoved(at + vec2(24.0, 0.0))]);
     assert!(dash(&panel) > first, "the scrub goes on");
 }
+
+#[test]
+fn host_hidden_panel_rows_stay_hidden_in_the_fill_popup() {
+    let mut app = app_with_rect();
+    app.host_page.hidden = vec!["ui.swatches.showRecent".into()];
+    let mut bar = control_bar(app);
+    let bar_menu = bar.rect_role("Panel menu", Role::BUTTON);
+    bar.click("Fill");
+    open_popup_menu(&mut bar, bar_menu);
+    assert!(bar.shows("Show Find Field"));
+    assert!(!bar.shows("Show Recent Colors"));
+}

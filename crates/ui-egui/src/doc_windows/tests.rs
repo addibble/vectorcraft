@@ -658,6 +658,45 @@ fn a_shift_click_on_a_floating_tabs_close_button_runs_close_all() {
     assert!(app.font_preview_owner.is_none(), "the preview ended first");
 }
 
+/// Where the page that runs the app hides Close, no document tab closes: it has no × and a middle click does nothing.
+/// Where it hides Close All alone, a Shift-click on a × closes the one document.
+#[test]
+fn tabs_close_nothing_the_page_hides() {
+    use egui::accesskit::Role;
+    let mut app = app_with(2);
+    let ctx = crate::unsaved::ready_for_test(&mut app);
+    let at = |app: &mut VectorcraftApp, role: Role, named: &str| {
+        frame(app, &ctx, vec![]);
+        let out = run_frame(app, &ctx, vec![]);
+        let nodes = out.platform_output.accesskit_update.iter().flat_map(|u| &u.nodes);
+        let named = nodes.filter(|(_, n)| n.role() == role && n.label().is_some_and(|l| l.starts_with(named)));
+        named.filter_map(|(_, n)| n.bounds()).map(|b| pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).next()
+    };
+    let click = |app: &mut VectorcraftApp, pos, button, modifiers| {
+        let press = |pressed| egui::Event::PointerButton { pos, button, pressed, modifiers };
+        frame(app, &ctx, vec![egui::Event::PointerMoved(pos), press(true)]);
+        frame(app, &ctx, vec![press(false)]);
+        frame(app, &ctx, vec![]);
+    };
+    let title = app.session.documents()[0].title();
+    app.host_page.hidden = vec!["file.close".into(), "file.closeAll".into()];
+    assert!(at(&mut app, Role::Button, "Close ").is_none(), "no tab shows a ×");
+    let tab = at(&mut app, Role::Tab, &title).expect("the first document's tab");
+    click(&mut app, tab, egui::PointerButton::Middle, egui::Modifiers::NONE);
+    assert_eq!(app.session.documents().len(), 2);
+
+    app.host_page.hidden = vec!["file.closeAll".into()];
+    let close = at(&mut app, Role::Button, "Close ").expect("a tab's ×");
+    click(&mut app, close, egui::PointerButton::Primary, egui::Modifiers::SHIFT);
+    assert_eq!(app.session.documents().len(), 1);
+    // Middle-clicked with nothing hidden, the other goes too.
+    app.host_page.hidden.clear();
+    let title = app.session.documents()[0].title();
+    let tab = at(&mut app, Role::Tab, &title).expect("the tab left");
+    click(&mut app, tab, egui::PointerButton::Middle, egui::Modifiers::NONE);
+    assert_eq!(app.session.documents().len(), 0);
+}
+
 /// The update prompt, opening on its own, takes the keyboard once from a document's OS window that
 /// has it, and leaves the keyboard alone when none of those windows has it.
 #[test]

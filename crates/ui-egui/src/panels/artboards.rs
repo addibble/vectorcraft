@@ -174,7 +174,7 @@ pub(crate) fn control_bar(app: &mut VectorcraftApp, ui: &mut Ui, options: bool, 
             if icon_button(ui, "dc-artboard-options", tl!("Artboard Options"), true) {
                 super::run_or_report(app, "tool.options", json!({"tool": "artboard"}));
             }
-            if icon_button(ui, "dc-rearrange", tl!("Rearrange All Artboards"), n > 1) {
+            if offers_rearrange(app) && icon_button(ui, "dc-rearrange", tl!("Rearrange All Artboards"), n > 1) {
                 open_rearrange(app);
             }
         });
@@ -786,6 +786,11 @@ fn reorder(app: &mut VectorcraftApp, edit: &EditEvent<craft::ui::contract::Reord
     if mv.key != mv.to && app.run("artboard.reorder", json!({"index": mv.key, "to": mv.to})).is_ok() {
         select(app, mv.to);
     }
+}
+
+/// The Control bar and Quick Actions open the same dialog as the panel menu.
+pub(crate) fn offers_rearrange(app: &VectorcraftApp) -> bool {
+    !crate::host_page::hides(app, "ui.menuDialog") && !crate::host_page::hides(app, "artboard.rearrange")
 }
 
 /// Open Rearrange All Artboards (#681).

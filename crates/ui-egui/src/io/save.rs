@@ -3971,6 +3971,7 @@ fn write_claimed(
         }
         out
     };
+    let then = crate::host_page::once_stored(app, uid, retargets, then);
     let source = app.session.active().filter(|st| retargets && st.uid == uid).map(|st| st.doc.clone());
     let queued_label = label.clone();
     let start = move |app: &mut VectorcraftApp| {

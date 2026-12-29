@@ -191,9 +191,10 @@ impl QuickActionsInputs {
     fn of(app: &mut VectorcraftApp, ctx: &egui::Context, is_image: bool) -> Self {
         let actions = super::shown_quick_actions(app);
         let images = crate::place::SeveralImages::selected(app).map(|images| (images.shown(app), images));
-        let global_edit = (crate::menus::enabled(app, "select.globalEdit"), app.session.active().is_some_and(|st| st.global_edit.is_some()));
+        let global_edit = (super::offers_global_edit(app), app.session.active().is_some_and(|st| st.global_edit.is_some()));
         let enlarge = is_image.then(|| panels::image_trace::enlarge::row_of_selection(app)).flatten();
         let shown = (
+            crate::host_page::hidden_key(app),
             enlarge,
             actions,
             images,

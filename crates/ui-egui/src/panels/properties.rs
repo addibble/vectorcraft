@@ -188,7 +188,7 @@ pub(crate) fn show_quick_actions(app: &mut VectorcraftApp, ui: &mut Ui) {
     let n_artboards = st.doc.artboards.len();
     if app.session.tool_id() == "artboard" {
         app.ui.properties_panel.quick_actions_global_edit_open = false;
-        artboard_sections::quick_actions_buttons(ui, n_artboards);
+        artboard_sections::quick_actions_buttons(app, ui, n_artboards);
     } else if let Some(first) = first_selected(app) {
         if n_sel == 1 && matches!(&first.kind, NodeKind::Image(_)) {
             super::image_trace::trace_button(app, ui);
@@ -203,7 +203,7 @@ pub(crate) fn show_quick_actions(app: &mut VectorcraftApp, ui: &mut Ui) {
         if super::transform::selected_guides(app).is_some() {
             super::empty_state(ui, "dc-actions", tl!("No Quick Actions"), tl!("Select artwork to see its quick actions."));
         } else {
-            document_sections::quick_actions_buttons(ui);
+            document_sections::quick_actions_buttons(ui, crate::host_page::document_actions(app));
         }
     }
 }
@@ -459,6 +459,7 @@ fn quick_actions_key(app: &VectorcraftApp) -> u64 {
     }
     crate::i18n::current().code().hash(&mut h);
     app.any_dialog_open().hash(&mut h);
+    crate::host_page::hidden_key(app).hash(&mut h);
     if app.ui.quick_actions.is_empty() {
         // These checks can change whether a default is listed. Their published values
         // avoid reclassifying the selected artwork after unrelated shell commands.
@@ -538,6 +539,10 @@ fn refresh_quick_actions(app: &mut VectorcraftApp) {
     }
     let actions = quick_actions::shown(app).into();
     app.ui.properties_panel.quick_actions = Some((key, actions));
+}
+
+pub(crate) fn offers_global_edit(app: &VectorcraftApp) -> bool {
+    !crate::host_page::hides(app, "select.globalEdit") && crate::menus::enabled(app, "select.globalEdit")
 }
 
 /// The ellipsis button that shows the panel `panel` for the section's further options.

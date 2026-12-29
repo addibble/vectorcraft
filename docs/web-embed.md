@@ -50,16 +50,28 @@ Hosting is opt-in. Without either switch, nothing changes: saves and exports dow
 
 `?host=parent` wins when both are given.
 
+With `&recovery=none` as well (`?host=parent&recovery=none`, or `?recovery=none` with `data-host="page"`), Data Recovery
+keeps no copies and offers none when the app starts: for a host that stores every change itself. Work that the host has
+not stored is then lost if the page crashes. The parameter does nothing for an app that isn't hosted.
+
+VectorCraft adds a few messages of its own to the contract's (`vectorcraft:configure`, `vectorcraft:emptyLink`) and some
+optional fields. A host that sends none of them gets the contract's behavior.
+
 ## Messages
 
 | Type | Direction | Fields | Meaning |
 |---|---|---|---|
 | `vectorcraft:ready` | app → host | `version`, `appVersion`, `file: false` | the app runs: send a file now |
-| `vectorcraft:open` | host → app | `name`, `bytes` | open this file |
+| `vectorcraft:host` | host → app | `confirmsSaves` | the host answers every save with `saved` or `save-failed` |
+| `vectorcraft:open` | host → app | `name`, `bytes`, `title?` | open this file; its tab shows `title` |
 | `vectorcraft:fonts` | host → app | `indexes` | the font indexes of the fonts the page supplies |
-| `vectorcraft:save` | app → host | `name`, `bytes`, `saveAs: false` | a file the app would download: store it |
+| `vectorcraft:save` | app → host | `name`, `bytes`, `id`, `saveAs: false` | a file the app would download: store it |
+| `vectorcraft:saved` | host → app | `id` | the save `id` is stored |
+| `vectorcraft:save-failed` | host → app | `id`, `error` | the save `id` could not be stored, and why |
 | `vectorcraft:dirty` | app → host | `dirty` | whether any open document has unsaved changes |
 | `vectorcraft:failed` | app → host | `error` | the app couldn't start or gave up on its graphics, or a message from the host was refused |
+| `vectorcraft:configure` | host → app | `hide`, `hideMenus`, `hideMark`, `emptyMessage`, `emptyLink`, `saveOnClose` | fit the app to a host that manages files itself |
+| `vectorcraft:emptyLink` | app → host | none | the user clicked the empty window's link |
 
 - **Opening.** `bytes` is an `ArrayBuffer` or a `Uint8Array`. VectorCraft reads bytes, so `ready`
   says `file: false`: a `vectorcraft:open` with `file` (a `File` or `Blob`), even beside `bytes`,
@@ -92,17 +104,38 @@ Hosting is opt-in. Without either switch, nothing changes: saves and exports dow
   The app compares names as received by the host. It takes the last path component, removes
   control characters, trims surrounding whitespace, and keeps up to 255 characters. Save As
   and Save a Copy still ask. A PDF's pages never open linked in the web build.
+- **A tab's title.** `title` (optional, up to 200 characters) is what the document's tab shows in
+  place of `name`, such as a project's name `Poster` for a file the host names `Poster v5.vectorcraft`.
+  The document keeps `name`, which saves, exports, Document Info and the questions about the file
+  go by. Once the document's name changes (Save As), its tab shows the new name. A file that asks
+  for import options before it opens (a PDF with several pages or a password, a drawing, a text
+  file or a layered PSD) shows its name. A `title` that
+  isn't such a string is refused with `vectorcraft:failed`, and the file doesn't open.
+  `window.vectorcraft.openFile(name, bytes, {title})` takes one too.
 - **Saving.** Every file the app would otherwise download comes as `vectorcraft:save`: Save,
   Save As, Save a Copy and exports alike, each under its own name (`logo.vectorcraft`,
-  `logo.png`), with `saveAs: false`; the host tells them apart by name. A save is done once it is
-  posted: VectorCraft sends no `id` and waits for no `saved`, so the document counts as saved
-  even if the host later fails to store it. With `?host=parent` the bytes come as a transferred
+  `logo.png`), with `saveAs: false`; the host tells them apart by name. `id` numbers the saves
+  since the app started, as a decimal string (`"1"`, `"2"`, …). A save is done once it is posted,
+  so the document counts as saved even if the host later fails to store it, unless the host
+  confirms its saves (below). With `?host=parent` the bytes come as a transferred
   `ArrayBuffer`. A page script that turns on `window.vectorcraft.captureDownloads(true)` takes
   the files first; those aren't posted.
 
   Pending as of 2026-12-22 UTC, PR #12630 proposes distinguishing a primary document's accepted Save As
   or first adopted filename from ordinary saves, copies, exports and companion files. Hosts should
   continue to use the current `saveAs: false` contract until that change lands.
+- **Confirming saves.** A host that sends `vectorcraft:host` with `confirmsSaves: true` answers every
+  `vectorcraft:save` with `vectorcraft:saved {id}` once the file is stored, or with
+  `vectorcraft:save-failed {id, error}`, whose `error` (up to 1,000 characters, in the user's
+  language) the user is shown. Until then the document stays unsaved, and closing it, Close All and
+  Quit wait for the answer. After `save-failed` the document stays open and unsaved. Either answer to a
+  document's save settles its earlier ones too, so answers may come in any order. A save the host
+  never answers leaves the document unsaved: there is no timeout. Exports and copies carry an `id`
+  as well, and nothing waits for their answers: the user is told of a `save-failed` for one, with its
+  name and the `error`. A later `host` without `confirmsSaves` turns this off,
+  and the saves still waiting count as stored. Answers received before that message stand.
+  A newer save stored immediately also settles earlier saves of that document.
+  Turning confirmations back on applies only to new saves, even within the same frame.
 - **Unsaved changes.** `dirty` is sent when it changes (the first frame sends `false`, and in page
   mode the first frame after a graphics restart sends it again), also while the tab is hidden.
 - **Once.** `ready` is sent once: if the app loses its graphics and starts again, its documents
@@ -122,10 +155,51 @@ Hosting is opt-in. Without either switch, nothing changes: saves and exports dow
   and font its entry says. Until then, or if it fails, the type draws in the fallback face; Missing
   Fonts lists a face that failed, with Activate to ask for it again. Only the page gives indexes:
   no command, script, plug-in or agent can. Fonts the page has as files can use the page API below.
-- **The rest of the contract.** `host`, `saved` and `handoff-done` change nothing, and an
+- **The rest of the contract.** `handoff-done` changes nothing, and an
   `attach-pdf` is answered with `failed` (open a PDF with `vectorcraft:open`); one missing a
   field the contract requires (`bytes`, a whole `page` from 1, three `insertion` numbers, a
   positive `width` and `height`), or carrying a `file` (even beside `bytes`), isn't heard.
+
+## Fitting the app to its host
+
+`vectorcraft:configure` fits the app to a host that manages files itself. Every field is optional, and each message
+replaces the last one whole, so a field left out (or `null`) is cleared:
+
+- `hide` lists command ids the user isn't offered, such as `file.open` or `file.print`. Hide `file.newDialog` for File ›
+  New and the Home screen's new documents; `file.new` makes the document of a Home screen preset. A string ending in
+  `*` hides every id it starts (`file.reopenClosed*`), and `panel:` with a panel's id hides that panel's rows
+  (`panel:fonts`).
+  Hidden commands leave the menu bar, command palette, canvas and tab context menus, panel menus, touch actions,
+  task bar, custom command buttons and Quick Actions (including More). This includes results for individual panels,
+  effects and settings. Their command shortcuts do nothing. The Home screen and title bar, the Tools panel's Search
+  and Edit Toolbar buttons, Open Drawing in Create Font, and document, selection and image actions in the Control
+  bar follow the same setting. A custom toolbar or Quick Actions arrangement keeps a hidden button's place.
+  Hiding a panel's command leaves any open panel in place.
+
+  The setting controls command offers. Users can still edit with tools, gestures, field shortcuts and the controls
+  inside panels and dialogs, including their own lists, options and editing buttons. For example, hiding
+  `artboard.rearrange` removes the menu and Quick Actions entries, and the Artboards list still has its own control.
+  File drops, commands within other operations, scripts and the host's own requests (`window.vectorcraft.execute`)
+  still work. `engine.commands` lists the ids. Unknown names are ignored. At most 1,000 ids of up to 200 characters.
+- `hideMenus` lists menus to leave out of the menu bar, by their English titles (`File`, `Help`). Their commands still
+  run by shortcut and from the command palette unless `hide` lists them too. At most 1,000 titles of up to 200
+  characters.
+- `hideMark` set to `true` hides the brand mark in the title bar. The Discord button follows `help.discord` in `hide`.
+- `emptyMessage` is what the window says while no document is open, such as "No file open.", in place of the Home screen,
+  in the user's language. Up to 1,000 characters.
+- `emptyLink` is a link shown after the message, such as "Open one from the Files app". VectorCraft follows nothing
+  itself: a click sends `vectorcraft:emptyLink`. Up to 1,000 characters.
+- `saveOnClose` set to `true` saves a modified document when it is closed, in place of asking Save Changes. Close All
+  and Quit save each one in turn. With `confirmsSaves` each document closes once its save is stored, and is saved again
+  first if it was edited meanwhile. A save that fails leaves the document open and ends the Close All or Quit. A save that
+  asks something first, such as a name and a format, still asks.
+
+A message of any other shape is refused with `vectorcraft:failed`, and nothing changes. Fields it doesn't name are
+ignored. Send it after `ready`, and again whenever the host's needs change.
+
+The host can close a document and throw its changes away without a question, such as when it replaces the document with a
+newer copy: `window.vectorcraft.execute("file.close", {index, discard: true})`, `index` defaulting to the active document.
+A question open about that document ends, and a Close All or Quit goes on.
 
 ## Add document fonts for this session
 
@@ -166,12 +240,16 @@ operating system.
     switch (message.type) {
       case "vectorcraft:ready": {
         const bytes = await (await fetch("/files/logo.svg")).arrayBuffer();
+        editor.contentWindow.postMessage({ type: "vectorcraft:host", confirmsSaves: true }, location.origin);
         editor.contentWindow.postMessage({ type: "vectorcraft:open", name: "logo.svg", bytes }, location.origin, [bytes]);
         break;
       }
-      case "vectorcraft:save":
-        await fetch(`/files/${encodeURIComponent(message.name)}`, { method: "PUT", body: message.bytes });
+      case "vectorcraft:save": {
+        const stored = await fetch(`/files/${encodeURIComponent(message.name)}`, { method: "PUT", body: message.bytes });
+        const answer = stored.ok ? { type: "vectorcraft:saved" } : { type: "vectorcraft:save-failed", error: `The server said ${stored.status}` };
+        editor.contentWindow.postMessage({ ...answer, id: message.id }, location.origin);
         break;
+      }
       case "vectorcraft:dirty":
         document.title = message.dirty ? "• Logo" : "Logo";
         break;

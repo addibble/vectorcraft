@@ -132,13 +132,35 @@ impl Trailing {
 
 /// The start of the bar in every window frame: the brand mark, the ArtCraft mark, Home and the menus.
 fn leading(ui: &mut Ui, app: &mut VectorcraftApp) {
+    if !app.host_page.hide_mark {
+        brand_marks(ui, app);
+    }
+    if !crate::host_page::hides(app, "app.home") {
+        home_button(ui, app);
+    }
+    // With the macOS menu bar the menus are at the top of the screen instead. General › Alt Key Selects the Menu Bar
+    // decides whether a lone Alt and Alt with a letter reach this bar; F10 and clicks reach it either way.
+    let alt_keys = app.session.prefs.alt_selects_menu_bar;
+    if app.services.native_menu.is_none() && MenuBarUi::new(&app.menus.laid).alt_keys(alt_keys).show(ui).opened {
+        // A menu opened: File › Scripts lists the Scripts folder as it is now.
+        crate::scripts_menu::refresh(app, ui.ctx());
+    }
+}
+
+fn brand_marks(ui: &mut Ui, app: &mut VectorcraftApp) {
     Picture::sized(tl!("VectorCraft"), brand::BRAND_KEY, brand::image_at).show(ui);
     // A `Picture` takes no click, so the mark is the icon of a button.
+    if crate::host_page::hides(app, "help.about") {
+        return;
+    }
     let about = tl!("About VectorCraft");
     let mark = IconButton::new(IconSpec::glyph(&brand::ARTCRAFT_MARK)).label(about).tooltip(about).glyphs(GlyphRole::ToolRail).show(ui);
     if mark.clicks > 0 {
         app.run("help.about", json!({})).ok();
     }
+}
+
+fn home_button(ui: &mut Ui, app: &mut VectorcraftApp) {
     let mut home = menus::home_showing(app);
     let before = home;
     // The title bar's Home has no rule after it, as an options bar's `BarHome` does. It is a small control: its square
@@ -151,22 +173,23 @@ fn leading(ui: &mut Ui, app: &mut VectorcraftApp) {
     } else if !home && before && (app.session.active().is_some() || crate::application_frame::see_through(app)) {
         app.ui.home = None;
     }
-    // With the macOS menu bar the menus are at the top of the screen instead. General › Alt Key Selects the Menu Bar
-    // decides whether a lone Alt and Alt with a letter reach this bar; F10 and clicks reach it either way.
-    let alt_keys = app.session.prefs.alt_selects_menu_bar;
-    if app.services.native_menu.is_none() && MenuBarUi::new(&app.menus.laid).alt_keys(alt_keys).show(ui).opened {
-        // A menu opened: File › Scripts lists the Scripts folder as it is now.
-        crate::scripts_menu::refresh(app, ui.ctx());
-    }
 }
 
 /// The end of the bar: each ranked control in a row of its own, which the fitted title bar gives up whole, lowest rank
 /// first, before the menus narrow. The controls are `space.gap.item` apart, the gap between neighboring controls in a
 /// bar.
 fn trailing(ui: &mut Ui, app: &mut VectorcraftApp) {
-    let safe = vectorcraft_plugins::safe_mode::active();
     Row::new().gap(Gap::Item).show(ui, |ui, _| {
-        for t in Trailing::SHOWN.into_iter().filter(|t| safe || *t != Trailing::Safe) {
+        for t in Trailing::SHOWN {
+            let shown = match t {
+                Trailing::Safe => vectorcraft_plugins::safe_mode::active() && !crate::host_page::hides(app, "help.safeMode"),
+                Trailing::Discord => !crate::host_page::hides(app, "help.discord"),
+                Trailing::Search => !crate::host_page::hides(app, PALETTE),
+                Trailing::Switcher => true,
+            };
+            if !shown {
+                continue;
+            }
             match t.rank() {
                 Some(rank) => {
                     Row::new().fit_rank(rank).show(ui, |ui, _| t.show(app, ui));
@@ -207,7 +230,7 @@ pub(crate) fn title_version(app: &VectorcraftApp, ctx: &egui::Context) -> Option
             menus::home_showing(app),
             app.session.prefs.alt_selects_menu_bar,
             vectorcraft_plugins::safe_mode::active(),
-            app.menus.laid.revision(),
+            (app.menus.laid.revision(), crate::host_page::hidden_key(app), app.host_page.hide_mark),
             craft::ui::runtime::commands::keymap_generation(ctx),
             caption_title(),
             set.current.clone(),

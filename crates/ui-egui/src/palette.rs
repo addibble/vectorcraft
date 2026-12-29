@@ -627,19 +627,24 @@ fn entries_with(app: &VectorcraftApp, lang: Lang, every: bool) -> (Vec<HelpEntry
     let drafts = named_drafts(lang);
     let params = params_texts(&drafts);
     let generate_image = (!crate::artcraft_generate::listed(app)).then(|| format!("panel:{}", crate::artcraft_generate::ID));
+    // An entry key (panel:…, effect:…, a plug-in or a parameterized command)
+    // can differ from the command it runs. Filter both before indexing toggles.
+    let offered = |c: &CommandRef| !crate::host_page::hides_run(app, &c.id, &c.params);
     let commands = drafts
         .iter()
         .zip(params)
-        .filter(|(d, _)| d.id != menus::TODO && generate_image.as_ref() != Some(&d.id))
+        .filter(|(d, _)| d.id != menus::TODO && generate_image.as_ref() != Some(&d.id) && !crate::host_page::hides(app, &d.id))
+        .map(|(d, params)| (d, params, crate::keymap::command_of(&d.id)))
+        .filter(|(_, _, command)| offered(command))
         .enumerate()
-        .map(|(at, (d, params))| {
+        .map(|(at, (d, params, command))| {
             let home = homes.get(&d.id);
             // The labels of a [`Toggle`] while its state is on and off, then its item's label while it is off, which
             // differs for one result: Show Perspective Grid keeps that name, and its item, Show Grid, leaves the name of
             // its submenu out.
             let actions = menus::actions(&d.id).map(|[on, off]| [on, if d.label == on { off } else { d.label.as_str() }, off]);
             // The entry of `d`, or of `d` with the other label of a [`Toggle`].
-            let entry_of = |d: &Draft| {
+            let entry_of = |d: &Draft, command| {
                 let shown = d.name(lang);
                 // A plug-in command's path names its plug-in as the menu does ([`Draft::name`]).
                 let path = match shown.rsplit_once(" › ") {
@@ -668,7 +673,7 @@ fn entries_with(app: &VectorcraftApp, lang: Lang, every: bool) -> (Vec<HelpEntry
                 let wrapped = WRAPPED.iter().find(|(_, ui)| *ui == d.id).map(|(engine, _)| (*engine).to_string());
                 // A plug-in item is also found by its manifest's own text ([`Draft::plain`]).
                 let (english, plain) = (d.name(Lang::EN), d.plain());
-                let entry = HelpEntry::new(crate::keymap::command_of(&d.id), label)
+                let entry = HelpEntry::new(command, label)
                     .with_english(plain.clone())
                     .with_path(segments)
                     .with_home(home_text(app, d, home))
@@ -696,10 +701,10 @@ fn entries_with(app: &VectorcraftApp, lang: Lang, every: bool) -> (Vec<HelpEntry
                 if words.is_empty() { entry } else { entry.with_words(words) }
             };
             if let Some([on, off, _]) = actions {
-                let entry = |label: &str| entry_of(&Draft { label: label.to_string(), ..d.clone() });
+                let entry = |label: &str| entry_of(&Draft { label: label.to_string(), ..d.clone() }, command.clone());
                 toggles.push(Toggle { at, id: d.id.clone(), on: entry(on), off: entry(off) });
             }
-            entry_of(d)
+            entry_of(d, command)
         })
         .collect::<Vec<_>>();
     let preferences = crate::i18n::tr(lang, "Preferences");
@@ -715,9 +720,9 @@ fn entries_with(app: &VectorcraftApp, lang: Lang, every: bool) -> (Vec<HelpEntry
         .with_ids([format!("preferences:{page}")]);
         if words.is_empty() { entry } else { entry.with_words(words) }
     });
-    let mut entries: Vec<HelpEntry> = commands.into_iter().chain(pages).collect();
+    let mut entries: Vec<HelpEntry> = commands.into_iter().chain(pages.filter(|e| offered(e.command()))).collect();
     let settings = if every { settings::entries(app, lang, &entries) } else { settings::tool_preferences(lang, &entries) };
-    entries.extend(settings);
+    entries.extend(settings.into_iter().filter(|e| offered(e.command())));
     (entries, toggles)
 }
 
@@ -738,6 +743,8 @@ pub(crate) struct BuildKey {
     native: bool,
     /// The host state the settings inside windows are listed by, while they are (`searchFindsSettings`).
     settings: Option<crate::prefs_dialog::SettingsHost>,
+    /// What a page hides ([`crate::host_page::hidden_key`]).
+    hidden: u64,
 }
 
 impl BuildKey {
@@ -748,6 +755,7 @@ impl BuildKey {
             scripts: crate::scripts_menu::revision(),
             native: app.services.native_menu.is_some(),
             settings: app.session.prefs.search_finds_settings.then(|| crate::prefs_dialog::settings_host(app)),
+            hidden: crate::host_page::hidden_key(app),
         }
     }
 }
@@ -2070,6 +2078,16 @@ mod tests {
         let kept: Vec<&str> = menus::UI_COMMANDS.iter().map(|c| c.0).filter(|c| !UI_SKIPPED.contains(c) && !answers.contains(c)).collect();
         assert_eq!(kept.len(), menus::UI_COMMANDS.len() - UI_SKIPPED.len() - answers.len(), "each skipped command is a UI command");
         assert!(kept.iter().all(|c| ids.contains(*c)));
+    }
+
+    #[test]
+    fn a_host_hides_palette_results_by_the_command_they_run() {
+        let mut app = app_on(Session::new());
+        app.host_page.hidden = vec!["window.panel".into(), "edit.preferences".into(), "effect.dialog".into()];
+        let (listed, _) = entries_with(&app, Lang::EN, true);
+        let hidden: std::collections::BTreeSet<_> =
+            listed.iter().map(|e| e.command()).filter(|c| crate::host_page::hides_run(&app, &c.id, &c.params)).map(|c| c.id.as_str()).collect();
+        assert!(hidden.is_empty(), "still offered: {hidden:?}");
     }
 
     /// Each panel is a result under Window › Show Panel, but for Generate Image while the app does not

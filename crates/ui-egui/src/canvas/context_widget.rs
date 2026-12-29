@@ -205,7 +205,7 @@ fn offers(app: &VectorcraftApp, command: &str) -> bool {
         "object.ungroup" => objects.iter().any(|id| st.doc.node(*id).is_some_and(|n| matches!(n.kind, NodeKind::Group { clip: false, .. }))),
         _ => true,
     };
-    fits && crate::menus::enabled(app, command)
+    fits && !crate::host_page::hides(app, command) && crate::menus::enabled(app, command)
 }
 
 /// Shows the Context widget while it is open. An action, a press outside it and Escape ([`close`]) close it. Returns
@@ -241,4 +241,19 @@ pub(super) fn show(app: &mut VectorcraftApp, ui: &mut Ui, space: &CanvasSpace) -
         crate::menus::invoke(app, command, json!({}));
     }
     more.then(|| space.view.to_screen(at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_action_is_left_off_the_touch_bar() {
+        let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
+        app.run("file.new", json!({"width": 200, "height": 200})).unwrap();
+        app.run("shape.rectangle", json!({"x": 0, "y": 0, "width": 10, "height": 10})).unwrap();
+        assert!(offers(&app, "edit.copy"));
+        app.host_page.hidden = vec!["edit.copy".into()];
+        assert!(!offers(&app, "edit.copy"));
+    }
 }

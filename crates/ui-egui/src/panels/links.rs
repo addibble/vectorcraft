@@ -161,6 +161,22 @@ enum Act {
     CopyInfo,
 }
 
+impl Act {
+    fn offered(self, app: &VectorcraftApp) -> bool {
+        let id = match self {
+            Self::Relink => "ui.relinkDialog",
+            Self::GoTo => "links.goTo",
+            Self::Update => "links.update",
+            Self::Edit => "links.editOriginal",
+            Self::Reveal => "links.reveal",
+            Self::Embed | Self::BreakLink => "links.embed",
+            Self::Unembed => "links.unembed",
+            _ => return true,
+        };
+        !crate::host_page::hides(app, id)
+    }
+}
+
 /// Show the Links panel on the selected image (the Control bar's Linked File or Embedded label),
 /// wherever the panel is docked or floats; a panel that is already shown stays where it is. The
 /// Link Info section opens, and when the panel next draws the list, a Show filter that leaves out
@@ -1065,6 +1081,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
     let (thumbs, nodes) = (&thumbs, &nodes);
     let ppp = ui.ctx().pixels_per_point();
 
+    let mut footer = FOOTER.iter().filter(|(a, ..)| a.offered(view));
     let mut footer_pick = None;
     let (mut activated, mut menu_for, mut row_act, mut info_reveal) = (None, None, None, None);
     let mut info_copy = None;
@@ -1082,7 +1099,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
                 }
                 let info = FooterAction::new(IconId::new(if o.info { "chevron-down" } else { "chevron-right" }), tl!("Show Link Info"));
                 let actions = std::iter::once(info).chain(
-                    FOOTER.iter().map(|(a, icon, label)| FooterAction::new(IconId::new(icon), tl!(label)).enabled(can(view, *a, &facts, None))),
+                    footer.clone().map(|(a, icon, label)| FooterAction::new(IconId::new(icon), tl!(label)).enabled(can(view, *a, &facts, None))),
                 );
                 footer_pick = FooterBar::actions(actions).at_start(1).show_footer(ui).picked;
             });
@@ -1143,6 +1160,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
             }
         });
 
+    let footer_pick = footer_pick.map(|i| i.checked_sub(1).and_then(|at| footer.nth(at)).map(|&(a, ..)| a));
     app.ui.links.selection = selection;
     if app.ui.links.selection.items != selected {
         let items = app.ui.links.selection.items.clone();
@@ -1162,12 +1180,8 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         crate::menus::invoke(app, "links.reveal", json!({ "id": id }));
     }
     match footer_pick {
-        Some(0) => app.ui.links.options.info = !o.info,
-        Some(i) => {
-            if let Some((a, ..)) = FOOTER.get(i - 1) {
-                act(app, *a, None);
-            }
-        }
+        Some(None) => app.ui.links.options.info = !o.info,
+        Some(Some(a)) => act(app, a, None),
         None => {}
     }
     if let Some((a, id)) = row_act {
@@ -1198,7 +1212,7 @@ fn show_row_menu(ui: &mut Ui, opener: &egui::Response, app: &VectorcraftApp, f: 
     ];
     let shown = Menu::context(tl!("Link"), opener).show(ui, |ui, _| {
         let mut ran = None;
-        for (a, label) in items {
+        for (a, label) in items.into_iter().filter(|(a, _)| a.offered(app)) {
             if MenuItem::new(tl!(label)).enabled(can(app, a, f, Some(r))).show(ui).ran {
                 ran = Some(a);
             }

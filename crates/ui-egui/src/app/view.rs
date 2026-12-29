@@ -119,6 +119,7 @@ impl VectorcraftApp {
         let changed_uids = documents_changed.then(|| docs.iter().map(|d| d.uid).collect::<Vec<_>>());
         let uids = changed_uids.as_deref().unwrap_or(&self.view_uids);
         if documents_changed {
+            self.host_page.retain_documents(uids);
             self.ui.image_trace_panel.retain_open_drawings(uids);
             self.ui.svg_source_editor.retain_documents(docs);
         }

@@ -248,7 +248,7 @@ pub(super) fn panel(app: &VectorcraftApp, ctx: &Context, id: &str) -> u64 {
                     (session.tool_id() == "eyedropper").then_some(prefs.eyedropper),
                 ),
                 (character(app, ctx), stroke_profiles(app, ctx), length_format(app)),
-                (file_capabilities(app), crate::place::selection_can_edit_original(app)),
+                (file_capabilities(app), crate::place::selection_can_edit_original(app), crate::host_page::hidden_key(app)),
                 panels::properties::memo_quick_actions(app),
                 (session.global_edit_options.clone(), st.is_some_and(|st| st.global_edit.is_some()), session.trace_presets_revision()),
                 (vectorcraft_render::effects::stroke::trim_key(), borrowed(ctx, "new-doc-presets", &prefs.new_doc_presets)),

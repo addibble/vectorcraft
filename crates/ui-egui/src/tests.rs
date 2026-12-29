@@ -13,6 +13,7 @@ pub(super) mod folder;
 pub(crate) mod font_menu;
 mod fonts;
 mod home;
+mod host_page;
 pub(super) mod labels;
 mod last_filter;
 mod lifecycle;

@@ -2194,6 +2194,7 @@ pub(crate) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui) {
     };
     let manual_preview = app.jobs().runs_inline();
     let picks_folders = file_asks::can(app, PickKind::Folder);
+    let show_open = !crate::host_page::hides(app, "file.open");
     #[cfg(not(target_arch = "wasm32"))]
     let install = install::shown(&mut s, app);
     let mut contents = window::Contents {
@@ -2205,6 +2206,7 @@ pub(crate) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui) {
         lang,
         manual_preview,
         picks_folders,
+        show_open,
         #[cfg(not(target_arch = "wasm32"))]
         install,
         revealed: false,

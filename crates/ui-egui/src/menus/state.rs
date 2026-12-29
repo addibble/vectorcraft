@@ -224,6 +224,9 @@ pub(crate) fn shown_state_with(
     p: &Value,
     why_off: &mut dyn FnMut(&str) -> Option<Option<String>>,
 ) -> Option<(bool, Option<bool>)> {
+    if crate::host_page::hides_run(app, id, p) {
+        return None;
+    }
     let en = why_off(id).is_none()
         && (id != "ui.menuDialog"
             || if p.get("command").and_then(Value::as_str) == Some("addon.arrange.artboardGuides") {

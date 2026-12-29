@@ -751,7 +751,7 @@ fn follow_symbolism_style(app: &mut VectorcraftApp, before: &Selection<StyleKey>
 
 /// The panel in the pop-up of the Control bar's Style link, under a menu for the pop-up's own view and previews.
 fn popover(app: &mut VectorcraftApp, ui: &mut Ui) {
-    popup_view::menu_button(ui, popup_menu_rows);
+    popup_view::menu_button(app, ui, popup_menu_rows);
     popup_view::show(app, ui, |app, ui| panel_body(app, ui, POPUP_STYLE_THUMBS, POPOVER_COLUMNS));
 }
 

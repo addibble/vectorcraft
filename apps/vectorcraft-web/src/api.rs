@@ -14,6 +14,7 @@
 //! await vectorcraft.commands()                                 // command list
 //! const {data} = await vectorcraft.screenshot()                // the canvas as PNG (base64)
 //! await vectorcraft.openFile("logo.svg", bytes)               // opened as a dropped file is
+//! await vectorcraft.openFile("logo v2.svg", bytes, {title: "Logo"})  // its tab shows the title
 //! vectorcraft.addFont("family.ttf", bytes)                    // document font for this session
 //! vectorcraft.captureDownloads(true)                           // saves stay in the page…
 //! vectorcraft.files(); await vectorcraft.readFile("logo.png")  // …to be read back
@@ -36,6 +37,7 @@ use wasm_bindgen_futures::{JsFuture, future_to_promise};
 
 use crate::saved_files::SavedFiles;
 
+use crate::protocol::{self, Field};
 use crate::web::Inbox;
 
 thread_local! {
@@ -171,16 +173,23 @@ pub fn install() -> Result<(), JsValue> {
     set_fn(
         &obj,
         "openFile",
-        Closure::<dyn Fn(String, js_sys::Uint8Array) -> JsValue>::new(|name: String, bytes: js_sys::Uint8Array| {
-            let queued = INBOX.with(|i| {
-                i.borrow().as_ref().is_some_and(|inbox| {
-                    inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, bytes.to_vec()));
-                    true
-                })
-            });
-            repaint();
-            JsValue::from_bool(queued)
-        })
+        Closure::<dyn Fn(String, js_sys::Uint8Array, JsValue) -> Result<JsValue, JsValue>>::new(
+            |name: String, bytes: js_sys::Uint8Array, options: JsValue| {
+                let given = if options.is_object() { js_sys::Reflect::get(&options, &"title".into())? } else { JsValue::UNDEFINED };
+                let given =
+                    if given.is_undefined() || given.is_null() { Field::Absent } else { given.as_string().map_or(Field::Wrong, Field::Given) };
+                let title = protocol::title(given).map_err(|e| JsValue::from(js_sys::Error::new(&format!("openFile of {name}: {e}"))))?;
+                let queued = INBOX.with(|i| {
+                    i.borrow().as_ref().is_some_and(|inbox| {
+                        crate::host::arrives(&name, title);
+                        inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, bytes.to_vec()));
+                        true
+                    })
+                });
+                repaint();
+                Ok(JsValue::from_bool(queued))
+            },
+        )
         .into_js_value(),
     )?;
     set_fn(

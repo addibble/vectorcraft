@@ -90,7 +90,7 @@ pub(crate) fn graph_dialog(app: &mut VectorcraftApp, id: &str) -> Result<Value, 
 /// before dispatch. A panel can edit a covered document and bring it back into view.
 pub fn invoke(app: &mut VectorcraftApp, id: &str, p: Value) {
     let id = if id == "file.recentFiles" { "app.home" } else { id };
-    if waits_for_ime(app, id) {
+    if waits_for_ime(app, id) || crate::host_page::hides_run(app, id, &p) {
         return;
     }
     // Type › Font and Type › Size choose for new type with no type selected.

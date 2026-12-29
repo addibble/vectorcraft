@@ -1309,3 +1309,33 @@ fn a_new_color_profile_runs_the_chips_and_the_proxy() {
     assert!(after.1 > before.1, "the chips run");
     assert_eq!(after.2, before.2, "the mode buttons replay");
 }
+
+#[test]
+fn host_hidden_commands_leave_the_tools_footer() {
+    let mut app = app_with(300, 300);
+    app.run("window.toolbarColumns", json!({"double": true})).unwrap();
+    let ctx = reader();
+    let buttons = |app: &mut VectorcraftApp, t| {
+        let nodes = settled(app, &ctx, t, 1400.);
+        let panel = review_8758_panel(app, &ctx);
+        ["Search commands", "Edit Toolbar"]
+            .map(|s| nodes.iter().any(|n| n.role() == Role::Button && n.label() == Some(s) && bounds(n).is_some_and(|r| panel.contains_rect(r))))
+    };
+    assert_eq!(buttons(&mut app, 0.), [true; 2]);
+    app.host_page.hidden = vec!["help.commandPalette".into(), "window.editToolbar".into()];
+    assert_eq!(buttons(&mut app, 1.), [false; 2]);
+}
+
+#[test]
+fn host_hidden_panels_command_leaves_shift_tab_alone() {
+    let mut app = app_with(300, 200);
+    app.host_page.hidden = vec!["window.panels".into()];
+    let ctx = reader();
+    let shift = egui::Modifiers::SHIFT;
+    let key = |pressed| Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: shift };
+    settled(&mut app, &ctx, 0.0, 800.0);
+    frame(&mut app, &ctx, 1., vec![Event::ModifiersChanged(shift), key(true)], 800.0);
+    frame(&mut app, &ctx, 1.05, vec![key(false), Event::ModifiersChanged(egui::Modifiers::NONE)], 800.0);
+    settled(&mut app, &ctx, 1.1, 800.);
+    assert!(crate::panel_docking::panels_shown(&app));
+}

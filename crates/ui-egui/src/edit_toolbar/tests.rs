@@ -1343,3 +1343,37 @@ fn the_rename_button_dialog_renames_the_button() {
     panel.app().run("window.workspace", json!({"name": "Drawing"})).unwrap();
     assert!(mine_labels(&panel.app()).is_empty(), "and so does Drawing's");
 }
+
+#[test]
+fn a_custom_toolbar_hides_the_button_but_keeps_its_label_and_place() {
+    let mut app = VectorcraftApp::new(vectorcraft_testkit::fixtures::Fixture::Multi.session(), Default::default());
+    let ctx = ctx();
+    app.run("window.toolbar.new", json!({"name": "Mine"})).unwrap();
+    for (command, label) in [("object.group", "First"), ("object.ungroup", "Second")] {
+        app.run("toolbar.addCommand", json!({"command": command, "toolbar": "Mine", "label": label})).unwrap();
+    }
+    let texts = |app: &mut VectorcraftApp| in_pass(app, &ctx, |app, ui| crate::custom_toolbars::button_texts(app, ui, "Mine"));
+    let both = texts(&mut app);
+    assert_eq!(both.len(), 2);
+    app.host_page.hidden = vec!["object.group".into()];
+    assert_eq!(texts(&mut app), both[1..]);
+    app.host_page.hidden.clear();
+    assert_eq!(texts(&mut app), both);
+}
+
+#[test]
+fn host_hidden_toolbar_commands_leave_the_drawer_and_its_opener() {
+    use crate::tests::panel_harness::Panel;
+    let mut app = app();
+    app.run("window.toolbar.new", json!({"name": "Mine"})).unwrap();
+    app.host_page.hidden = vec!["window.toolbarAdvanced".into()];
+    app.run("window.editToolbar", json!({"toolbar":"Mine", "open":true})).unwrap();
+    let mut window = Panel::new(app, |app, ui| app.ui(ui));
+    window.click("Drawer Menu");
+    let advanced = window.shows("Advanced");
+    window.app().run("window.editToolbar", json!({"open":false})).unwrap();
+    window.app().host_page.hidden = vec!["window.editToolbar".into()];
+    window.frame();
+    window.frame();
+    assert_eq!((advanced, window.count_named(EDIT)), (false, 0));
+}

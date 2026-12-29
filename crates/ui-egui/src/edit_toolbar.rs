@@ -656,7 +656,10 @@ pub(crate) fn drawer(app: &mut VectorcraftApp, ui: &mut Ui, rail_out: &ToolRailO
     let located = locate::wanted(&app.ui, &Home::Drawer);
     let reveal = locate::take_reveal(&mut app.ui, &Home::Drawer, listed_tool);
 
-    let mut drawer = ToolbarDrawer::new(rail_out.response.rect, &listed, &toolbar, rail_out.dropped).opened_by(opener).opens(opens).menu(rows);
+    let mut drawer = ToolbarDrawer::new(rail_out.response.rect, &listed, &toolbar, rail_out.dropped)
+        .opened_by(opener)
+        .opens(opens)
+        .menu(crate::host_page::offered_rows(app, rows));
     if let Some(tool) = &located {
         drawer = drawer.mark(tool);
     }

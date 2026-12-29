@@ -85,6 +85,13 @@ pub(crate) fn kind(app: &VectorcraftApp) -> Option<&'static str> {
 
 /// The selection's Quick Actions in the order the panel shows them.
 pub(crate) fn shown(app: &mut VectorcraftApp) -> Vec<Shown> {
+    let mut actions = configured(app);
+    actions.retain(|action| !crate::host_page::hides_run(app, &action.run.id, &action.run.params));
+    actions
+}
+
+/// Keep the configured order even when the host temporarily hides some buttons.
+fn configured(app: &mut VectorcraftApp) -> Vec<Shown> {
     let kind = kind(app);
     let defaults = if kind.is_some_and(|kind| app.ui.quick_actions.contains_key(kind)) {
         super::default_actions(app)
@@ -152,6 +159,9 @@ fn tool_shown(id: &str, lang: crate::i18n::Lang) -> Option<Shown> {
 fn tool_rows(app: &VectorcraftApp, shown: &[Shown]) -> Vec<(&'static str, Vec<(Shown, Offer)>)> {
     let full = kind(app).and_then(|kind| app.ui.quick_actions.get(kind)).is_some_and(|list| list.len() >= MAX_ACTIONS);
     let lang = crate::i18n::current();
+    if crate::host_page::hides(app, "tool.select") {
+        return Vec::new();
+    }
     crate::edit_toolbar::sections()
         .iter()
         .map(|(heading, tools)| {
@@ -396,7 +406,7 @@ pub(crate) fn more_rows(app: &mut VectorcraftApp, shown: &[Shown]) -> Vec<MoreRo
     let mut not_offered = HashSet::new();
     let mut out = Vec::new();
     for (action, on) in super::default_actions(app) {
-        if !on {
+        if !on || crate::host_page::hides(app, action.command) {
             not_offered.insert(action.command);
         } else if !shown.iter().any(|s| s.id == action.command) && seen.insert(action.command.to_string()) {
             out.push(MoreRow::Item(default_shown(&action), addable));
@@ -482,6 +492,9 @@ impl Walk<'_> {
                     seen.insert(id.to_string());
                     let shown_label = item_label(self.app, item, label, lang);
                     let run = item.run();
+                    if crate::host_page::hides_run(self.app, &run.id, &run.params) {
+                        continue;
+                    }
                     let offer = if self.shown.iter().any(|s| s.id == id) || self.trace.is_some_and(|t| t.key() == run.key()) {
                         Offer::Shown
                     } else if self.not_offered.contains(id) {
@@ -837,7 +850,7 @@ fn add(app: &mut VectorcraftApp, id: &str) -> Result<Value, String> {
         }
         None => {}
     }
-    if shown(app).iter().any(|s| s.id == id) {
+    if configured(app).iter().any(|s| s.id == id) {
         return Err(format!("the Quick Actions already show `{id}`"));
     }
     if let Some(trace) = trace_button_run(app)
@@ -856,7 +869,7 @@ fn add(app: &mut VectorcraftApp, id: &str) -> Result<Value, String> {
 /// Takes the button `id` out of the selection's Quick Actions.
 fn remove(app: &mut VectorcraftApp, id: &str) -> Result<Value, String> {
     let kind = selected_kind(app)?;
-    if !shown(app).iter().any(|s| s.id == id) {
+    if !configured(app).iter().any(|s| s.id == id) {
         return Err(format!("the Quick Actions of this selection show no `{id}`"));
     }
     let mut list = arranged(app, kind);

@@ -492,7 +492,7 @@ fn isolation_action(app: &VectorcraftApp) -> Option<(&'static str, &'static str,
 
 /// The Control bar's isolation button ([`isolation_action`]).
 fn isolation_button(app: &mut VectorcraftApp, ui: &mut Ui) {
-    let Some((icon, name, id)) = isolation_action(app) else { return };
+    let Some((icon, name, id)) = isolation_action(app).filter(|(_, _, id)| !crate::host_page::hides(app, id)) else { return };
     let mut clicked = false;
     group(ui, rank::GROUP, |ui| clicked |= IconButton::new(IconId::new(icon)).label(name).show(ui).clicked());
     if clicked {
@@ -506,7 +506,7 @@ fn isolation_button(app: &mut VectorcraftApp, ui: &mut Ui) {
 /// It opens the Properties panel's Global Edit Options, which set the same session options, and is
 /// off and closed while Global Edit is on, as that panel's dropdown is.
 fn global_edit_options(app: &mut VectorcraftApp, ui: &mut Ui) {
-    if !crate::menus::enabled(app, "select.globalEdit") {
+    if !crate::panels::properties::offers_global_edit(app) {
         return;
     }
     let on = app.session.active().is_some_and(|d| d.global_edit.is_some());
@@ -651,7 +651,7 @@ fn style_group(app: &mut VectorcraftApp, ui: &mut Ui) {
     ranked(ui, rank::GROUP, |ui| crate::panels::graphic_styles::style_control(app, ui));
     // Recolor Artwork, when the selection has colours to recolour.
     let colored = app.session.active().is_some_and(|st| crate::canvas::has_colors(&st.doc, &st.selection.objects));
-    if colored {
+    if colored && !crate::host_page::hides(app, "ui.recolorDialog") {
         let mut recolor = false;
         ranked(ui, rank::DETAIL, |ui| recolor |= IconButton::new(IconId::new("palette")).label(tl!("Recolor Artwork")).show(ui).clicked());
         if recolor {
@@ -688,7 +688,7 @@ fn similar_label(by: &str) -> &'static str {
 /// Options on, and are the first members a narrow bar leaves out.
 fn trailing_select_similar(app: &mut VectorcraftApp, ui: &mut Ui) {
     let selected = app.session.active().is_some_and(|st| !st.selection.objects.is_empty());
-    if !selected || !group_on(app, "objectOptions") {
+    if !selected || !group_on(app, "objectOptions") || crate::host_page::hides(app, "select.similar") {
         return;
     }
     let enabled = crate::menus::enabled(app, "select.similar");
@@ -1050,8 +1050,13 @@ fn members(app: &mut VectorcraftApp, ui: &mut Ui) {
 /// Setup out first.
 fn document_buttons(app: &mut VectorcraftApp, ui: &mut Ui) {
     let (mut setup, mut preferences) = (false, false);
-    group(ui, rank::DETAIL, |ui| setup |= Button::new(tl!("Document Setup")).show(ui).clicked());
-    ranked(ui, rank::GROUP, |ui| preferences |= Button::new(tl!("Preferences")).show(ui).clicked());
+    let [show_setup, show_preferences] = crate::host_page::document_actions(app);
+    if show_setup {
+        group(ui, rank::DETAIL, |ui| setup |= Button::new(tl!("Document Setup")).show(ui).clicked());
+    }
+    if show_preferences {
+        ranked(ui, rank::GROUP, |ui| preferences |= Button::new(tl!("Preferences")).show(ui).clicked());
+    }
     if setup {
         crate::panels::run_or_report(app, "file.documentSetup", json!({}));
     }
@@ -1110,7 +1115,7 @@ pub(crate) fn control_version(app: &VectorcraftApp, ctx: &egui::Context) -> Opti
         "control-slot",
         (
             (st.uid, st.revision, st.reverts),
-            (placement, groups.clone(), show_count, ctx.input(|input| input.modifiers)),
+            (placement, groups.clone(), show_count, crate::host_page::hidden_key(app), ctx.input(|input| input.modifiers)),
             (tool, inputs::tool_options(app, ctx), session.select_similar, session.prefs.interpolate_control_points),
             inputs::editing(app, ctx),
             inputs::alignment(app),

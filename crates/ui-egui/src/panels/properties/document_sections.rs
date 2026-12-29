@@ -33,9 +33,10 @@ pub(super) fn document_sections(app: &mut VectorcraftApp, ui: &mut Ui) {
     let lang = crate::i18n::current();
     let units = app.session.general_unit();
     let unit = Unit::ALL.iter().position(|u| *u == units).unwrap_or(usize::MAX);
-    let artboards = app.session.active().map_or(0, |d| d.doc.artboards.len());
+    let artboards = app.session.active().filter(|_| panels::artboards::offers_rearrange(app)).map_or(0, |d| d.doc.artboards.len());
     let mut picked_units = Vec::new();
-    let document = DocumentProps { unit, units, artboards, lang, picked: Outbox::new(&mut picked_units) };
+    let actions = crate::host_page::document_actions(app);
+    let document = DocumentProps { unit, units, artboards, setup: actions[0], lang, picked: Outbox::new(&mut picked_units) };
     memoized("properties-document", document, document_section, ui);
     if let Some(u) = picked_units.pop() {
         app.run("document.setUnits", json!({ "units": u.label() })).ok();
@@ -89,7 +90,7 @@ pub(super) fn document_sections(app: &mut VectorcraftApp, ui: &mut Ui) {
             PreferencePick::ScaleStrokes(on) => transform::set_pref(app, "scaleStrokes", on),
         }
     }
-    memoized("properties-quick-actions", Language { lang }, quick_actions_section, ui);
+    memoized("properties-quick-actions", Actions { lang, actions }, quick_actions_section, ui);
 }
 
 /// Shows `section` in a `MemoView` with `id`, keyed on `props`. A section scrolled out of view still runs or replays, so
@@ -141,13 +142,14 @@ fn preferences_section(p: &mut PreferencesProps<'_>, ui: &mut Ui) {
 }
 
 /// The Quick Actions section: its header and [`quick_actions_body`].
-fn quick_actions_section(p: &mut Language, ui: &mut Ui) {
+fn quick_actions_section(p: &mut Actions, ui: &mut Ui) {
     super::section(tl!("Quick Actions")).show(ui, |ui, _| quick_actions_body(p, ui));
 }
 
-/// What a section that reads only command states reads besides them: the interface language of its labels.
+/// Which document actions the page offers and the language of their labels.
 #[derive(MemoProps)]
-struct Language {
+struct Actions {
+    actions: [bool; 2],
     #[memo_props(hash = "an interface language: an index into the languages offered")]
     lang: crate::i18n::Lang,
 }
@@ -159,8 +161,9 @@ struct DocumentProps<'a> {
     unit: usize,
     #[memo_props(covered_by = "unit", reason = "the unit's index in Unit::ALL")]
     units: Unit,
-    /// How many artboards the document has (Rearrange All shows for more than one).
+    /// How many artboards Rearrange All can act on, zero when hidden.
     artboards: usize,
+    setup: bool,
     #[memo_props(hash = "an interface language: an index into the languages offered")]
     lang: crate::i18n::Lang,
     /// The units chosen in the Units menu.
@@ -179,7 +182,9 @@ fn document_body(p: &mut DocumentProps<'_>, ui: &mut Ui) {
         }
     });
     Row::new().wrap(true).show(ui, |ui, _| {
-        Button::command(CommandRef::new("file.documentSetup")).label(tl!("Document Setup")).show(ui);
+        if p.setup {
+            Button::command(CommandRef::new("file.documentSetup")).label(tl!("Document Setup")).show(ui);
+        }
         Button::command(CommandRef::with_params("tool.select", json!({ "tool": "artboard" }))).label(tl!("Edit Artboards")).show(ui);
         if p.artboards > 1 {
             rearrange_button(ui, p.artboards);
@@ -334,20 +339,23 @@ fn preferences_body(p: &mut PreferencesProps<'_>, ui: &mut Ui) {
 
 /// The Quick Actions section's body: Document Setup and Preferences. The reference panel's buttons name the dialog
 /// without the menu's ellipsis.
-fn quick_actions_body(_: &mut Language, ui: &mut Ui) {
+fn quick_actions_body(p: &mut Actions, ui: &mut Ui) {
     #[cfg(test)]
     tests::count_run();
-    quick_actions_buttons(ui);
+    quick_actions_buttons(ui, p.actions);
 }
 
 /// The document's actions, shared with the standalone panel.
-pub(super) fn quick_actions_buttons(ui: &mut Ui) {
+pub(super) fn quick_actions_buttons(ui: &mut Ui, actions: [bool; 2]) {
     crate::custom_toolbars::icons::register_for(["file.documentSetup"]);
     Row::new().wrap(true).show(ui, |ui, _| {
-        for (command, label, icon) in
-            [("file.documentSetup", tl!("Document Setup"), "dc-document-setup"), ("edit.preferences", tl!("Preferences"), "settings")]
+        for (show, (command, label, icon)) in actions
+            .into_iter()
+            .zip([("file.documentSetup", tl!("Document Setup"), "dc-document-setup"), ("edit.preferences", tl!("Preferences"), "settings")])
         {
-            Button::command(CommandRef::new(command)).label(label).icon(IconId::new(icon)).show(ui);
+            if show {
+                Button::command(CommandRef::new(command)).label(label).icon(IconId::new(icon)).show(ui);
+            }
         }
     });
 }

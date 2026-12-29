@@ -58,7 +58,7 @@ struct Pasted {
     ctx: Option<egui::Context>,
 }
 
-const CANVAS_ID: &str = "vectorcraft_canvas";
+pub(crate) const CANVAS_ID: &str = "vectorcraft_canvas";
 const LOADING_ID: &str = "vectorcraft_loading";
 
 /// How many times the page starts again with new graphics after losing them before it gives up
@@ -80,9 +80,10 @@ struct Host {
     /// The running app's context, for the page's key listener (`crate::keys`), which is installed
     /// before the first frame; every start after lost graphics fills it again.
     ctx: crate::keys::ContextSlot,
-    /// The page's Web Locks for Data Recovery, started once before the first frame: a graphics
-    /// restart keeps them, so the tab stays the owner of its recovery area.
-    locks: Option<WebLocks>,
+    /// Data Recovery's store, with the page's Web Locks, started once before the first frame: a graphics
+    /// restart keeps them, so the tab stays the owner of its recovery area. `None` for a hosting page that
+    /// asked for no copies (`?recovery=none`).
+    recovery: Option<Arc<dyn RecoveryStore>>,
     /// Graphics restarts so far.
     restarts: u32,
     /// The page hosting the app, when it is hosted (`crate::host`).
@@ -105,6 +106,8 @@ pub fn start() {
         let inbox = OpenInboxes::default();
         // Files from the hosting page open as the page script's do (`crate::host`).
         let bridge = crate::host::Bridge::connect(&canvas, inbox.page.clone());
+        let unkept = bridge.is_some() && query_param("recovery").as_deref() == Some("none");
+        let recovery = (!unkept).then(|| Arc::new(BrowserStore { locks }) as Arc<dyn RecoveryStore>);
         let host = Host {
             runner: eframe::WebRunner::new(),
             inbox,
@@ -114,12 +117,14 @@ pub fn start() {
             reads: ReadBudget::default(),
             pointers: SharedPointers::default(),
             ctx: crate::keys::ContextSlot::default(),
-            locks,
+            recovery,
             restarts: 0,
             bridge,
         };
         track_paste(&host.pasted, &host.reads);
-        crate::keys::keep_app_keys(host.ctx.clone());
+        // A page that hosts the canvas among its own elements keeps the keys pressed on its body.
+        let body = host.bridge.as_ref().is_none_or(|bridge| !bridge.in_page());
+        crate::keys::keep_app_keys(host.ctx.clone(), body);
         run(host, canvas, None).await;
     });
 }
@@ -165,7 +170,7 @@ async fn run(host: Host, canvas: web_sys::HtmlCanvasElement, moving: Option<Movi
                 }
                 // PLAN: assumed `SharedPointers::pen(&self) -> PenSource` (shell-w13's `pencil.rs`), in place of `stylus()`.
                 let pen = host.pointers.borrow().pen();
-                let mut services = services(host.inbox.clone(), host.place_inbox.clone(), host.locks.clone(), ctx.clone());
+                let mut services = services(host.inbox.clone(), host.place_inbox.clone(), host.recovery.clone(), ctx.clone());
                 services.host_bridge = host.bridge.is_some();
                 if let Some(rs) = &cc.wgpu_render_state {
                     services.invert_triangles = vectorcraft_overlay_gpu::invert_triangles(rs).map(|invert| Arc::new(invert) as _);
@@ -209,7 +214,11 @@ async fn run(host: Host, canvas: web_sys::HtmlCanvasElement, moving: Option<Movi
                         if let Err(e) = crate::api::install() {
                             log::error!("vectorcraft-web: couldn't install window.vectorcraft: {}", js_err(e));
                         }
-                        VectorcraftApp::new(Session::new(), services).with_control(control_rx)
+                        let mut app = VectorcraftApp::new(Session::new(), services).with_control(control_rx);
+                        if let Some(bridge) = &host.bridge {
+                            app.host_page.saves = bridge.saves();
+                        }
+                        app
                     }
                 };
                 app.adopt_context(ctx);
@@ -480,6 +489,10 @@ impl eframe::App for WebShell {
             self.restart(&why);
         }
         let Some(app) = &mut self.app else { return };
+        if let Some(bridge) = &self.host.bridge {
+            bridge.configure(app);
+        }
+        crate::host::give_titles(app);
         // Link sources: the linked files drawn larger than their previews are fetched; those
         // fetched are drawn over the previews (not an edit).
         crate::link_sources::fetch_requested(ctx, &app.session);
@@ -619,6 +632,7 @@ impl eframe::App for WebShell {
             // The hosting page hears when unsaved changes appear or go away.
             if let Some(bridge) = &self.host.bridge {
                 bridge.report_dirty(app);
+                bridge.report_link(app);
             }
         }
         // Type laid out in this frame may have asked for host faces: the next frame fetches them,
@@ -629,7 +643,7 @@ impl eframe::App for WebShell {
     }
 }
 
-fn services(inbox: OpenInboxes, place_inbox: PlaceInbox, locks: Option<WebLocks>, ctx: egui::Context) -> Services {
+fn services(inbox: OpenInboxes, place_inbox: PlaceInbox, recovery: Option<Arc<dyn RecoveryStore>>, ctx: egui::Context) -> Services {
     Services {
         // Plug-ins are checked and filters run in workers of their own, off the page.
         plugin_workers: vectorcraft_ui_egui::plugin_runs::workers(Box::new(crate::plugin_workers::PageWorkers { ctx })),
@@ -641,11 +655,17 @@ fn services(inbox: OpenInboxes, place_inbox: PlaceInbox, locks: Option<WebLocks>
         font_inbox: Some(inbox.fonts),
         // Files dropped on the canvas to place.
         place_inbox: Some(place_inbox),
-        recovery_store: Some(Arc::new(BrowserStore { locks })),
+        recovery_store: recovery,
+        clock: Some(unix_now),
         // File → Print: the browser's print dialog.
         print: Some(Box::new(BrowserPrint)),
         ..Default::default()
     }
+}
+
+/// The browser's clock, in Unix seconds.
+fn unix_now() -> i64 {
+    (js_sys::Date::now() / 1000.0) as i64
 }
 
 /// Data Recovery's store on the web: the browser's local storage (kept across visits and shared by
@@ -689,7 +709,7 @@ impl RecoveryStore for BrowserStore {
         "browser storage".into()
     }
     fn now(&self) -> Option<i64> {
-        Some((js_sys::Date::now() / 1000.0) as i64)
+        Some(unix_now())
     }
     fn announce(&self, area: &str) -> Option<Hold> {
         self.locks.as_ref()?.hold(area)
@@ -708,7 +728,7 @@ fn page_save(path: &str, bytes: &[u8], save_as: bool) -> Option<Result<(), Strin
     if crate::api::capture(path, bytes) {
         return Some(Ok(()));
     }
-    craft_web_host::files::page_save(path, bytes, save_as)
+    crate::host::page_save(path, bytes, save_as)
 }
 
 /// Save `bytes` as the file named by the last component of `path`: kept by the page first

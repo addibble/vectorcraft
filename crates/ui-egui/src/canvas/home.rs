@@ -39,24 +39,27 @@ const TWO: &[ColumnWidth] = &[ColumnWidth::fill(1.0); 2];
 pub(super) fn home(app: &mut VectorcraftApp, ui: &mut Ui, rect: egui::Rect) {
     let recent: Vec<RecentFile> = crate::io::recent_files(app)
         .iter()
+        .filter(|_| !crate::host_page::hides(app, "file.open"))
         .map(|path| {
             let name = std::path::Path::new(path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
             RecentFile::new(path, name)
         })
         .collect();
-    let mut templates: Vec<Template> = TEMPLATES
+    let mut templates: Vec<Template> = if hides_presets(app) { &[][..] } else { &TEMPLATES[..] }
         .iter()
         .filter_map(|name| builtin_template(&app.session, name))
         .map(|(_, s)| Template::new(s.name.clone(), s.name.clone(), s.size_label()).page(s.width, s.height))
         .collect();
     // New Document's Saved presets are also quick-start cards, with their own identity and label.
-    if let Some(saved) = vectorcraft_engine::cmd::newdoc::category(&app.session, "Saved") {
+    if let Some(saved) = vectorcraft_engine::cmd::newdoc::category(&app.session, "Saved").filter(|_| !hides_presets(app)) {
         templates.extend(saved.into_iter().map(|s| {
             Template::new(format!("{SAVED_CARD_PREFIX}{}", s.name), format!("{} ({})", s.name, tl!("Saved")), s.size_label()).page(s.width, s.height)
         }));
     }
     // The card shows an upright page, as Letter's does; the dialog it opens sets the size.
-    templates.push(Template::new(NEW_DIALOG_CARD, tl!("More Settings"), tl!("Custom size and units")).page(612.0, 792.0));
+    if !hides_new(app) {
+        templates.push(Template::new(NEW_DIALOG_CARD, tl!("More Settings"), tl!("Custom size and units")).page(612.0, 792.0));
+    }
     let mut links = vec![];
     let discord = crate::credits::discord_url(app);
     if !discord.is_empty() {
@@ -74,10 +77,15 @@ pub(super) fn home(app: &mut VectorcraftApp, ui: &mut Ui, rect: egui::Rect) {
         }
     };
     // Learn follows the presets, which stand right under New and Open as in production 0.24.1.
+    let (makes, opens) = (!hides_new(app), !crate::host_page::hides(app, "file.open"));
+    let guide = !crate::host_page::hides(app, "learn.skills");
+    let tutorials = !crate::host_page::hides(app, "learn.show");
     let start = StartScreen::new(Bind::bound(&mut app.ui.home_view), Bind::bound(&mut app.ui.home_sort), &recent)
         .layout(StartLayout::Column)
         .title(tl!("Welcome to VectorCraft"))
         .subtitle(tl!("Vector illustration — fast, open, scriptable."))
+        .offers_new(makes)
+        .offers_open(opens)
         .new_label(tl!("New file"))
         .open_label(tl!("Open"))
         .max_recent(6)
@@ -85,7 +93,7 @@ pub(super) fn home(app: &mut VectorcraftApp, ui: &mut Ui, rect: egui::Rect) {
         .templates_title(tl!("Quickly start a new file"))
         .links(&links)
         .links_title(tl!("Community"))
-        .section(StartPlace::AfterSections, |ui, _| learn(ui, &mut pressed));
+        .section(StartPlace::AfterSections, |ui, _| learn(ui, &mut pressed, guide, tutorials));
     let out = with_env(&mut child, set_env, |ui| start.show(ui));
     for action in out.actions {
         run_action(app, action);
@@ -108,8 +116,29 @@ fn recent_words(lang: crate::i18n::Lang) -> Option<WordRows> {
     (lang == crate::i18n::Lang::EN || shown != ENGLISH).then(|| WordRows::new().row(word, shown))
 }
 
+/// Whether the page that runs the app hides New ([`crate::host_page::hides`]): Home offers no new file then.
+fn hides_new(app: &VectorcraftApp) -> bool {
+    crate::host_page::hides(app, "file.newDialog")
+}
+
+/// Whether the page hides what a preset's card runs, New or `file.new` itself: Home shows no such card then.
+fn hides_presets(app: &VectorcraftApp) -> bool {
+    hides_new(app) || crate::host_page::hides(app, "file.new")
+}
+
 /// What the start screen's user did. A command that fails says why in the status bar (#6160).
 fn run_action(app: &mut VectorcraftApp, action: StartAction) {
+    // The screen's own gestures (a double click on its empty room opens a file) and the recent files too.
+    let hidden = match &action {
+        StartAction::New => hides_new(app),
+        StartAction::UseTemplate(name) if name == NEW_DIALOG_CARD => hides_new(app),
+        StartAction::UseTemplate(_) => hides_presets(app),
+        StartAction::Open | StartAction::OpenRecent(_) => crate::host_page::hides(app, "file.open"),
+        _ => false,
+    };
+    if hidden {
+        return;
+    }
     fn run(app: &mut VectorcraftApp, id: &str, params: serde_json::Value) {
         if let Err(e) = app.run(id, params) {
             app.status(e);
@@ -152,12 +181,18 @@ fn run_action(app: &mut VectorcraftApp, action: StartAction) {
 /// title over its tutorials as links, each showing the panel at its steps (`learn.show`). The four cards stand in one
 /// row in a column at its full `size.page.column` width, and two by two in a narrower one. The start screen may run
 /// this twice in a pass, so it only draws and records the command chosen in `pressed`.
-fn learn(ui: &mut Ui, pressed: &mut Option<(&'static str, serde_json::Value)>) {
+fn learn(ui: &mut Ui, pressed: &mut Option<(&'static str, serde_json::Value)>, guide_shown: bool, tutorials: bool) {
     use crate::panels::learn::catalog::SKILLS;
+    if !guide_shown && !tutorials {
+        return;
+    }
     let (mut guide, mut tutorial) = (false, None);
     let across = if ui.available_width() + 0.5 >= Env::of(ui).tokens.size.page.column { FOUR } else { TWO };
     let section = Section::fixed(tl!("Learn")).quiet_header().header_gap(Gap::PageHeading);
-    let _ = section.controls(|ui, _| guide |= clicked(&Link::new(tl!("Quick skill guide")).show(ui))).show(ui, |ui, _| {
+    let _ = section.controls(|ui, _| guide |= guide_shown && clicked(&Link::new(tl!("Quick skill guide")).show(ui))).show(ui, |ui, _| {
+        if !tutorials {
+            return;
+        }
         let _ = Grid::new(across).gap(Gap::Section).cells(CellAlign::Top).fill_width().show(ui, |ui, _| {
             for skill in SKILLS {
                 let card = Stack::new().surface(SurfaceKind::Raised).pad(Pad::Regular).gap(Gap::Stack).fill_width();

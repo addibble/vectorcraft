@@ -424,7 +424,8 @@ fn offer(app: &VectorcraftApp, images_memo: &mut Memo, smooth_memo: &mut Memo) -
         }
         items.push((tl!("Duplicate"), "copy", "edit.duplicate", none()));
     }
-    let colored = has_colors(&st.doc, &st.selection.objects);
+    items.retain(|(_, _, cmd, p)| !crate::host_page::hides_run(app, command_of(cmd), p));
+    let colored = has_colors(&st.doc, &st.selection.objects) && !crate::host_page::hides(app, "ui.recolorDialog");
     // The selected objects' Fill, Stroke, Recolor Artwork (when they have colours to recolour) and
     // Lock (a basic shape's properties instead), left out with the Artboard tool and on a blank
     // canvas, which have no selected objects. A Type tool's bar has the Fill alone. A basic shape
@@ -435,7 +436,7 @@ fn offer(app: &VectorcraftApp, images_memo: &mut Memo, smooth_memo: &mut Memo) -
         (objects, Chip::Fill),
         (objects && !typing, Chip::Stroke),
         (objects && !typing && !shaping && colored, Chip::Recolor),
-        (objects && !typing && (!shaping || shape.is_some()), Chip::Lock),
+        (objects && !typing && (shape.is_some() || !shaping && !crate::host_page::hides(app, "object.lock")), Chip::Lock),
     ]
     .into_iter()
     .filter_map(|(shown, chip)| shown.then_some(chip))
@@ -612,7 +613,7 @@ fn shown_task_bar(app: &mut VectorcraftApp, ui: &mut Ui, space: &CanvasSpace, ap
         .member_gap(Gap::Item)
         .hang_gap(TaskBarHang::ClearOfHandles)
         .edge(BarEdge::Accent)
-        .more_rows(more_rows(&offer))
+        .more_rows(crate::host_page::offered_rows(app, more_rows(&offer)))
         .show(ui, area, |ui, _| {
             if !craft::ui::runtime::measure::active(ui.ctx()) {
                 layer = Some(ui.layer_id());
@@ -780,6 +781,20 @@ pub(crate) fn is_task_bar_action(id: &str) -> bool {
 fn action_id(cmd: &str, params: &serde_json::Value) -> Option<&'static str> {
     let tool = params.get("tool").and_then(serde_json::Value::as_str);
     TASK_BAR_ACTIONS.iter().find(|(_, c, t)| *c == cmd && *t == tool).map(|a| a.0)
+}
+
+/// The command that the bar's item `cmd` runs, which for the bar's own buttons is another.
+fn command_of(cmd: &str) -> &str {
+    match cmd {
+        TASK_BAR_FIDELITY | TASK_BAR_CONSTRAIN | TASK_BAR_TRANSFORM_MODE | TASK_BAR_DIMENSION_TYPE => "tool.setOption",
+        TASK_BAR_IMAGE_TRACE => "imageTrace.make",
+        TASK_BAR_EMBED => "links.embed",
+        TASK_BAR_ARTBOARD_OPTIONS => "tool.options",
+        TASK_BAR_DUPLICATE_ARTBOARDS => "artboard.duplicate",
+        TASK_BAR_REARRANGE_ARTBOARDS => "artboard.rearrange",
+        TASK_BAR_TO_CORNER | TASK_BAR_TO_SMOOTH => "path.convertAnchors",
+        cmd => cmd,
+    }
 }
 
 /// The name More Options › Bar Actions lists for the bar's item `label`: without a field's colon

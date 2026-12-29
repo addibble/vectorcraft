@@ -323,6 +323,8 @@ pub struct Background {
     pub(crate) export_cancel_line: Option<u64>,
     /// The completing job's starting generation and pending line, and the refusal's generation.
     displaced_status: Option<(u64, String, u64)>,
+    /// The saves that wait for the page they were handed to, in the order they were made.
+    pub(crate) held: Vec<crate::host_page::HeldSave>,
     /// Lookups started with [`look_up`] that have not reported.
     lookups: Vec<Pending>,
     /// Work started with [`look_up_to_the_end`] that has not reported. Quit waits for it.
@@ -366,9 +368,10 @@ impl Background {
         self.running_for(uid) || self.queue.iter().any(|q| q.doc == uid)
     }
 
-    /// Is a file of document `uid`, an export's or a package's too, still being written or queued?
+    /// Is a file of document `uid`, an export's or a package's too, still being written or queued, or held by a page that
+    /// has not stored it yet?
     pub(crate) fn writes_for(&self, uid: u64) -> bool {
-        self.busy_with(uid) || self.jobs.iter().any(|j| j.owner == Some(uid))
+        self.busy_with(uid) || self.jobs.iter().any(|j| j.owner == Some(uid)) || self.held.iter().any(|save| save.doc == uid)
     }
 
     /// Is a job reading document `uid` still running?
@@ -489,7 +492,7 @@ impl Background {
     /// When the oldest job in progress started ([`export_progress::now`]). With no job and nothing queued, when the
     /// oldest work that Quit also waits for ([`look_up_to_the_end`]) did.
     pub(crate) fn oldest(&self) -> Option<f64> {
-        let oldest = self.jobs.iter().map(|j| j.started).reduce(f64::min);
+        let oldest = self.jobs.iter().map(|j| j.started).chain(self.held.iter().map(|save| save.started)).reduce(f64::min);
         #[cfg(not(target_arch = "wasm32"))]
         if self.queue.is_empty() {
             return oldest.or_else(|| self.awaited.iter().map(|lookup| lookup.started).reduce(f64::min));
@@ -497,9 +500,9 @@ impl Background {
         oldest
     }
 
-    /// Is no job running, nothing queued and no work started with [`look_up_to_the_end`] running?
+    /// Is no job running, nothing queued, no save held by a page and no work started with [`look_up_to_the_end`] running?
     pub(crate) fn idle(&self) -> bool {
-        self.jobs.is_empty() && self.queue.is_empty() && !self.awaits()
+        self.jobs.is_empty() && self.queue.is_empty() && self.held.is_empty() && !self.awaits()
     }
 
     /// Is work started with [`look_up_to_the_end`] running?
@@ -1066,7 +1069,6 @@ pub fn wait_all(app: &mut VectorcraftApp) {
 /// [`wait_all`] that ends once no file of document `uid` is being written or queued: jobs started later
 /// may still run. A queued file waits for the running jobs and the queued work that can start, those of
 /// other documents too. Without a file of `uid` it does nothing.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn wait_for_files_of(app: &mut VectorcraftApp, uid: u64) {
     while app.background.writes_for(uid) {
         wait_until(app, |app| !app.background.writes_for(uid));

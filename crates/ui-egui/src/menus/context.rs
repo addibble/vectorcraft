@@ -16,7 +16,8 @@ pub fn context_items(app: &VectorcraftApp) -> Vec<Node> {
     let any = |f: fn(&NodeKind) -> bool| roots.iter().any(|n| f(&n.kind));
     let several = roots.len() >= 2;
     // The spelling rows stay out of `prune`: tidy drops a heading with no item after it, and No Suggestions is alone.
-    let spelling = spelling_items(app);
+    let mut spelling = spelling_items(app);
+    spelling.retain(|row| !matches!(row, Node::Item(i) if crate::host_page::hides_run(app, &i.command.id, &i.command.params)));
     let mut v = vec![c("Undo", "edit.undo"), c("Redo", "edit.redo"), Sep];
     if st.isolation.is_some() {
         v.extend([c("Exit Isolation Mode", "object.exitIsolation"), Sep]);
@@ -344,6 +345,7 @@ pub(crate) fn shown_labels(app: &VectorcraftApp, items: &mut [Node]) {
 /// Drops the items of `items` (and of its submenus, at every depth) whose command can't run now.
 fn retain_runnable(app: &VectorcraftApp, items: &mut Vec<Node>) {
     items.retain_mut(|n| match n {
+        Node::Item(i) if crate::host_page::hides_run(app, &i.command.id, &i.command.params) => false,
         Node::Item(i) => matches!(&*i.command.id, "edit.undo" | "edit.redo" | "view.guides" | "view.grid") || enabled(app, &i.command.id),
         Node::Submenu { children, .. } => {
             retain_runnable(app, children);

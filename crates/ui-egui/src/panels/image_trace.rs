@@ -674,6 +674,9 @@ pub(crate) fn trace_run() -> CommandRef {
 /// The Image Trace button for a selected image (Control bar, Properties): its main part traces it
 /// with the Default preset, its arrow lists the presets to trace it with.
 pub(crate) fn trace_button(app: &mut VectorcraftApp, ui: &mut Ui) {
+    if crate::host_page::hides(app, &trace_run().id) {
+        return;
+    }
     let list = presets(app);
     let chosen = SplitButton::command(trace_run(), SplitMenu::Entries(&list.entries))
         .label(tl!("Image Trace"))

@@ -1084,3 +1084,16 @@ fn a_tool_kept_by_its_menu_item_id_is_the_tools_button() {
     assert!(!ids(&mut app).iter().any(|id| id == "tool:pen"));
     assert!(!app.ui.quick_actions.get("path").is_some_and(|list| list.iter().any(|id| id.contains("pen"))));
 }
+
+#[test]
+fn host_hidden_pinned_dialog_follows_the_command_inside_it() {
+    let mut app = new_app();
+    front_rect(&mut app);
+    app.run("object.rasterize", json!({"ppi": 72})).unwrap();
+    let mosaic = "object.createObjectMosaic";
+    app.run(ADD, json!({"command": mosaic})).unwrap();
+    app.host_page.hidden = vec![mosaic.into()];
+    assert!(!shown(&mut app).iter().any(|action| action.id == mosaic));
+    app.host_page.hidden.clear();
+    assert!(shown(&mut app).iter().any(|action| action.id == mosaic));
+}

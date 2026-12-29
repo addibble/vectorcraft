@@ -72,6 +72,9 @@ pub(super) fn rows(app: &VectorcraftApp, ctx: &egui::Context, entries: &[HelpEnt
     let mut listed_ids = HashSet::new();
     let mut out = Vec::new();
     for option in menu_options::all(app, ctx) {
+        if crate::host_page::hides_run(app, &option.command.id, &option.command.params) {
+            continue;
+        }
         // A row can give a listed command params of its own, as Links' Show Missing Links does.
         let has_result = commands.contains(&option.command.key_text())
             || entry(&option.command.id).is_some_and(|e| last_segment(english_of(e)) == last_segment(&option.english));

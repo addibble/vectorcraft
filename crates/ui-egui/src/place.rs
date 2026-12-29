@@ -1337,12 +1337,14 @@ pub(crate) struct SelectedFile {
 
 impl SelectedFile {
     /// The link actions that apply to it ([`LinkAction::shown`]).
-    pub(crate) fn actions(&self, app: &VectorcraftApp) -> &'static [LinkAction] {
-        LinkAction::shown(self.linked, !self.document && is_dcs_image(app, self.id))
+    pub(crate) fn actions(&self, app: &VectorcraftApp) -> Vec<LinkAction> {
+        LinkAction::shown(self.linked, !self.document && is_dcs_image(app, self.id)).iter().copied().filter(|a| a.offered(app)).collect()
     }
 
     pub(crate) fn can_replace(&self, app: &VectorcraftApp) -> bool {
-        crate::file_asks::can(app, craft::host::PickKind::Open) && (!self.document || app.files_host().files().can_pick())
+        !crate::host_page::hides(app, "links.replaceEmbedded")
+            && crate::file_asks::can(app, craft::host::PickKind::Open)
+            && (!self.document || app.files_host().files().can_pick())
     }
 }
 
@@ -1404,6 +1406,17 @@ pub(crate) enum LinkAction {
 }
 
 impl LinkAction {
+    fn offered(self, app: &VectorcraftApp) -> bool {
+        !crate::host_page::hides(
+            app,
+            match self {
+                Self::Embed => "links.embed",
+                Self::EditOriginal => "links.editOriginal",
+                Self::Unembed => "links.unembed",
+            },
+        )
+    }
+
     pub(crate) fn enabled(self, app: &VectorcraftApp, id: u64) -> bool {
         self != Self::EditOriginal || can_edit_original(app, id)
     }
@@ -1498,6 +1511,7 @@ impl SeveralImages {
         if crate::panels::links::can_unembed(app, self.embedded.len()) {
             shown.push(LinkAction::Unembed);
         }
+        shown.retain(|action| action.offered(app));
         shown
     }
 
@@ -1556,25 +1570,30 @@ pub fn control_bar_details(app: &mut VectorcraftApp, ui: &mut egui::Ui) -> bool 
     Row::new().fit_rank(rank::GROUP).show(ui, |ui, _| {
         let link = Link::new(name.clone()).show(ui);
         Menu::new(name.clone()).opened_by(&link, Trigger::Press).show(ui, |ui, _| {
-            if (!document || can_replace) && MenuItem::new(tl!("Replace…").to_string()).enabled(can_replace).show(ui).ran {
+            if (!document || can_replace)
+                && !crate::host_page::hides(app, "links.replaceEmbedded")
+                && MenuItem::new(tl!("Replace…").to_string()).enabled(can_replace).show(ui).ran
+            {
                 crate::panels::links::replace(app, vec![id]);
             }
             // While the Home screen covers the document, its selection and view are not shown.
             let shown = !crate::menus::home_covers_document(app);
-            if MenuItem::new(tl!("Go To Link").to_string()).enabled(shown).show(ui).ran {
+            if !crate::host_page::hides(app, "links.goTo") && MenuItem::new(tl!("Go To Link").to_string()).enabled(shown).show(ui).ran {
                 crate::panels::links::go_to(app, id);
             }
-            if MenuItem::new(LinkAction::EditOriginal.label().to_string()).enabled(shown && can_edit_original(app, id)).show(ui).ran {
+            if LinkAction::EditOriginal.offered(app)
+                && MenuItem::new(LinkAction::EditOriginal.label().to_string()).enabled(shown && can_edit_original(app, id)).show(ui).ran
+            {
                 LinkAction::EditOriginal.run(app, id, &name);
             }
-            if MenuItem::new(tl!("Update Link").to_string()).enabled(linked).show(ui).ran {
+            if !crate::host_page::hides(app, "links.update") && MenuItem::new(tl!("Update Link").to_string()).enabled(linked).show(ui).ran {
                 let msg = match app.run("links.update", json!({ "ids": [id] })) {
                     Ok(v) => crate::panels::links::update_reply_status(&v),
                     Err(e) => e,
                 };
                 app.status(msg);
             }
-            if MenuItem::new(tl!("Placement Options…").to_string()).show(ui).ran {
+            if !crate::host_page::hides(app, "ui.placementOptionsDialog") && MenuItem::new(tl!("Placement Options…").to_string()).show(ui).ran {
                 crate::menus::invoke(app, "ui.placementOptionsDialog", json!({ "ids": [id] }));
             }
         });
@@ -1585,7 +1604,7 @@ pub fn control_bar_details(app: &mut VectorcraftApp, ui: &mut egui::Ui) -> bool 
     if app.session.tool_id() == vectorcraft_tools::cropimage::ID {
         return true;
     }
-    for action in actions {
+    for action in &actions {
         let at = if *action == LinkAction::EditOriginal { rank::DETAIL } else { rank::GROUP };
         Row::new().fit_rank(at).show(ui, |ui, _| {
             if clicked(&Button::new(action.label().to_string()).enabled(action.enabled(app, id)).show(ui)) {
@@ -1604,6 +1623,9 @@ pub fn control_bar_details(app: &mut VectorcraftApp, ui: &mut egui::Ui) -> bool 
         (tl!("Concept to Vector"), crate::panels::concept_vector::OPEN),
         (tl!("Remove Background"), crate::addons::image::REMOVE_BACKGROUND),
     ] {
+        if crate::host_page::hides(app, cmd) {
+            continue;
+        }
         Row::new().fit_rank(rank::GROUP).show(ui, |ui, _| {
             let enabled = cmd != crate::addons::image::REMOVE_BACKGROUND || crate::menus::enabled(app, cmd);
             if clicked(&Button::new(label.to_string()).enabled(enabled).show(ui)) {

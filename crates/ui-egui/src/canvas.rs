@@ -156,6 +156,7 @@ pub(crate) fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         let env = Env::of(ui);
         let fill = StyleCx::of_env(ui.ctx(), &env).color(env.tokens.color.surface.canvas);
         ui.painter().rect_filled(full, 0.0, fill.egui());
+        crate::host_page::show_empty_window(app, ui, full);
         return;
     };
     show_document(app, ui, win, BodyKind::Live);

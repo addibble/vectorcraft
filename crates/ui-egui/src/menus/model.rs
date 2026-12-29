@@ -117,10 +117,13 @@ pub(crate) fn home_key(app: &VectorcraftApp) -> (Option<u64>, usize) {
 /// and Preferences › General › Show The Home Screen When No Documents Are Open is on (#394). Off,
 /// an app with no document shows an empty window, and the Home button still opens the screen. With
 /// the Application Frame off ([`crate::application_frame`]) only the Home button opens it, so that
-/// it does not cover the desktop.
+/// it does not cover the desktop. A page's message for the empty window ([`crate::host_page`]) stands in for the screen.
 pub(crate) fn home_showing(app: &VectorcraftApp) -> bool {
     app.ui.home == Some(home_key(app))
-        || (app.session.active().is_none() && app.session.prefs.show_home_screen && !crate::application_frame::see_through(app))
+        || (app.session.active().is_none()
+            && app.session.prefs.show_home_screen
+            && !app.host_page.fills_empty_window()
+            && !crate::application_frame::see_through(app))
 }
 
 /// A label the layout writes itself, in the UI language: `{app}` is filled in before the lookup
@@ -202,6 +205,7 @@ fn rows_key(app: &VectorcraftApp, input: Option<u64>) -> u64 {
     app.ui.align_to.hash(&mut h);
     crate::panels::actions::menu::key(app).hash(&mut h);
     crate::panels::script_console::key(app).hash(&mut h);
+    crate::host_page::hidden_key(app).hash(&mut h);
     h.finish()
 }
 
@@ -746,6 +750,8 @@ static UNROUTED: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| 
 #[derive(PartialEq)]
 struct TreeInputs {
     listed: Listed,
+    /// The menus a page left out ([`crate::host_page`]).
+    hidden_menus: Vec<String>,
     lang: crate::i18n::Lang,
     languages: Vec<crate::i18n::Lang>,
     /// The revisions of the plug-ins, the scripts and the proof setups, and the fonts' generation.
@@ -763,6 +769,7 @@ impl TreeInputs {
         let (prefs, fonts) = (&app.session.prefs, vectorcraft_text::FontDb::global());
         TreeInputs {
             listed: Listed::of(app),
+            hidden_menus: app.host_page.hidden_menus.clone(),
             lang: crate::i18n::current(),
             languages: crate::i18n::Lang::for_picker(),
             revisions: [plugin_revision(), crate::scripts_menu::revision(), crate::dialogs::proof_setup::saved_revision(), fonts.generation()],
@@ -1211,6 +1218,7 @@ impl Build<'_> {
     fn menus(&mut self, inputs: &TreeInputs) -> Vec<Menu> {
         menu_tree_named(self.app.session.prefs.font_names_in_english, &inputs.listed)
             .into_iter()
+            .filter(|(title, _)| !inputs.hidden_menus.iter().any(|hidden| hidden == title))
             .map(|(title, nodes)| {
                 let shown = self.title(title, true);
                 let translated = shown != title;

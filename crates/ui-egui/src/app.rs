@@ -91,6 +91,9 @@ impl VectorcraftApp {
         if let Some(store) = &services.recovery_store {
             session.recovery.set_store(store.clone());
         }
+        if let Some(clock) = services.clock {
+            session.recovery.set_clock(clock);
+        }
         // The place cursor's clicks and drags place their files through the app
         // ([`place::place_from_cursor`]).
         session.place_cursor_requests = true;
@@ -343,6 +346,7 @@ impl VectorcraftApp {
             recovery: Default::default(),
             closing: None,
             close_waits: Default::default(),
+            host_page: Default::default(),
             closed_docs: Default::default(),
             prefs: None,
             applied_prefs: None,

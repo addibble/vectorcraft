@@ -955,10 +955,12 @@ use properties::quick_actions as quick_actions_menu;
 
 /// The rows of panel `id`'s (≡) menu; none for a panel without a menu of its own.
 pub(crate) fn panel_rows(app: &VectorcraftApp, id: &str) -> Vec<PanelRow> {
-    if library_panel::parse(id).is_some() {
-        return library_panel::menu_rows(app, id);
-    }
-    PANEL_MENUS.iter().find(|m| m.id == id).map_or_else(Vec::new, |m| (m.rows)(app))
+    let rows = if library_panel::parse(id).is_some() {
+        library_panel::menu_rows(app, id)
+    } else {
+        PANEL_MENUS.iter().find(|m| m.id == id).map_or_else(Vec::new, |m| (m.rows)(app))
+    };
+    crate::host_page::offered_rows(app, rows)
 }
 
 /// The ids of the open library panels.
@@ -1802,8 +1804,8 @@ fn paint_popover(app: &mut VectorcraftApp, ui: &mut Ui) {
         }
         sampled = paint_dropper(app, ui, view);
         match view {
-            ChipView::Mixer => popup_view::menu_button(ui, color::popup_menu_rows),
-            ChipView::Swatches => popup_view::menu_button(ui, swatches::popup_menu_rows),
+            ChipView::Mixer => popup_view::menu_button(app, ui, color::popup_menu_rows),
+            ChipView::Swatches => popup_view::menu_button(app, ui, swatches::popup_menu_rows),
             ChipView::Gradient => {}
         }
     });

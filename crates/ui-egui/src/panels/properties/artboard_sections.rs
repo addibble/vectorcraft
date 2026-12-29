@@ -77,13 +77,15 @@ pub(super) fn artboard_sections(app: &mut VectorcraftApp, ui: &mut Ui) {
         });
     });
     super::section(tl!("Global")).show(ui, |ui, _| artboard_options::properties_globals(app, ui));
-    super::section(tl!("Quick Actions")).show(ui, |ui, _| quick_actions_buttons(ui, n));
+    super::section(tl!("Quick Actions")).show(ui, |ui, _| quick_actions_buttons(app, ui, n));
 }
 
 /// The Artboard tool's actions, shared with the standalone panel.
-pub(super) fn quick_actions_buttons(ui: &mut Ui, n: usize) {
+pub(super) fn quick_actions_buttons(app: &VectorcraftApp, ui: &mut Ui, n: usize) {
     Grid::new(&HALVES).show(ui, |ui, _| {
-        rearrange_button(ui, n);
+        if artboards::offers_rearrange(app) {
+            rearrange_button(ui, n);
+        }
         Button::command(CommandRef::with_params("tool.select", json!({ "tool": "selection" }))).label(tl!("Exit")).sizing(Sizing::FillWidth).show(ui);
     });
 }
