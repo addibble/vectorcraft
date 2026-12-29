@@ -580,6 +580,7 @@ impl Session {
             self.journal_note.clear();
             self.batch_input_notes = None;
             self.note_depth = 1;
+            self.steps_journaled = true;
             self.journal_query = false;
             self.defaults_only_ran = None;
             self.weight_given_back = None;
@@ -762,7 +763,7 @@ impl Session {
 
     /// Record `key: value` in the running top-level command's journal entry (or its interaction's
     /// preview, or its step in a batch) unless its params give `key`. A null gives nothing, and
-    /// noted `defaultsOnly`, `editing`, `commands` and `with` replace the params' own values.
+    /// noted `defaultsOnly`, `editing`, `commands`, `with` and `images` replace the params' own values.
     pub fn note_journal(&mut self, key: &str, value: Value) {
         if self.depth == self.note_depth {
             self.journal_note.insert(key.to_string(), value);
@@ -781,6 +782,13 @@ impl Session {
         self.depth == 0 || self.depth == self.note_depth
     }
 
+    /// Whether the running command's params are journaled with what it notes in their place: those of
+    /// a top-level command or of a step of a top-level batch, not a preview's, which are kept to
+    /// commit, nor a step's of a command journaled with its steps as given (`action.batch`).
+    pub(crate) fn journals_own_params(&self) -> bool {
+        self.keeps_notes() && self.steps_journaled && !self.previewing
+    }
+
     /// Journal the running query command when it is the top-level command: it changed the
     /// selection (`document.find {select: true}`), so an action recorded around it repeats that.
     pub(crate) fn journal_query(&mut self) {
@@ -793,7 +801,8 @@ impl Session {
     /// → the step's result and its params with what it noted ([`Session::note_journal`]), for the
     /// step in the running command's journal entry.
     pub(crate) fn execute_step(&mut self, id: &str, params: &Value) -> Result<(Value, Value)> {
-        let outer = (std::mem::take(&mut self.journal_note), self.note_depth);
+        let outer = (std::mem::take(&mut self.journal_note), self.note_depth, self.steps_journaled);
+        self.steps_journaled &= self.keeps_notes();
         self.note_depth = self.depth + 1;
         let resolved;
         let run_params = if self.replaying
@@ -817,7 +826,7 @@ impl Session {
         };
         let r = self.execute(id, run_params);
         let noted = self.noted(params);
-        (self.journal_note, self.note_depth) = outer;
+        (self.journal_note, self.note_depth, self.steps_journaled) = outer;
         Ok((r?, noted))
     }
 
@@ -1188,6 +1197,7 @@ impl Session {
             // The params' own values win, except a null: it reads as a key left out, so the
             // noted value is the one the command resolved. A noted `defaultsOnly` wins too: the
             // Live Paint Bucket kept the command to the defaults although the params gave `false`.
+            // So does a noted `images`: null where `imageKeys` stands for the pictures given.
             // So do a noted `editing` (the text frame Select All selected) and `commands`
             // (the steps a batch preview or shape trail ran, with their resolved params), and `with`
             // (the paths a drag took along, without those locked or hidden during it).
@@ -1208,7 +1218,7 @@ impl Session {
                         }
                         continue;
                     }
-                    if (!v.is_null() && !matches!(k.as_str(), "defaultsOnly" | "editing" | "commands" | "with" | "meshPoints"))
+                    if (!v.is_null() && !matches!(k.as_str(), "defaultsOnly" | "editing" | "commands" | "with" | "meshPoints" | "images"))
                         || !note.contains_key(k)
                     {
                         note.insert(k.clone(), v.clone());

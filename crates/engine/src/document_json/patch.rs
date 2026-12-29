@@ -86,6 +86,16 @@ impl Applied {
     }
 }
 
+/// Checks the patch in `p` (`{patch}`) whatever the document it is for: each operation is one that
+/// RFC 6902 knows, with well-formed pointers, and there are at most [`MAX_OPS`] → how many.
+pub fn check(p: &Value) -> Result<usize, String> {
+    let ops = Patch::from_params(p)?.len();
+    if ops > MAX_OPS {
+        return Err(format!("the patch has {ops} operations; at most {MAX_OPS} are applied at once"));
+    }
+    Ok(ops)
+}
+
 /// The patch in `p` (`{patch}`) applied to the document's JSON `value`, operation by operation; an
 /// error names the operation that failed and why, and nothing is kept.
 pub fn apply(p: &Value, value: Value) -> Result<Applied, String> {
@@ -94,10 +104,7 @@ pub fn apply(p: &Value, value: Value) -> Result<Applied, String> {
 
 fn apply_limited(p: &Value, mut value: Value, limit: usize) -> Result<Applied, String> {
     // The whole patch is checked first, so a malformed operation late in it is refused up front.
-    let ops = Patch::from_params(p)?.len();
-    if ops > MAX_OPS {
-        return Err(format!("the patch has {ops} operations; at most {MAX_OPS} are applied at once"));
-    }
+    let ops = check(p)?;
     let raw = p.get("patch").and_then(Value::as_array).into_iter().flatten();
     let mut values = count(&value, usize::MAX);
     if values > limit || nesting(&value) > MAX_NESTING {

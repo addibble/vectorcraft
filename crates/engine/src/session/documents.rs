@@ -224,6 +224,7 @@ impl Session {
             journal_note: Default::default(),
             batch_input_notes: None,
             note_depth: 1,
+            steps_journaled: true,
             journal_query: false,
             defaults_only_ran: None,
             weight_given_back: None,
@@ -1102,6 +1103,7 @@ impl Session {
         let old = &self.docs[index];
         let mut st = DocState::new(doc, old.path.clone());
         st.history.limit = old.history.limit;
+        st.history.follow_moves(&old.history);
         let live = std::sync::Arc::make_mut(&mut st.action_studio);
         live.limit = old.action_studio.limit;
         live.recording_paused = old.action_studio.recording_paused;

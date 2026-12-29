@@ -1,0 +1,1 @@
+`document.jsonPatch` takes the pictures its images show as `images: [{mime, dataBase64}]`, the form `document.patch` takes them in, checked against the images and links that show them; the journal keeps their keys. It answers `madeStep` and `historyStep`, and `document.inspect` answers `historyStep`, a count of the changes of the undo steps. Headline numbers unchanged.

@@ -1913,8 +1913,8 @@ the tag is `type`, `kind`, `model` or `shape` (`kind` of a layer lists `children
 name a linked file outside the folders `--automation-read-root` gives as `document.json` does, by
 file name only. `index: true` lists every type with a line each.
 `document.schema` needs an open document only for `at`.
-To change the model where a command does not say it, `run_command document.jsonPatch {patch, label?}`
-(or the `patch_document` tool) applies a JSON Patch ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902))
+To change the model where a command does not say it, `run_command document.jsonPatch {patch, images?, label?}`
+(or the `patch_document` tool, which takes no `images`) applies a JSON Patch ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902))
 with JSON Pointer paths ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)): the `pointer` each
 `document.query` match carries (`/layers/0/kind/children/2/opacity`; `/-` appends to an array),
 operations `add`, `remove`, `replace`, `move`, `copy` and `test`, applied in order, all or none,
@@ -1931,7 +1931,7 @@ the field (`{"op": "add", "path": "…/area", "value": {"gutter": 12}}`).
 misspelled one, is refused rather than dropped, and so is a value its field does not hold, which reading
 would clamp, cut or drop; a value written where the JSON leaves the field out at its default is named in the
 answer's `notes`; foreign data under `unknown` is kept as it is. The
-document's pictures (`/images`) are not patchable: their bytes are not in the JSON, so a patch that writes under `/images` is refused; use the picture commands. How the open
+document's pictures (`/images`) are not patchable: their bytes are not in the JSON, so a patch that writes under `/images` is refused; give them as `images`, or use the picture commands. How the open
 document is viewed (`transparency_grid`, `last_view`, `layers_open`) is refused too: the session keeps it until a save. The
 document may grow to no more values, or levels of nesting, than a file's reader takes, so copies
 cannot double it without end, and a patch has at most 65536 operations. The same value limit
@@ -1960,11 +1960,31 @@ for new artboards, so undoing it leaves those IDs taken. An open
 document that would read back from its file otherwise than it is (one imported, or made before a
 range was checked) is patched as reading makes it, and the answer's `notes` say what reading
 changed; what the patch itself puts out of range is still refused. The answer is `{applied,
-freshIds, newIds, newArtboardIds, notes?}` (`freshIds` counts `newIds`). Prefer a command where
+freshIds, newIds, newArtboardIds, madeStep, historyStep, keys?, warnings?, notes?}` (`freshIds` counts
+`newIds`; `madeStep` is false when the patch joined a batch's or an undo group's step, and `historyStep` is
+`document.inspect`'s after it). Prefer a command where
 one exists (`swatch.update` reaches every paint that links the swatch; a patch changes the swatch
 alone).
 For Placement Options, `preserve: "subject"` and `preserve: "fit"` with `preserve_subject: true` mean the same thing.
 Saved files and queries use the second form so older readers can still open the file.
+
+An embedded image needs its picture in full. A patch can introduce a link without its picture,
+in which case `notes` names the missing key. An unrelated edit leaves existing missing pictures alone.
+A patch that makes an image show another picture writes its `key`, `width` and `height`, and gives the
+picture's file in `images`, each `{mime, dataBase64}` as `document.patch` takes them, at most 64 and 256 MiB
+in all. A PNG, JPEG, GIF or WebP file is kept as it is, so its key can be written before it is given: `img` and the
+16 hex digits of the 64-bit FNV-1a hash of its bytes. Another file, or one that EXIF turns, is written again;
+`file.place` gives its key. The picture is refused when no image shows it, when one shows it at another pixel
+size, or when a linked image whose link the patch wrote names another file: the link's `hash` and `size`, when
+it has them, are the file's, and it records no `modified` time and no `sidecar`. A link the patch leaves alone,
+or whose `subject` alone it changes, is held to its `hash`
+and `size` only where the document has just its preview. A linked image's picture is kept with its preview, as Relink
+keeps it. The answer's `keys` are the pictures' keys and its `warnings` what Place would say of their size. The
+journal keeps the patch with `imageKeys` in place of `images`, and such an entry replays only where the
+document holds each picture in full. `images` is refused in a preview and in a command that another command runs
+(an `action.batch` step), whose journal entry would keep the bytes; a `command.batch` step takes it.
+A patch run on its own ends typing, a drag or a dialog's preview in progress first, as `command.batch` does, unless its
+operations or pictures are refused whatever the document holds.
 `document.patch` and `document.jsonPatch` are for different callers. `document.patch` replaces, inserts, removes and
 orders whole objects by their ids, against the revision the caller's copy came from, and keeps locked
 art as it is: use it to write back art kept outside the app. `document.jsonPatch` changes any field of the

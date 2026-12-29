@@ -52,6 +52,7 @@ mod fontlist;
 mod glyphbounds;
 mod inline;
 mod interactivity;
+mod json_patch_images;
 mod legacy_ai;
 mod linkadjust;
 mod linkfiles;

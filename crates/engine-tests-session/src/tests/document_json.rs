@@ -76,7 +76,7 @@ fn json_patch_edits_the_model_at_query_pointers_as_one_undo_step() {
         )
         .unwrap();
     let copy_id = s.doc().unwrap().doc.layers[0].children().unwrap()[1].id.0;
-    assert_eq!(r, json!({"applied": 3, "freshIds": 1, "newIds": [copy_id], "newArtboardIds": []}));
+    assert_eq!(r, json!({"applied": 3, "freshIds": 1, "newIds": [copy_id], "newArtboardIds": [], "madeStep": true, "historyStep": 2}));
     let d = s.doc().unwrap().doc.clone();
     assert_eq!(d.node(NodeId(a)).unwrap().opacity, 0.5);
     let copy = d.layers[0].children().unwrap()[1].clone();
@@ -599,6 +599,90 @@ fn json_patch_undoes_redoes_and_replays() {
     let mut other = make();
     other.replay(&id, &params).unwrap();
     assert_eq!(other.doc().unwrap().doc.layers, after);
+}
+
+/// `document.inspect`'s count of the undo steps' changes.
+fn history_step(s: &mut Session) -> u64 {
+    s.execute("document.inspect", &json!({"limit": 0})).unwrap()["historyStep"].as_u64().unwrap()
+}
+
+fn rename(name: &str) -> Value {
+    json!({"patch": [{"op": "replace", "path": "/artboards/0/name", "value": name}]})
+}
+
+/// `historyStep` moves by one with each change of the undo steps, whatever made it and however many
+/// old steps are let go.
+#[test]
+fn history_step_counts_each_change_of_the_undo_steps() {
+    let mut s = session();
+    let square = json!({"x": 20, "y": 20, "width": 10, "height": 10});
+    let text = |s: &mut Session| s.execute("text.create", &json!({"x": 10, "y": 80, "text": ""})).unwrap()["id"].clone();
+    let expect = |s: &mut Session, what: &str, changes: u64, run: &mut dyn FnMut(&mut Session)| {
+        let before = history_step(s);
+        run(s);
+        assert_eq!(history_step(s), before + changes, "{what}");
+    };
+    let draw = |s: &mut Session| {
+        s.execute("shape.rectangle", &square).unwrap();
+    };
+    let run = |s: &mut Session, id: &str, p: Value| {
+        s.execute(id, &p).unwrap_or_else(|e| panic!("{id}: {e}"));
+    };
+    expect(&mut s, "a step", 1, &mut |s| draw(s));
+    expect(&mut s, "an undo", 1, &mut |s| run(s, "edit.undo", json!({})));
+    expect(&mut s, "a redo", 1, &mut |s| run(s, "edit.redo", json!({})));
+    expect(&mut s, "an undo group of two edits", 1, &mut |s| {
+        run(s, "edit.undoGroup.begin", json!({}));
+        draw(s);
+        draw(s);
+        run(s, "edit.undoGroup.end", json!({}));
+    });
+    expect(&mut s, "a group canceled: its step made and taken back", 2, &mut |s| {
+        run(s, "edit.undoGroup.begin", json!({}));
+        draw(s);
+        run(s, "edit.undoGroup.end", json!({"cancel": true}));
+    });
+    let step = json!({"command": "shape.rectangle", "params": square});
+    expect(&mut s, "a batch", 1, &mut |s| run(s, "command.batch", json!({"commands": [step, step]})));
+    expect(&mut s, "a refused batch", 0, &mut |s| {
+        let refused = json!({"commands": [step, {"command": "object.move", "params": {"ids": [999_999], "dx": 1, "dy": 0}}]});
+        assert!(s.execute("command.batch", &refused).is_err());
+    });
+    let id = text(&mut s);
+    expect(&mut s, "an empty text discarded", 1, &mut |s| run(s, "text.discardEmpty", json!({"id": id})));
+    s.active_mut().unwrap().history.limit = 2;
+    expect(&mut s, "steps past the limit", 4, &mut |s| (0..4).for_each(|_| draw(s)));
+    assert_eq!(s.active().unwrap().history.undo.len(), 2);
+    expect(&mut s, "Clear History", 1, &mut |s| run(s, "edit.clearHistory", json!({})));
+}
+
+/// `document.jsonPatch` answers whether it made a step, and the count after it. A drag that it ends
+/// first is a step of its own.
+#[test]
+fn json_patch_says_whether_it_made_a_step() {
+    let mut s = session();
+    let id = s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 10, "height": 10})).unwrap()["id"].clone();
+    let said = |r: &Value| (r["madeStep"].as_bool().unwrap(), r["historyStep"].as_u64().unwrap());
+    let at = history_step(&mut s);
+    let r = s.execute("document.jsonPatch", &rename("a")).unwrap();
+    assert_eq!(said(&r), (true, at + 1));
+    let r = s.execute("command.batch", &json!({"commands": [{"command": "document.jsonPatch", "params": rename("b")}]})).unwrap();
+    assert!(!said(&r["results"][0]).0, "the batch's step: {r}");
+    let steps = s.active().unwrap().history.undo.len();
+    let at = history_step(&mut s);
+    s.begin_interaction("Move").unwrap();
+    s.preview("object.move", &json!({"ids": [id], "dx": 10, "dy": 0})).unwrap();
+    // Refused whatever the document: the drag goes on.
+    for p in [json!({"patch": [{"op": "frobnicate", "path": ""}]}), json!({"patch": [], "images": ["!"]}), json!({"patch": [], "imageKeys": 1})] {
+        assert!(s.execute("document.jsonPatch", &p).is_err(), "{p}");
+        assert!(s.in_interaction(), "{p}");
+    }
+    let r = s.execute("document.jsonPatch", &rename("c")).unwrap();
+    assert!(!s.in_interaction());
+    assert_eq!(said(&r), (true, at + 2), "the drag's step, then the patch's");
+    assert_eq!(history_step(&mut s), at + 2);
+    let labels: Vec<_> = s.active().unwrap().history.undo.iter().skip(steps).map(|e| e.label.clone()).collect();
+    assert_eq!(labels, ["Move", "Patch"]);
 }
 
 /// `document.jsonPatch` refuses a value its field does not hold, which reading would clamp, cut or

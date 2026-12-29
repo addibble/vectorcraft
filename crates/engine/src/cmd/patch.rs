@@ -272,18 +272,18 @@ fn parse(p: &Value) -> Result<Ops> {
             Ok((name(entry, "symbols")?, parse_node(art.clone(), "symbols")?))
         })
         .collect::<Result<Vec<_>>>()?;
-    let images = list(p, "images")?
-        .iter()
-        .map(|entry| {
-            let mime = entry.get("mime").and_then(Value::as_str).filter(|mime| mime.starts_with("image/"));
-            let mime = mime.ok_or_else(|| bad(CMD, "images: each image needs its mime type, image/…"))?;
-            let data = entry.get("dataBase64").and_then(Value::as_str).and_then(vectorcraft_format::base64_decode);
-            let data = data.ok_or_else(|| bad(CMD, "images: each image needs its bytes as dataBase64"))?;
-            Ok(ImageBlob::new(mime, data))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let images = list(p, "images")?.iter().map(|entry| image(CMD, entry)).collect::<Result<Vec<_>>>()?;
     let edit_locked = p.get("editLocked").and_then(Value::as_bool).unwrap_or(false);
     Ok(Ops { remove, inserts, replaces, orders, threads, patterns, symbols, images, dropped: HashSet::new(), edit_locked })
+}
+
+/// An entry of `cmd`'s `images`: `{mime, dataBase64}`.
+pub(super) fn image(cmd: &'static str, entry: &Value) -> Result<ImageBlob> {
+    let mime = entry.get("mime").and_then(Value::as_str).filter(|mime| mime.starts_with("image/"));
+    let mime = mime.ok_or_else(|| bad(cmd, "images: each image needs its mime type, image/…"))?;
+    let data = entry.get("dataBase64").and_then(Value::as_str).and_then(vectorcraft_format::base64_decode);
+    let data = data.ok_or_else(|| bad(cmd, "images: each image needs its bytes as dataBase64"))?;
+    Ok(ImageBlob::new(mime, data))
 }
 
 /// An object of a list: an existing object's id, or `{new: k}`, the k-th of `inserts` inserts.

@@ -5,6 +5,8 @@
 //! `document.patch` (`cmd/patch.rs`) changes objects by their ids, for a client that keeps a copy of
 //! the art.
 
+mod images;
+
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -12,9 +14,12 @@ use serde_json::{Value, json};
 use vectorcraft_doc::{ClippingPathAt, Document, Node, NodeId};
 use vectorcraft_format::{FormatError, put_clipping_paths};
 
+use self::images::Pictures;
 use super::{CommandSpec, always, bad, cmd, has_doc, str_param};
 use crate::document_json::{patch, query, saved_form, schema};
 use crate::{Result, Session};
+
+const JSON_PATCH: &str = "document.jsonPatch";
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -24,7 +29,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Patch Document JSON",
             [],
             None,
-            "{patch: a JSON Patch (RFC 6902); an array of operations (add; remove; replace; move; copy; test) with JSON Pointer paths (RFC 6901) into the document model's JSON as document.query points at it (each match's `pointer`; a field the model leaves out at its default is set with add; replace and test need it present); applied in order; all or none; the result must be a document a file can hold (values in range; at most 126 levels deep; keys the model has; placement.preserve accepts subject and writes fit with preserve_subject true; at least one artboard; ruler guides directly in layers, kept above their art; a standard canvas only where document.setup would make it one); at most 65536 operations; the patch tracks at most as many groups of IDs as the document can hold JSON values (including earlier copies since replaced); test compares numbers by value; the pictures (`/images`) are not patchable; an object or artboard added without an `id` (or a copy whose id another one has; the original keeps its own even when added earlier in this patch or moved or updated in place with the same id) gets a fresh one; moved connectors and dimensions keep their targets (even when copied together and moved onto separate layers or copied again inside a layer or given fresh ids by removing their id fields); a link copied alone keeps the target in its own diagram through id removal and in-place updates even after a move of the link’s id; copying an id field alone does not transfer connections; only a successful patch reserves generated and explicit artboard ids across undo; locked art changes as any other; refused in an editing mode (opacity mask, symbol or Puppet Warp) and while automation read roots are in force (use the document's commands there), label?: the undo step's name (default Patch)} → {applied: operations, freshIds: how many objects were given an id, newIds: their ids, newArtboardIds: the artboards', notes?: what reading the document as its file would changed first (a document that does not read back as it is)}; one undo step and one journal entry, so the patch is undone and replayed like any edit; to change objects by their ids from a copy of the art, use document.patch",
+            "{patch: a JSON Patch (RFC 6902); an array of operations (add; remove; replace; move; copy; test) with JSON Pointer paths (RFC 6901) into the document model's JSON as document.query points at it (each match's `pointer`; a field the model leaves out at its default is set with add; replace and test need it present); applied in order; all or none; the result must be a document a file can hold (values in range; at most 126 levels deep; keys the model has; placement.preserve accepts subject and writes fit with preserve_subject true; at least one artboard; ruler guides directly in layers, kept above their art; a standard canvas only where document.setup would make it one); at most 65536 operations; the patch tracks at most as many groups of IDs as the document can hold JSON values (including earlier copies since replaced); test compares numbers by value; the pictures (`/images`) are not patchable as JSON; give missing pictures in `images` (a new embedding requires the full picture; a missing linked picture is noted); an object or artboard added without an `id` (or a copy whose id another one has; the original keeps its own even when added earlier in this patch or moved or updated in place with the same id) gets a fresh one; moved connectors and dimensions keep their targets (even when copied together and moved onto separate layers or copied again inside a layer or given fresh ids by removing their id fields); a link copied alone keeps the target in its own diagram through id removal and in-place updates even after a move of the link’s id; copying an id field alone does not transfer connections; only a successful patch reserves generated and explicit artboard ids across undo; locked art changes as any other; refused in an editing mode (opacity mask, symbol or Puppet Warp) and while automation read roots are in force (use the document's commands there); typing or a drag or a dialog's preview in progress ends first as command.batch ends it, images?: [{mime: image/…, dataBase64}] (at most 64 and 256 MiB in all; the files of the pictures that the patched images show under keys the document lacks: a PNG or JPEG or GIF or WebP file is kept as it is and its key is `img` with the 16 hex digits of the 64-bit FNV-1a hash of its bytes; any other file or one that EXIF turns is written again and its key is what file.place gives it; refused when no image shows it or one shows it at another pixel size or a linked image that the patch changed names another file by its link's hash or size or records a modified time; taken only by a patch run on its own or as a command.batch step), imageKeys?: [at most 64 picture keys] (what the journal keeps in place of images: the patch is refused where the document does not hold each in full), label?: the undo step's name (default Patch)} → {applied: operations, freshIds: how many objects were given an id, newIds: their ids, newArtboardIds: the artboards', keys?: the keys of the images given, warnings?: what file.place warns of their size, madeStep: whether the patch made an undo step (false when it joined a batch's or an undo group's), historyStep: document.inspect's after it, notes?: missing linked pictures and changes made when reading the original document}; one undo step and one journal entry, so the patch is undone and replayed like any edit; to change objects by their ids from a copy of the art, use document.patch",
             has_doc,
             json_patch
         ),
@@ -54,7 +59,7 @@ fn doc_schema(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn json_patch(s: &mut Session, p: &Value) -> Result<Value> {
-    const C: &str = "document.jsonPatch";
+    const C: &str = JSON_PATCH;
     // A session confined to read roots is shown linked files outside them by file name only, so
     // the JSON it would patch is not the document's: patching is not offered there.
     if crate::file_access::current().is_some() {
@@ -64,10 +69,19 @@ fn json_patch(s: &mut Session, p: &Value) -> Result<Value> {
         ));
     }
     let label = str_param(p, "label").filter(|l| !l.is_empty()).unwrap_or("Patch").to_string();
-    let before = Arc::clone(&s.doc()?.doc);
+    // What can be refused whatever the document holds is, before anything in progress ends.
+    patch::check(p).map_err(|e| bad(C, e))?;
+    let pictures = Pictures::of(p)?;
+    if pictures.gives_files() && !s.journals_own_params() {
+        return Err(bad(
+            C,
+            "images are taken only by a patch run on its own or as a command.batch step: a preview or another command would keep their bytes in the journal",
+        ));
+    }
+    let doc = &s.doc()?.doc;
     // An editing mode keeps what it edits outside the saved form (the art of the symbol or mask
     // on its editing layer, the pins), so the JSON a patch changes is not all of the document.
-    if before.mask_edit.is_some() || before.symbol_edit.is_some() || before.puppet.is_some() {
+    if doc.mask_edit.is_some() || doc.symbol_edit.is_some() || doc.puppet.is_some() {
         return Err(bad(
             C,
             "the document is in opacity-mask, symbol or Puppet Warp editing; leave it first (its JSON does not hold what that mode edits)",
@@ -76,9 +90,12 @@ fn json_patch(s: &mut Session, p: &Value) -> Result<Value> {
     if writes_images(p) {
         return Err(bad(
             C,
-            "the document's pictures (`/images`) are not patchable: their bytes are not in its JSON; place or relink a picture with its commands",
+            "the document's pictures (`/images`) are not patchable: their bytes are not in its JSON; give a picture as images beside the patch, or place or relink it with its commands",
         ));
     }
+    end_edits_in_progress(s)?;
+    let before = Arc::clone(&s.doc()?.doc);
+    let moves = s.doc()?.history.moves();
     // An open document that is not itself as its saved file would read (one imported, or made
     // before a range was checked) is patched as reading would make it: what reading changes is
     // noted in the answer, and what the patch changes is held to the file's ranges.
@@ -135,7 +152,7 @@ fn json_patch(s: &mut Session, p: &Value) -> Result<Value> {
     // copy's, never the original's. The counter never goes down, whatever the patch wrote in it.
     let artboard_ids = fresh_artboard_ids(&mut doc, &base, |i| applied.origin(&format!("/artboards/{i}/id")));
     doc.raise_next_id(before.peek_next_id());
-    let fresh = doc
+    let mut fresh = doc
         .give_fresh_ids_in_patch(|p| applied.object_origin(p), &applied.copies)
         .ok_or_else(|| bad(C, "the document has no object ids left to give"))?;
     doc.fix_next_id();
@@ -153,18 +170,13 @@ fn json_patch(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, "a ruler guide goes directly in a layer or sublayer, not in a group, another object, a symbol or a pattern"));
     }
     doc.version = doc.version.max(vectorcraft_doc::FORMAT_VERSION);
-    // What reading a file does to its document must leave this one as it is: else a value is
-    // out of range or the art cannot be held, and the saved file would read back otherwise.
-    let mut read = doc.clone();
-    let read_notes = vectorcraft_format::fix_read(&mut read).map_err(unloadable)?;
-    if let Some(at) = changed_by_reading(&doc, &read).map_err(|e| bad(C, e.to_string()))? {
-        let why = if read_notes.is_empty() { String::new() } else { format!(" ({})", read_notes.join("; ")) };
-        return Err(bad(
-            C,
-            format!("the patched document is not one a file can hold: reading it back would change `{at}`{why}; keep values in their ranges"),
-        ));
+    let mut doc = read_back(doc, "keep values in their ranges")?;
+    let (keys, numbered) = pictures.keep(&mut doc, &before, &mut notes)?;
+    if !keys.is_empty() {
+        put_clipping_paths(&mut doc, ClippingPathAt::First);
+        doc = read_back(doc, "its pictures made it so")?;
+        fresh.extend(numbered);
     }
-    let mut doc = read;
     // All of its type is measured here, in the fonts there are now.
     let fonts = super::fonts::generation();
     Session::refresh_text_bounds(&mut doc);
@@ -172,6 +184,7 @@ fn json_patch(s: &mut Session, p: &Value) -> Result<Value> {
     // What the patch left as it was stays shared with the undo history.
     share_unchanged(&mut doc, &before);
     super::links::note_given(&mut doc, super::links::shown_files(&before), |_, _| false);
+    let warnings: BTreeSet<String> = keys.iter().filter_map(|k| super::fileio::size_note(&doc.stored_picture(k)?.bytes)).collect();
     let retired = doc.retired_artboard_id.get();
     doc.retired_artboard_id = before.retired_artboard_id.clone();
     s.edit(&label, |d, sel| {
@@ -181,11 +194,48 @@ fn json_patch(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(())
     })?;
     before.retired_artboard_id.raise(retired);
-    let mut answer = json!({"applied": applied.ops, "freshIds": fresh.len(), "newIds": fresh, "newArtboardIds": artboard_ids});
+    let now = s.doc()?.history.moves();
+    let mut answer = json!({"applied": applied.ops, "freshIds": fresh.len(), "newIds": fresh, "newArtboardIds": artboard_ids, "madeStep": now != moves, "historyStep": now});
+    if pictures.gives_files() {
+        // The document holds the pictures now, so the journal keeps their keys.
+        s.note_journal("imageKeys", json!(keys));
+        s.note_journal("images", Value::Null);
+        answer["keys"] = json!(keys);
+    }
+    if !warnings.is_empty() {
+        answer["warnings"] = json!(warnings);
+    }
     if !notes.is_empty() {
         answer["notes"] = json!(notes);
     }
     Ok(answer)
+}
+
+/// Ends the drag, the typing or the dialog's preview in progress before a patch run on its own, as
+/// `command.batch` does: its step comes before the patch's, which would otherwise be a part of it.
+/// The Type tool's edit ends too, since the patch clears the selection it edits; a tool lent to
+/// another stays lent.
+fn end_edits_in_progress(s: &mut Session) -> Result<()> {
+    if s.previewing || s.batch_stash.is_some() {
+        return Ok(());
+    }
+    if s.in_interaction() {
+        super::edit::settle_interaction(s)?;
+    }
+    if s.tool_wants_text() {
+        s.end_text_edit();
+    }
+    Ok(())
+}
+
+/// `doc`, whose clipping paths are first as in a file, as reading its file makes it. Refused, saying
+/// `why`, when that changes it: a value is out of range or the art can't be held.
+fn read_back(doc: Document, why: &str) -> Result<Document> {
+    let mut read = doc.clone();
+    let notes = vectorcraft_format::fix_read(&mut read).map_err(|e| bad(JSON_PATCH, format!("the patched document does not load: {e}")))?;
+    let Some(at) = changed_by_reading(&doc, &read).map_err(|e| bad(JSON_PATCH, e.to_string()))? else { return Ok(read) };
+    let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) };
+    Err(bad(JSON_PATCH, format!("the patched document is not one a file can hold: reading it back would change `{at}`{notes}; {why}")))
 }
 
 /// Whether the patch in `p` reads or writes under `/images`: the pictures' bytes are not in the

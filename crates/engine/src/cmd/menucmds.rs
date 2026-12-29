@@ -232,11 +232,15 @@ pub(crate) fn run_raw(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
 pub(crate) fn squash(s: &mut Session, from: usize, label: &str) {
     if let Some(st) = s.active_mut() {
         let h = &mut st.history.undo;
-        if h.len() > from {
+        let pushed = h.len();
+        if pushed > from {
             let edits: Vec<_> = h.drain(from + 1..).flat_map(|e| e.swatch_edits).collect();
             h[from].swatch_edits.extend(edits);
             h[from].recost_paints();
             h[from].label = label.to_string();
+            if h.len() < pushed {
+                st.history.moved();
+            }
             st.history.recost_last(&st.doc);
         }
     }

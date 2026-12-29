@@ -429,6 +429,9 @@ pub struct Session {
     /// The depth of the command whose values [`Session::note_journal`] keeps: 1 (the top-level
     /// command), or a step's while a batch runs it ([`Session::execute_step`]).
     note_depth: u32,
+    /// The steps running now are journaled as their batch notes them. False in a batch that another
+    /// command runs, whose steps that command's journal entry keeps as they were given.
+    steps_journaled: bool,
     /// The running top-level query command changed the selection and is journaled like any other
     /// command ([`Session::journal_query`]).
     journal_query: bool,

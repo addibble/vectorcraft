@@ -164,12 +164,12 @@ pub(crate) fn draw_shape_trail(s: &mut Session, p: &Value) -> Result<Value> {
 /// for a document switch are dropped.
 pub(super) fn run_unwinding<T>(s: &mut Session, f: impl FnOnce(&mut Session) -> Result<T>) -> (Result<T>, Option<Box<dyn Any + Send>>) {
     let (depth, previewing, restoring_selection) = (s.depth, s.previewing, s.restoring_selection);
-    let notes = (s.journal_note.clone(), s.note_depth);
+    let notes = (s.journal_note.clone(), s.note_depth, s.steps_journaled);
     match catch_unwind(AssertUnwindSafe(|| f(s))) {
         Ok(r) => (r, None),
         Err(panic) => {
             (s.depth, s.previewing, s.restoring_selection) = (depth, previewing, restoring_selection);
-            (s.journal_note, s.note_depth) = notes;
+            (s.journal_note, s.note_depth, s.steps_journaled) = notes;
             s.batch_step_prefix = None;
             let msg = crate::guard::panic_message(panic.as_ref());
             (Err(EngineError::Internal { cmd: "command.batch".into(), msg }), Some(panic))

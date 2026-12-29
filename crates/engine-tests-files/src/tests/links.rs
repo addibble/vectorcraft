@@ -1067,7 +1067,7 @@ const BRUSHED: [(&str, &str, &str); 3] = [("scatter.png", "scatter", "Specks"), 
 /// A document whose stored brushes are made of [`BRUSHED`]'s linked images in `dir`. The art
 /// brush's image is still in the layers too, so its brush art repeats that object's id; the other
 /// two images were cleared from the layers.
-fn brush_links(dir: &Folder) -> (Session, NodeId) {
+pub(super) fn brush_links(dir: &Folder) -> (Session, NodeId) {
     for (i, (name, ..)) in (0u8..).zip(BRUSHED) {
         write(&dir.file(name), &png(20, 10, [30 + 60 * i, 120, 90]));
     }
@@ -1087,7 +1087,7 @@ fn brush_links(dir: &Folder) -> (Session, NodeId) {
 }
 
 /// The image in the art of stored brush `name`, as the document stores it.
-fn brush_image(s: &Session, name: &str) -> ImageObject {
+pub(super) fn brush_image(s: &Session, name: &str) -> ImageObject {
     let b = vectorcraft_brush::find(&s.doc().unwrap().doc, name).unwrap_or_else(|| panic!("no brush {name}"));
     let mut found = None;
     b.art()[0].walk(&mut |n| {
@@ -1099,7 +1099,7 @@ fn brush_image(s: &Session, name: &str) -> ImageObject {
 }
 
 /// The id of the image in the art of stored brush `name`, as the document stores it.
-fn brush_image_id(s: &Session, name: &str) -> u64 {
+pub(super) fn brush_image_id(s: &Session, name: &str) -> u64 {
     let b = vectorcraft_brush::find(&s.doc().unwrap().doc, name).unwrap();
     let mut found = None;
     b.art()[0].walk(&mut |n| {

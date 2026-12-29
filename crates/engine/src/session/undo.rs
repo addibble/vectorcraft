@@ -324,7 +324,7 @@ impl Session {
             // Only while the group's step is still the newest one.
             if cancel
                 && group_step
-                && let Some(e) = st.history.undo.pop()
+                && let Some(e) = st.history.pop_undo()
             {
                 if active == Some(st.uid)
                     && e.appearance_item_changed
@@ -917,7 +917,7 @@ impl Session {
         match &first {
             // The scope's first edit recorded the group's step.
             None => {
-                let step = st.history.undo.pop();
+                let step = st.history.pop_undo();
                 // The scope restores its own redo stack. The outer group can still restore earlier steps.
                 st.history.redo = std::mem::take(&mut g.redo);
                 g.first = None;

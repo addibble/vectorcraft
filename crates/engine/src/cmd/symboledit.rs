@@ -285,6 +285,7 @@ pub(crate) fn take_entering_back(st: &mut crate::DocState) -> Option<Return> {
         return None;
     }
     let entry = st.history.undo.pop_if(|entry| entry.swatch_edits.is_empty() && Arc::ptr_eq(before, &entry.doc))?;
+    st.history.moved();
     let now = std::mem::replace(&mut st.doc, entry.doc);
     st.take_freed_svg_source_targets(now.peek_next_id());
     // What changed outside the undo history while editing (the current symbol and brush, the

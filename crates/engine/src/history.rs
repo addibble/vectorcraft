@@ -835,6 +835,8 @@ pub struct History {
     pub byte_budget: usize,
     /// Counts the changes made in place to steps below the newest ([`History::put_back`]).
     pub(crate) rewrites: u64,
+    /// [`History::moves`].
+    pub(crate) moves: u64,
     /// Between [`History::mark`] and [`History::release`] or [`History::put_back`].
     pub(crate) held: bool,
     /// The redo steps a new step cleared while held ([`History::clear_redo`]).
@@ -897,6 +899,7 @@ impl Default for History {
             limit: 0,
             byte_budget: default_history_budget(),
             rewrites: 0,
+            moves: 0,
             held: false,
             set_aside: None,
             symbol_edit_return: Default::default(),
@@ -917,6 +920,7 @@ pub(crate) struct HistoryMark {
     limit: usize,
     byte_budget: usize,
     rewrites: u64,
+    moves: u64,
     symbol_edit_return: crate::cmd::symboledit::Return,
     /// Taken while an enclosing mark held the history: the enclosing mark keeps the hold, its
     /// limits and the redo steps it set aside.
@@ -1083,6 +1087,33 @@ impl History {
         self.rebind_seen_current(&entry.doc);
         self.undo.push(entry);
         self.seen_now = None;
+        self.moved();
+    }
+
+    /// Takes the newest undo step off, to undo it or to take it back.
+    pub(crate) fn pop_undo(&mut self) -> Option<HistoryEntry> {
+        let entry = self.undo.pop()?;
+        self.moved();
+        Some(entry)
+    }
+
+    /// Counts a change of the undo steps ([`History::moves`]).
+    pub(crate) fn moved(&mut self) {
+        self.moves += 1;
+    }
+
+    /// How many times the undo steps changed: one was made, undone, redone or taken back, several
+    /// were merged into one or dropped together, or the history was cleared. Two readings tell how
+    /// many changes came between them, whatever old steps [`History::trim`] let go. An edit that
+    /// joins the newest step (in an undo group) changes nothing, and a history given back as it was
+    /// ([`History::put_back`]) counts as it did.
+    pub fn moves(&self) -> u64 {
+        self.moves
+    }
+
+    /// Starts the count of a reverted document's new history after `old`'s, the revert one more.
+    pub(crate) fn follow_moves(&mut self, old: &Self) {
+        self.moves = old.moves + 1;
     }
 
     /// Records the state Undo left, including changes made without a step.
@@ -1216,6 +1247,9 @@ impl History {
     /// Removes every undo and redo step, with the redo steps saved on entry to symbol editing. The
     /// caller prunes the bookmarks.
     pub(crate) fn clear_steps(&mut self) {
+        if !self.undo.is_empty() || !self.redo.is_empty() {
+            self.moved();
+        }
         self.undo.clear();
         self.redo.clear();
         self.symbol_edit_return = Default::default();
@@ -1365,6 +1399,7 @@ impl History {
             limit: self.limit,
             byte_budget: self.byte_budget,
             rewrites: self.rewrites,
+            moves: self.moves,
             symbol_edit_return: self.symbol_edit_return.clone(),
             nested: None,
             seen_now: self.seen_now.clone(),
@@ -1423,6 +1458,7 @@ impl History {
         let intact = self.rewrites == mark.rewrites && undo && redo;
         if intact {
             self.seen_now = mark.seen_now;
+            self.moves = mark.moves;
         }
         if mark.nested.is_some() {
             return intact;
@@ -1610,6 +1646,20 @@ pub(crate) fn history_budget_for(memory: Option<u64>) -> usize {
 #[cfg(test)]
 mod prefix_tests {
     use super::*;
+
+    /// A history given back as it was at a mark counts as it did then.
+    #[test]
+    fn a_history_put_back_counts_the_changes_it_had() {
+        let mut h = History::default();
+        let doc = Arc::new(Document::new(100.0, 100.0));
+        let step = || HistoryEntry::kept("Step".into(), doc.clone(), Arc::new(Selection::default()), &doc);
+        h.push_undo(step());
+        let (mark, moves) = (h.mark(), h.moves());
+        h.push_undo(step());
+        assert_eq!(h.moves(), moves + 1);
+        assert!(h.put_back(mark, Holds::new(&doc, None, None)));
+        assert_eq!(h.moves(), moves);
+    }
 
     #[test]
     fn swatch_prefix_reuse_clears_the_previous_scripts_bytes() {
